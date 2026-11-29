@@ -2429,8 +2429,8 @@ public:
 private:
     struct ConsumptionTaxQuote { int ppm{}; const std::string* treasury{}; };
     [[nodiscard]] ConsumptionTaxQuote household_consumption_tax(
-            const std::string& buyer,const std::string& region,const std::string& good,
-            const MarketQuote& market)const {
+            const std::string& region,const std::string& good,
+            const MarketQuote& market,std::string_view buyer={})const {
         if(p1_mandates_.empty()||market.floor==market.ceiling)return {};
         const auto jurisdiction=sovereignty_.find(region);
         if(jurisdiction==sovereignty_.end())return {};
@@ -2462,11 +2462,21 @@ private:
         return low;
     }
 public:
+    // Rank default staples by the buyer's one-unit quote, without changing
+    // the seller price. The final tax still rounds once per actual order.
+    [[nodiscard]] std::uint64_t household_purchase_unit_quote(
+            const std::string& region,const std::string& good)const {
+        const auto& quote=market(region,good);
+        const auto surcharge=p4_scaled(quote.price,
+            household_consumption_tax(region,good,quote).ppm,1'000'000);
+        // Signed quotes and a surcharge <= quote sum safely in uint64_t.
+        return static_cast<std::uint64_t>(quote.price)+static_cast<std::uint64_t>(surcharge);
+    }
     [[nodiscard]] Quantity affordable_household_quantity(const std::string& buyer,
             const std::string& region,const std::string& good,Quantity requested)const {
         const auto& quote=market(region,good);
         return affordable_market_quantity(buyer,quote.price,requested,
-            household_consumption_tax(buyer,region,good,quote).ppm);
+            household_consumption_tax(region,good,quote,buyer).ppm);
     }
     // One household demand is cleared against real current remaining stock,
     // never the sum of stale seller offers captured earlier in the day.
@@ -2480,7 +2490,7 @@ public:
                actors_.contains(buyer),"invalid household market request");
         auto& quote=markets_.at({region,good});
         const auto tax=household_consumption?
-            household_consumption_tax(buyer,region,good,quote):ConsumptionTaxQuote{};
+            household_consumption_tax(region,good,quote,buyer):ConsumptionTaxQuote{};
         const Quantity solvent=affordable_market_quantity(buyer,quote.price,requested,tax.ppm);
         Quantity total_offered=0;
         std::vector<std::pair<std::string,Quantity>> sellers;
@@ -2535,7 +2545,7 @@ public:
                actors_.contains(buyer) && actors_.contains(seller) && buyer!=seller,
                "invalid market order");
         auto& m=markets_.at({region,good});
-        const auto tax=household_consumption_tax(buyer,region,good,m);
+        const auto tax=household_consumption_tax(region,good,m,buyer);
         const Quantity solvent=affordable_market_quantity(buyer,m.price,requested,tax.ppm);
         const Quantity available=stock(seller,region,good);
         const Quantity accessible=p4_scaled(
