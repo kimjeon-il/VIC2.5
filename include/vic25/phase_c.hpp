@@ -2448,7 +2448,8 @@ private:
     }
     [[nodiscard]] Quantity affordable_market_quantity(const std::string& buyer,
             Money price,Quantity requested,int ppm)const {
-        const auto funds=std::max<Money>(0,ppm?phase_d_cash_available(buyer):cash(buyer));
+        // Both taxed and untaxed purchases honor the existing obligations.
+        const auto funds=std::max<Money>(0,phase_d_cash_available(buyer));
         Quantity high=std::min(requested,funds/price);
         if(!ppm)return high;
         Quantity low=0;
@@ -2547,7 +2548,7 @@ public:
         auto& m=markets_.at({region,good});
         const auto tax=household_consumption_tax(region,good,m,buyer);
         const Quantity solvent=affordable_market_quantity(buyer,m.price,requested,tax.ppm);
-        const Quantity available=stock(seller,region,good);
+        const Quantity available=phase_d_material_available(seller,region,good);
         const Quantity accessible=p4_scaled(
             solvent,1'000'000-p5_guerrilla_disruption_ppm(region),1'000'000);
         const Quantity fulfilled=std::min(accessible,available);
