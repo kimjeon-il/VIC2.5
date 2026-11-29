@@ -25,6 +25,15 @@ inline std::int32_t IntegratedWorld::p1_region_decree_bonus_ppm(
     }
     return 0;
 }
+inline int IntegratedWorld::p1_consumption_tax_authority_cost(
+        const std::string& country,const std::string& good)const {
+    const int base=canonical_consumption_tax_authority_cost(good);
+    if(!base||!has_country_treasury(country))return 0;
+    const auto law=p2_selected_law(country,"taxation");
+    if(!law||!canonical_consumption_tax_ppm(*law,WageTaxLevel::medium))return 0;
+    return (*law=="consumption_based_taxation"||*law=="law_consumption_based_taxation")?
+        base/2:base;
+}
 inline void IntegratedWorld::p1_activate_mandate(
         P1PoliticalMandate mandate,std::int64_t today) {
     require_stage({9});
@@ -58,12 +67,23 @@ inline void IntegratedWorld::p1_activate_mandate(
                    existing.decree!=mandate.decree,
                    "P1 regional edict of each kind cannot stack");
         }
-    } else {
-        // Do not allow phantom consumption-tax revenue. Finance owns the
-        // real consumption tax and must provide an executable fiscal order.
-        throw std::invalid_argument(
-            "P1 consumption tax requires native fiscal collection");
-    }
+    } else if(mandate.kind==P1PoliticalMandateKind::consumption_tax) {
+        const int cost=p1_consumption_tax_authority_cost(mandate.country,mandate.target);
+        const bool has_order=std::any_of(markets_.begin(),markets_.end(),[&](const auto& row) {
+            const auto& [key,quote]=row;
+            return key.second==mandate.target&&quote.floor<quote.ceiling&&
+                   quote.solvent_demand>0&&sovereignty_.contains(key.first)&&
+                   sovereignty_.at(key.first)==mandate.country;
+        });
+        ensure(cost>0&&mandate.authority_cost==cost&&has_order,
+               "P1 consumption tax requires a lawful good, actual buy orders and exact authority");
+        for(const auto& [id,active]:p1_mandates_) {
+            (void)id;
+            ensure(!active.active||active.kind!=P1PoliticalMandateKind::consumption_tax||
+                   active.country!=mandate.country||active.target!=mandate.target,
+                   "P1 consumption tax cannot stack for the same country and good");
+        }
+    } else throw std::invalid_argument("P1 unknown authority mandate kind");
     ensure(p1_authority_budget(mandate.country).available>=
                mandate.authority_cost,
            "P1 insufficient unreserved national authority");
@@ -161,6 +181,13 @@ inline void IntegratedWorld::p1_advance_political_policies(std::int64_t today) {
     require_stage({9});
     for(auto& [id,m]:p1_mandates_) {
         if(!m.active)continue;
+        if(m.kind==P1PoliticalMandateKind::consumption_tax) {
+            if(!p1_consumption_tax_authority_cost(m.country,m.target)) {
+                m.active=false;
+                events_.push_back("p1-consumption-tax-right-expired:"+id);
+            }
+            continue;
+        }
         if(m.kind==P1PoliticalMandateKind::regional_decree) {
             if(!sovereignty_.contains(m.target)||
                sovereignty_.at(m.target)!=m.country) {
