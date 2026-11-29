@@ -1150,7 +1150,54 @@ static void paid_consumption_tax(bool explicit_buyer) {
     check(state().p1_authority_budget("A").reserved==0,"repeal did not release authority");
 }
 
+static void staple_substitution_uses_paid_prices() {
+    using namespace phasec;
+    phasegh::World gh(24005);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");
+    geo.seed_unit(1,"A","ROOT");geo.seed_assignment(1,1);
+    const auto slice=add_worker(gh,5);
+    auto& c=geo.seed_core().seed_core();
+    const auto wallet="HH:"+std::to_string(c.seed_population().slice(slice).key.household);
+    c.seed_actor(wallet,300);c.seed_actor("A",0);
+    c.seed_actor("FRESH",0);c.seed_actor("STORE",0);
+    c.seed_government("A","HEAD","PM",5,3);
+    c.seed_p1_constitution("A",{P1GovernancePrinciple::monarchy,
+        P1PowerDistribution::autocracy,P1LegislatureKind::none,"fixture"});
+    c.p2_seed_base({"A:power","A","distribution_of_power","","law_autocracy","fixture"});
+    c.p2_seed_base({"A:tax","A","taxation","national","law_consumption_based_taxation","fixture"});
+    c.seed_market("R","food",10,10,15);
+    c.seed_market("R","groceries",9,9,15);
+    c.seed_stock("FRESH","R","food",100);
+    c.seed_stock("STORE","R","groceries",100);
+    p0::Policies rules;
+    rules.monthly_clothing_units_per_person=0;
+    auto native=daily::World::adopt(std::move(gh),29);
+    p0::PoliticalOrder order;
+    order.date=native.date();
+    order.mandate={"grocery-tax","A","groceries",P1PoliticalMandateKind::consumption_tax,
+        P1DecreeKind::construction_drive,150};
+    rules.political_orders.push_back(order);
+    p0::DailyGame game(std::move(native),rules);
+    const auto ledger=[&]()->const IntegratedWorld& {
+        return game.world().engine().base().core().core();
+    };
+    game.advance_day();
+    check(ledger().cash("STORE")==45&&ledger().cash(wallet)==255&&ledger().cash("A")==0,
+          "untaxed cheaper groceries were not selected before the effective day");
+    p0::DailyGame replay(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(game.world())),rules);
+    game.advance_day();replay.advance_day();
+    check(ledger().cash("STORE")==45&&ledger().stock("STORE","R","groceries")==95&&
+          ledger().cash("FRESH")==50&&ledger().stock("FRESH","R","food")==95&&
+          ledger().cash("A")==0&&ledger().cash(wallet)==205,
+          "staple substitution used untaxed shelf prices rather than buyer prices");
+    check(daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(replay.world()),
+          "tax-sensitive substitution changed after loading the same state");
+}
+
 int main() {
+    staple_substitution_uses_paid_prices();
     paid_consumption_tax(false);
     paid_consumption_tax(true);
     for(const auto trial:{DistilleryTrial::unpriced,DistilleryTrial::no_gap,

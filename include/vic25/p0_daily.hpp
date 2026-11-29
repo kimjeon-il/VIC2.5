@@ -771,8 +771,8 @@ inline const char* preferred_basic_food(const phasec::IntegratedWorld* markets,
                                        const std::string& region) {
     if(markets && markets->has_market(region,"food") &&
                   markets->has_market(region,"groceries") &&
-                  markets->market(region,"groceries").price<
-                  markets->market(region,"food").price)return "groceries";
+                  markets->household_purchase_unit_quote(region,"groceries")<
+                  markets->household_purchase_unit_quote(region,"food"))return "groceries";
     return default_staple(markets,region,"food","groceries");
 }
 inline const char* other_basic_food(std::string_view good) {
