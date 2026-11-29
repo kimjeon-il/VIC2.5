@@ -412,6 +412,41 @@ def executive_tax_levels(work):
     assert scheduled["status"]["pending_income_tax_ppm"] == 125_000
     assert applied["ok"] and applied["status"]["income_tax_ppm"] == 125_000
     assert "income_tax_level" not in applied["status"]
+    assert applied["status"]["taxation_law"] == "law_proportional_taxation"
+    custom_save = work / "tax-level-custom.sav"
+    raw = panel(f"history-open {start}", "choose-country AAA", "income-tax 20",
+                "step 31", f"save {custom_save}")[-2]["status"]
+    assert raw["income_tax_ppm"] == 200_000 and "income_tax_level" not in raw
+    raw_loaded, restored_level = panel(f"history-load {custom_save}", "tax-level medium")
+    assert raw_loaded["status"] == raw
+    assert restored_level["ok"], restored_level
+    assert restored_level["status"]["income_tax_level"] == "medium"
+    assert restored_level["status"]["income_tax_ppm"] == raw["income_tax_ppm"]
+    button_save = work / "tax-level-play.sav"
+    _, base, invalid_level, already, changed, saved_level, paid_level, other = panel(
+        f"history-open {start}", "choose-country AAA", "tax-level impossible",
+        "tax-level medium", "tax-level high", f"save {button_save}", "step 1",
+        "choose-country CCC")
+    assert not invalid_level["ok"] and invalid_level["status"] == base["status"]
+    assert not already["ok"] and already["status"] == base["status"]
+    assert changed["ok"], changed
+    assert changed["status"]["date"] == "1836-01-02"
+    assert changed["status"]["income_tax_level"] == "high"
+    assert changed["status"]["income_tax_ppm"] == 250_000
+    assert changed["status"]["treasury"] == 70
+    assert paid_level["status"]["treasury"] == 95
+    assert paid_level["status"]["revenue"] == 45
+    assert base["status"]["wage_tax_rates_ppm"] == {
+        "very_low": 100_000, "low": 150_000, "medium": 200_000,
+        "high": 250_000, "very_high": 300_000}
+    assert other["status"]["wage_tax_rates_ppm"] == {
+        "very_low": 100_000, "low": 125_000, "medium": 150_000,
+        "high": 175_000, "very_high": 200_000}
+    assert other["status"]["income_tax_level"] == "very_high"
+    assert other["status"]["treasury"] == 25
+    after_load, after_wage = panel(f"history-load {button_save}", "step 1")
+    assert after_load["status"] == changed["status"]
+    assert after_wage["status"] == paid_level["status"]
     for invalid, message in (
         (aaa.replace(" medium", ""), "taxation level"),
         (aaa.replace("medium", "impossible"), "taxation level"),

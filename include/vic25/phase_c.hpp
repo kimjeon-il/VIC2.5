@@ -4101,6 +4101,22 @@ public:
         if(it==country_wage_tax_levels_.end())return std::nullopt;
         return it->second;
     }
+    void set_executive_wage_tax_level(const std::string& country,
+            const std::string& proposer,WageTaxLevel level) {
+        require_stage({9});
+        ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
+               governments_.at(country).prime_minister==proposer&&!pending_country_tax(country),
+               "unauthorized or pending historical wage tax policy");
+        const auto law=p2_selected_law(country,"taxation");
+        const auto ppm=law?canonical_wage_tax_ppm(*law,level):std::nullopt;
+        ensure(ppm&&national_income_tax_rate_permitted(country,*ppm),
+               "wage tax level outside the active taxation law");
+        ensure(country_wage_tax_level(country)!=level,
+               "wage tax level already selected");
+        country_income_tax_.erase(country);
+        country_wage_tax_levels_.insert_or_assign(country,level);
+        events_.push_back("executive-wage-tax-level:"+country);
+    }
     [[nodiscard]] int income_tax_ppm() const { return income_tax_ppm_; } // legacy only
     [[nodiscard]] int income_tax_ppm(const std::string& country)const {
         ensure(governments_.contains(country),"unknown tax jurisdiction");
