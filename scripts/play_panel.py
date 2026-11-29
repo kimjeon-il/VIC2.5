@@ -178,6 +178,10 @@ class PlayPanel:
         self.tax_level_choice.grid(row=1, column=2, padx=5, pady=(4, 0))
         self.tax_level_choice.grid_remove()
         self.tax_level_choice.bind("<Return>", lambda event: self.set_income_tax())
+        self.tax_level_choice.bind("<<ComboboxSelected>>", lambda event: self._update_tax_level_preview())
+        self.tax_level_preview = ttk.Label(actions)
+        self.tax_level_preview.grid(row=4, column=1, columnspan=3, sticky="w", pady=(4, 0))
+        self.tax_level_preview.grid_remove()
         self.tax_button = ttk.Button(actions, text="소득세 제출 후 하루 진행", command=self.set_income_tax)
         self.tax_button.grid(row=1, column=3, pady=(4, 0))
         self.tax_entry.bind("<Return>", lambda event: self.set_income_tax())
@@ -274,6 +278,7 @@ class PlayPanel:
                 widget.grid()
             else:
                 widget.grid_remove()
+        self._update_tax_level_preview()
         budget = self._budget(self.current)
         history_works = history and "public_works" in self.current
         spending_ready = ready and (history_works or spending_vote or
@@ -585,9 +590,12 @@ class PlayPanel:
                 market += (f"\n변동가 지역의 식품 단가: {price} "
                            f"· 전날 살 돈은 있었지만 못 산 양: {prices['purchase_gap']}")
         self.market.set(market)
-        scope = ("입력된 시험용 정부에서만 소득세를 바꿀 수 있습니다. "
-                 "새 세율은 다음 달 첫날 처리부터 임금 원천징수에 적용됩니다."
-                 if can_edit_tax else "이 국가에는 소득세를 조작할 수 있는 정부 자료가 없습니다.")
+        if status.get("taxation_law"):
+            scope = "단계를 제출하면서 처리하는 하루의 급여에는 현재 세율을 씁니다."
+        elif can_edit_tax:
+            scope = "직접 입력한 소득세율은 다음 달 첫날부터 적용됩니다."
+        else:
+            scope = "이 국가에는 소득세를 조작할 수 있는 정부 자료가 없습니다."
         self.diplomacy.set(scope + " 식량 생산·임금·구매는 입력된 지역에서 자동으로 처리됩니다.")
         market_title = "지역 식량·산업 시장" if economy and economy.get("copper_telephone") else "지역 식량 시장"
         titles = ("영토·국고" if has_treasury else "선택 국가의 영토",
@@ -869,6 +877,18 @@ class PlayPanel:
             self.notice.set(f"오류: 관세율을 0부터 {limit} 사이의 정수로 입력하세요.")
             return
         self._send("tariff " + value)
+
+    def _update_tax_level_preview(self):
+        status = self.current or {}
+        level = self.TAX_LEVELS.get(self.tax_level.get())
+        rate = status.get("wage_tax_rates_ppm", {}).get(level)
+        if (rate is None or level == status.get("income_tax_level")
+                or status.get("pending_income_tax_ppm") is not None):
+            self.tax_level_preview.grid_remove()
+            return
+        self.tax_level_preview.configure(
+            text=f"선택한 기본 임금세율: {self._percent(rate)}% · 제출 후 다음 급여부터")
+        self.tax_level_preview.grid()
 
     def set_income_tax(self):
         if (not self.current or self._industry(self.current) or self._legislature(self.current)

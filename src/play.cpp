@@ -2233,8 +2233,20 @@ std::string history_panel_status(const p0::DailyGame& game,const std::string& se
         fiscal_status(out,fiscal);
         if(history_direct_tax(core,selected)) {
             const auto law=core.p2_taxation_choice(selected);
-            if(!law.empty())
-                out<<",\"taxation_law\":"<<json_string(law);
+            if(!law.empty()) {
+                out<<",\"taxation_law\":"<<json_string(law)
+                   <<",\"wage_tax_rates_ppm\":{";
+                bool comma_rate=false;
+                for(std::size_t i=0;i<phasec::wage_tax_level_names.size();++i) {
+                    const auto rate=phasec::canonical_wage_tax_ppm(
+                        law,static_cast<phasec::WageTaxLevel>(i));
+                    if(!rate)continue;
+                    if(comma_rate)out<<',';
+                    comma_rate=true;
+                    out<<json_string(phasec::wage_tax_level_names[i])<<':'<<*rate;
+                }
+                out<<'}';
+            }
             if(const auto level=core.country_wage_tax_level(selected))
                 out<<",\"income_tax_level\":"<<json_string(
                     phasec::wage_tax_level_names.at(static_cast<std::size_t>(*level)));
