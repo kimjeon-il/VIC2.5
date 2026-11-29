@@ -3165,11 +3165,7 @@ public:
                          const std::vector<std::string>& supporting_parties, int ppm) {
         require_stage({9});
         ensure(ppm>=0&&ppm<=1'000'000,"invalid tax rate");
-        const auto lower=p2_rule(country,country,
-                                 P2ClauseKind::income_tax_min_ppm).value_or(0);
-        const auto upper=p2_rule(country,country,
-                                 P2ClauseKind::income_tax_max_ppm).value_or(1'000'000);
-        ensure(lower<=upper&&ppm>=lower&&ppm<=upper,
+        ensure(national_income_tax_rate_permitted(country,ppm),
                "P2 national tax proposal outside binding legal rate limits");
         const auto& g=governments_.at(country);
         ensure(g.prime_minister==proposer&&!has_pending_country_tax(country),
@@ -4812,7 +4808,11 @@ public:
     // month. The ordinary legacy month engine remains unchanged.
     void phase_time_begin_calendar_month() {
         require_stage({0});
-        open_month();
+        open_month(false);
+    }
+    void phase_time_apply_calendar_month_tax_orders() {
+        require_stage({0});
+        apply_calendar_month_tax_orders();
     }
 
     // Daily real-ledger transaction, deliberately separate from legacy
@@ -6270,7 +6270,28 @@ private:
         }
         return n;
     }
-    void open_month() {
+    [[nodiscard]] bool national_income_tax_rate_permitted(
+            const std::string& country,int ppm) const {
+        const auto lower=p2_rule(country,country,
+                                 P2ClauseKind::income_tax_min_ppm).value_or(0);
+        const auto upper=p2_rule(country,country,
+                                 P2ClauseKind::income_tax_max_ppm).value_or(1'000'000);
+        return ppm>=lower&&ppm<=upper;
+    }
+    void apply_calendar_month_tax_orders() {
+        const auto orders=scheduled_country_income_tax_.find(month());
+        if(orders==scheduled_country_income_tax_.end())return;
+        for(const auto& [country,ppm]:orders->second) {
+            ensure(governments_.contains(country),
+                   "country tax effective without government");
+            if(national_income_tax_rate_permitted(country,ppm))
+                country_income_tax_[country]=ppm;
+            else
+                events_.push_back("country-tax-order-invalidated:"+country);
+        }
+        scheduled_country_income_tax_.erase(orders);
+    }
+    void open_month(bool apply_country_tax_orders=true) {
         resources_.clear_month();
         phase_d_reservation_mode_=false;
         paid_staff_this_month_.clear();
@@ -6336,15 +6357,7 @@ private:
             income_tax_ppm_=t->second;
             scheduled_income_tax_.erase(t);
         }
-        if(auto taxes=scheduled_country_income_tax_.find(month());
-           taxes!=scheduled_country_income_tax_.end()) {
-            for(const auto& [country,ppm]:taxes->second) {
-                ensure(governments_.contains(country),
-                       "country tax effective without government");
-                country_income_tax_[country]=ppm;
-            }
-            scheduled_country_income_tax_.erase(taxes);
-        }
+        if(apply_country_tax_orders)apply_calendar_month_tax_orders();
         for(auto it=pending_civilian_spending_caps_.begin();
             it!=pending_civilian_spending_caps_.end();) {
             if(it->second.first!=month()) { ++it; continue; }

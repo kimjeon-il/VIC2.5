@@ -1648,6 +1648,10 @@ public:
                 Stage stage{live,next,i};
                 for(const auto& callback:tasks[static_cast<std::size_t>(i)])
                     callback(stage);
+                // Native calendar laws effective today precede tax orders.
+                // The approved rate still settles before any payroll.
+                if(i==0&&first_calendar_day)
+                    live.phase_time_apply_calendar_month_tax_orders();
                 if(i==11) {
                     next.finalize(live);
                     live.phase_d_daily_finish_resources();
