@@ -496,8 +496,11 @@ def consumption_tax_panel(work):
     assert adopted["ok"] and adopted["status"]["consumption_tax"]["goods"][0]["active"]
     assert adopted["status"]["treasury"] == 50
     assert paid["status"]["treasury"] == 55
+    assert "consumption_tax_revenue" not in adopted["status"]
+    assert paid["status"]["revenue"] == paid["status"]["consumption_tax_revenue"] == 5
     assert repealed["ok"] and not repealed["status"]["consumption_tax"]["goods"][0]["active"]
     assert repealed["status"]["treasury"] == after["status"]["treasury"] == 60
+    assert after["status"]["revenue"] == after["status"]["consumption_tax_revenue"] == 10
     assert "consumption_tax" not in peer["status"]
     loaded, replay = panel(f"history-load {save}", "consumption-tax remove groceries")
     assert loaded["status"] == paid["status"] and replay["status"] == repealed["status"]
@@ -512,6 +515,15 @@ def consumption_tax_panel(work):
     start.write_text(fixture.replace("100 10 100 100 10 11", "100 10 100 100"), encoding="ascii")
     _, fixed, failed = panel(f"history-open {start}", "choose-country AAA", "consumption-tax add groceries")
     assert "consumption_tax" not in fixed["status"] and not failed["ok"]
+
+    mixed = fixture.replace("consumption_based_taxation", "proportional_taxation").replace(
+        "food-mill 7 1 31 31 100 1", "food-mill 7 1 310 31 100 1")
+    start.write_text(mixed, encoding="ascii")
+    _, _, adopted, paid = panel(
+        f"history-open {start}", "choose-country AAA", "consumption-tax add groceries", "step 1")
+    assert adopted["ok"] and adopted["status"]["revenue"] == 2
+    assert paid["ok"] and paid["status"]["treasury"] == 59
+    assert paid["status"]["revenue"] == 9 and paid["status"]["consumption_tax_revenue"] == 5
 
 
 def executive_tax_levels(work):

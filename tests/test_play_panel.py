@@ -1083,6 +1083,7 @@ def run_history_consumption_tax(root, panel, directory):
     panel.step_button.invoke()
     wait(root, panel)
     assert panel.current["treasury"] == 55 and "누적 세입: 5" in panel.budget.get()
+    assert "기록된 소비세: 5 (세입에 포함)" in panel.budget.get()
     panel.consumption_button.invoke()
     wait(root, panel)
     assert panel.current["treasury"] == 60 and "부과 후" in panel.consumption_button.cget("text")

@@ -120,7 +120,7 @@ struct CountryFiscalView {
     Money cash{}, bank_debt{};
     int income_tax_ppm{};
     Money bond_principal{},unpaid_coupons{};
-    Money realized_revenue{},realized_expenditure{};
+    Money realized_revenue{},realized_expenditure{},consumption_tax_revenue{};
 };
 struct WageArrearsClaim {
     std::string id,employer,worker,treasury,country;
@@ -3234,11 +3234,14 @@ public:
         for(const auto& [key,amount]:sovereign_coupon_due_)
             if(sovereign_bonds_.at(key.first).country==country)
                 due=phaseb::add_checked(due,amount);
+        const auto consumption_account=account(treasury,"consumption_tax_revenue");
+        const Money consumption=money_.has_account(consumption_account)?
+                                 -money_.balance(consumption_account):0;
         return {country,treasury,cash(treasury),
                 outstanding_loan(treasury),income_tax_ppm(country),
                 sovereign_bond_principal(country),due,
-                -money_.balance(account(treasury,"revenue")),
-                money_.balance(account(treasury,"expense"))};
+                phaseb::add_checked(-money_.balance(account(treasury,"revenue")),consumption),
+                money_.balance(account(treasury,"expense")),consumption};
     }
     // Scenario-defined civilian funding authority, not a universal
     // appropriation power or a substitute for parliamentary approval.
@@ -3491,8 +3494,13 @@ private:
             {account(from,"expense"),gross,0},{account(from,"cash"),0,gross},
             {account(to,"cash"),amount,0},{revenue,0,amount}};
         if(tax) {
+            // Categorize the same taxable receipt, without crediting the
+            // general revenue account a second time.
+            const auto tax_account=account(*tax_treasury,"consumption_tax_revenue");
+            if(!money_.has_account(tax_account))
+                money_.add_account(tax_account,*tax_treasury,AccountType::revenue);
             journal.push_back({account(*tax_treasury,"cash"),tax,0});
-            journal.push_back({account(*tax_treasury,"revenue"),0,tax});
+            journal.push_back({tax_account,0,tax});
         }
         money_.post({unique("pay"),tax?"sale with paid consumption tax":"confirmed transfer",
                      std::move(journal)});

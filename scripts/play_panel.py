@@ -547,6 +547,8 @@ class PlayPanel:
         if has_treasury:
             budget = (self.budget.get() + f"\n국고: {status['treasury']} · 국가 부채: {status['debt']}"
                       f"\n누적 세입: {status['revenue']} · 누적 경상 지출: {status['expenditure']}")
+            if "consumption_tax_revenue" in status:
+                budget += f"\n기록된 소비세: {status['consumption_tax_revenue']} (세입에 포함)"
             if works := status.get("public_works"):
                 budget += f"\n누적 공사 지급액: {works['invoice_paid']}"
             self.budget.set(budget)
