@@ -568,6 +568,59 @@ static void default_wage_tax_tracks_a_law_change_without_rate_order() {
 }
 
 
+static void historical_wage_tax_ordinal_follows_the_active_law() {
+    using namespace phasec;
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"REGION","A");
+    geo.seed_unit(1,"A","Capital");
+    geo.seed_assignment(1,1);
+    auto& c=geo.seed_core().seed_core();
+    c.seed_actor("A",0);
+    c.seed_actor("EMPLOYER",200);
+    c.seed_actor("WORKER",0);
+    c.seed_government("A","HEAD_A","PM_A",1,1);
+    c.seed_country_treasury("A","A");
+    c.seed_p1_constitution("A",{P1GovernancePrinciple::monarchy,
+        P1PowerDistribution::autocracy,P1LegislatureKind::none,"tax-trial"});
+    c.p2_seed_base({"PROPORTIONAL","A","taxation","national",
+                   "proportional_taxation","act:proportional",P2NormTier::statute,{}});
+    c.seed_country_wage_tax_level("A",WageTaxLevel::very_high);
+    auto world=daily::World::adopt(std::move(gh),413);
+    const auto jan1=day({2000,1,1});
+    // A 100-unit payroll under each statute uses the rate actually active that day.
+    phasegh::World::Plan payroll;
+    payroll[5].push_back([](phasegh::Stage& stage){
+        stage.phase_c().wages_under_law("EMPLOYER","WORKER","A",100,"A");
+    });
+    auto first=payroll;
+    first[9].push_back([=](phasegh::Stage& g) {
+        auto& w=g.phase_c();
+        auto bill=bill_for("NEW-TAX-BILL",P2BillAction::enact_or_replace_base,jan1+2);
+        bill.proposed_base={"GRADUATED","A","taxation","national","graduated_taxation",
+                            "act:graduated",P2NormTier::statute,{}};
+        w.p2_submit_bill(std::move(bill),jan1);
+        w.p2_approve_bill("NEW-TAX-BILL",{});
+        w.p2_promulgate_bill("NEW-TAX-BILL","HEAD_A",jan1);
+    });
+    world.advance_day(first);
+    need(actual(world).cash("A")==30 && actual(world).cash("WORKER")==70,
+         "future law changed default wage withholding before the effective day");
+    auto replay=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(world));
+    world.advance_day();
+    replay.advance_day();
+    world.advance_day(payroll);
+    replay.advance_day(payroll);
+    const auto& effective=actual(world);
+    need(effective.p2_is_active_base("GRADUATED") && effective.income_tax_ppm("A")==200'000 &&
+         effective.country_wage_tax_level("A")==WageTaxLevel::very_high &&
+         effective.cash("A")==50 && effective.cash("WORKER")==150 &&
+         effective.cash("EMPLOYER")==0 && !effective.pending_country_tax("A"),
+         "same very high level did not change its actual rate on the effective day");
+    need(daily::SnapshotCodec::encode(world)==daily::SnapshotCodec::encode(replay),
+         "historical wage tax ordinal transition diverges after load");
+}
+
 static void ordinary_contract_payroll_respects_verified_tax_waste() {
     using namespace phasec;
     const auto run=[](People population,bool incorporated,int waste,Money tax,
@@ -640,7 +693,8 @@ int main() {
         default_wage_tax_uses_active_taxation_law();
         default_wage_tax_tracks_a_law_change_without_rate_order();
         ordinary_contract_payroll_respects_verified_tax_waste();
-        std::cout<<"P2 law, amendment, elected-term and tax scenarios: 14 PASS\n";
+        historical_wage_tax_ordinal_follows_the_active_law();
+        std::cout<<"P2 law, amendment, elected-term and tax scenarios: 15 PASS\n";
         return 0;
     }catch(const std::exception& e) {
         std::cerr<<"P2 GOVERNANCE FAILED: "<<e.what()<<"\n";

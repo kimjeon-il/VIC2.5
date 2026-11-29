@@ -374,6 +374,55 @@ def executive_tax(work):
         rejected(run("--history", start), message)
 
 
+
+def executive_tax_levels(work):
+    start = work / "historical-tax-levels.txt"
+    save = work / "historical-tax-levels.sav"
+    header, *rows = FIXTURE.replace("HISTORY-1", "HISTORY-2").splitlines()
+    rows.extend(("land 39 OTHER CCC",
+                 "food-start 7 2 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 5 0 10000",
+                 "food-mill 7 1 3100 31 100 1"))
+    aaa = "executive-start AAA SAMPLE-HEAD SAMPLE-MINISTER 50 law:proportional_taxation medium"
+    ccc = "executive-start CCC OTHER-HEAD OTHER-MINISTER 25 law:graduated_taxation very_high"
+
+    def write(first=aaa, second=ccc):
+        start.write_text("\n".join((header, *rows, first, second)) + "\n", encoding="ascii")
+
+    def panel(*cmds):
+        result = run("--panel-stdio", script="\n".join((*cmds, "quit", "")))
+        success(result)
+        return [json.loads(line) for line in result.stdout.splitlines()[:-1]]
+
+    write()
+    opened, selected, paid, stored, peer = panel(
+        f"history-open {start}", "choose-country AAA", "step 1", f"save {save}",
+        "choose-country CCC")
+    assert all(row["ok"] for row in (opened, selected, paid, stored, peer)), opened
+    assert selected["status"]["income_tax_ppm"] == peer["status"]["income_tax_ppm"] == 200_000
+    assert selected["status"]["income_tax_level"] == "medium"
+    assert peer["status"]["income_tax_level"] == "very_high"
+    assert paid["status"]["treasury"] == 70
+    assert paid["status"]["revenue"] == 20
+    loaded, resumed_peer = panel(f"history-load {save}", "choose-country CCC")
+    assert loaded["status"] == paid["status"]
+    assert resumed_peer["status"] == peer["status"]
+    _, _, scheduled, applied = panel(
+        f"history-open {start}", "choose-country AAA", "income-tax 12.5", "step 31")
+    assert scheduled["ok"] and scheduled["status"]["income_tax_level"] == "medium"
+    assert scheduled["status"]["pending_income_tax_ppm"] == 125_000
+    assert applied["ok"] and applied["status"]["income_tax_ppm"] == 125_000
+    assert "income_tax_level" not in applied["status"]
+    for invalid, message in (
+        (aaa.replace(" medium", ""), "taxation level"),
+        (aaa.replace("medium", "impossible"), "taxation level"),
+        (aaa.replace("proportional_taxation", "bad_law"), "taxation law"),
+        (aaa + " 20", "malformed executive-start"),
+        (aaa.replace("law:proportional_taxation medium", "20 medium"), "malformed executive-start"),
+    ):
+        write(invalid)
+        rejected(run("--history", start), message)
+
+
 def grain_freight(work):
     start = work / "grain-freight.txt"
     header, *rows = FIXTURE.splitlines()
@@ -1053,6 +1102,7 @@ def main():
         local_food_market(work)
         local_food_mill(work)
         executive_tax(work)
+        executive_tax_levels(work)
         grain_freight(work)
         bundled_trial(work)
         staple_price_shock(work)
