@@ -1026,10 +1026,21 @@ def run_history_tax_level(root, panel, directory):
     assert panel.tax_level_choice.get() == "보통"
     assert tuple(panel.tax_level_choice["values"]) == ("매우 낮음", "낮음", "보통", "높음", "매우 높음")
     assert "과세법: 비례과세" in panel.policy.get() and "임금세율: 20%" in panel.policy.get()
+    assert "현재 세율" in panel.diplomacy.get() and "다음 달" not in panel.diplomacy.get()
+    assert not panel.tax_level_preview.winfo_ismapped()
+    before = panel.current
     panel.tax_level_choice.current(3)
+    panel.tax_level_choice.event_generate("<<ComboboxSelected>>")
+    root.update()
+    assert panel.tax_level_preview.winfo_ismapped()
+    assert "25%" in panel.tax_level_preview.cget("text")
+    assert "다음 급여부터" in panel.tax_level_preview.cget("text")
+    assert "임금세율: 20%" in panel.policy.get()
+    assert panel.current == before and panel.current["treasury"] == 50
     panel.tax_button.invoke()
     wait(root, panel)
     assert panel.current["income_tax_level"] == "high"
+    assert not panel.tax_level_preview.winfo_ismapped()
     assert panel.current["treasury"] == 70
     assert "임금세율: 25%" in panel.policy.get()
     panel.step_button.invoke()
