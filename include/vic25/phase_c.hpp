@@ -2476,11 +2476,11 @@ public:
             solvent,1'000'000-p5_guerrilla_disruption_ppm(region),1'000'000);
         const Quantity fulfilled=std::min(accessible,available);
         m.solvent_demand=phaseb::add_checked(m.solvent_demand,solvent);
-        // A second household viewing the same seller's remaining inventory
-        // must not count the same physical stock as newly offered supply.
-        // This conservative upper bound is exact for one seller per market.
+        // Current inventory is measured before transfer. Add only prior
+        // deliveries, which have already left seller stock. Taking the max
+        // avoids counting the same remaining offer on subsequent orders.
         m.stock_offered=std::max(m.stock_offered,
-            phaseb::add_checked(m.delivered-fulfilled,available));
+            phaseb::add_checked(m.delivered,available));
         m.delivered=phaseb::add_checked(m.delivered,fulfilled);
         m.unmet=phaseb::add_checked(m.unmet,solvent-fulfilled);
         if(fulfilled>0) trade(seller,buyer,region,good,fulfilled,m.price);
