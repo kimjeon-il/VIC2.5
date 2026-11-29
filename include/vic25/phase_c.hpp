@@ -87,6 +87,19 @@ inline std::optional<int> canonical_wage_tax_ppm(std::string_view law,WageTaxLev
     return std::nullopt;
 }
 
+// Dividend component paid by private owners, not government ownership receipts.
+// Victoria 3 1.15.2: common/laws/01_taxation.txt, very low to very high.
+inline int canonical_dividend_tax_ppm(std::string_view law,WageTaxLevel level) {
+    const auto i=static_cast<std::size_t>(level);
+    if(i>=wage_tax_level_names.size())return 0;
+    if(law.starts_with("law_"))law.remove_prefix(4);
+    if(law=="proportional_taxation")
+        return std::array{25'000,50'000,100'000,150'000,200'000}[i];
+    if(law=="graduated_taxation")
+        return std::array{100'000,150'000,200'000,250'000,300'000}[i];
+    return 0;
+}
+
 // A query projection over C's existing financial accounts; not another ledger.
 struct CountryFiscalView {
     std::string country, treasury;
@@ -222,6 +235,7 @@ struct AdvanceReport {
 };
 
 class IntegratedWorld {
+    using P1PopulationTotals=std::map<std::string,People>;
     friend struct SnapshotCodec;
     friend class ::vic25::phasegh::Stage;
 public:
@@ -1199,9 +1213,36 @@ public:
     // The first automatic slice is a sole registered household owner,
     // not a proxy for all public or mixed forms of building ownership.
     void phase_time_share_private_goods_surplus(
-            const std::string& firm,Money reserve,
-            const std::set<std::string>& living_household_wallets) {
+            const std::map<std::string,Money>& firm_reserves) {
         require_stage({5});
+        // Resolve live owners, not the location of the firm or its customers.
+        // A pooled wallet can be taxed only if all of its resident slices
+        // are in incorporated territory of one known country.
+        std::map<std::string,std::string> living_households;
+        for(const auto& [id,pop]:people_.slices()) {
+            (void)id;
+            if(pop.count<=0)continue;
+            const auto wallet="HH:"+std::to_string(pop.key.household);
+            const auto& region=people_.demographic(pop.key.demographic).region;
+            const auto owner=sovereignty_.find(region);
+            const std::string country=owner!=sovereignty_.end()&&
+                p1_region_incorporated(region)==std::optional<bool>{true}
+                ?owner->second:std::string{};
+            const auto [entry,first]=living_households.try_emplace(wallet,country);
+            if(!first&&entry->second!=country)entry->second.clear();
+        }
+        std::map<std::string,int> collectible_rates;
+        std::optional<P1PopulationTotals> population;
+        for(const auto& [firm,reserve]:firm_reserves)
+            phase_time_pay_private_goods_surplus(firm,reserve,living_households,
+                                                 collectible_rates,population);
+    }
+private:
+    void phase_time_pay_private_goods_surplus(
+            const std::string& firm,Money reserve,
+            const std::map<std::string,std::string>& living_households,
+            std::map<std::string,int>& collectible_rates,
+            std::optional<P1PopulationTotals>& population) {
         ensure(reserve>=0,"negative firm operating reserve");
         const auto asset="company:"+firm;
         if(!actors_.contains(firm)||!is_private_registered_company(firm)||
@@ -1218,8 +1259,9 @@ public:
         const auto holders=ownership_.holders(asset);
         if(holders.size()!=1)return;
         const auto& holder=holders.begin()->first;
+        const auto household=living_households.find(holder);
         if(holder==firm||!actors_.contains(holder)||
-           !living_household_wallets.contains(holder))return;
+           household==living_households.end())return;
         const auto free=phase_d_cash_available(firm);
         const auto receipts=private_goods_receipts(firm);
         const auto expenses=money_.balance(account(firm,"expense"));
@@ -1227,9 +1269,28 @@ public:
         const auto paid=money_.has_account(paid_key)?money_.balance(paid_key):0;
         if(free<=reserve||receipts<=expenses||receipts-expenses<=paid)return;
         const Money distributable=std::min(free-reserve,receipts-expenses-paid);
-        post_paid_dividend(firm,holder,distributable);
+        const auto& country=household->second;
+        Money tax=0;
+        std::string treasury;
+        if(!country.empty()&&has_country_treasury(country)) {
+            const auto [rate,first]=collectible_rates.try_emplace(country);
+            if(first) {
+                rate->second=canonical_dividend_tax_ppm(p2_taxation_choice(country),
+                    country_wage_tax_level(country).value_or(WageTaxLevel::medium));
+                if(rate->second>0) {
+                    const auto admin=p1_bureaucracy_for_batch(country,population);
+                    if(admin.capacity.complete)
+                        rate->second=static_cast<int>(p4_scaled(
+                            rate->second,1'000'000-admin.tax_waste_ppm,1'000'000));
+                }
+            }
+            treasury=country_treasury(country);
+            if(holder!=treasury)tax=p4_scaled(distributable,rate->second,1'000'000);
+        }
+        post_paid_dividend(firm,holder,distributable,treasury,tax);
         events_.push_back("automatic-registered-household-dividend-paid");
     }
+public:
     void issue_bond(const std::string& bond_id, const std::string& government,
                     const std::string& buyer, Money face) {
         require_stage({1});
@@ -3346,17 +3407,25 @@ private:
             {account(to, "cash"), amount, 0}, {revenue, 0, amount}}});
         events_.push_back("payment");
     }
-    void post_paid_dividend(const std::string& firm,const std::string& holder,Money amount) {
+    void post_paid_dividend(const std::string& firm,const std::string& holder,Money amount,
+                            const std::string& treasury={},Money tax=0) {
         std::string retained=account(firm,"capital");
         if(is_private_registered_company(firm)) {
             retained=account(firm,"paid_equity_distributions");
             if(!money_.has_account(retained))
                 money_.add_account(retained,firm,AccountType::equity);
         }
-        money_.post({unique("dividend"),
-            "net shareholder dividend after administrative waste", {
-            {retained, amount, 0}, {account(firm, "cash"), 0, amount},
-            {account(holder, "cash"), amount, 0}, {account(holder, "revenue"), 0, amount}}});
+        const Money net=amount-tax;
+        std::vector<Posting> journal{
+            {retained,amount,0},{account(firm,"cash"),0,amount},
+            {account(holder,"cash"),net,0},{account(holder,"revenue"),0,net}};
+        if(tax) {
+            journal.push_back({account(treasury,"cash"),tax,0});
+            journal.push_back({account(treasury,"revenue"),0,tax});
+        }
+        money_.post({unique("dividend"),tax?"private dividend after tax withholding":
+                    "net shareholder dividend after administrative waste",journal});
+        if(tax)events_.push_back("private-dividend-tax-collected");
     }
 public:
     void wages(const std::string& payer, const std::string& worker,
@@ -4163,7 +4232,6 @@ private:
                coalition_seats(supporting_parties,result)>=government.quorum,
                "insufficient lawful national parliamentary confidence");
     }
-    using P1PopulationTotals=std::map<std::string,People>;
     [[nodiscard]] P1PopulationTotals p1_population_totals(
         const std::string* country=nullptr)const;
     [[nodiscard]] P1BureaucracyView p1_bureaucracy_with_population(

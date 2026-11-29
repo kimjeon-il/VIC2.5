@@ -200,6 +200,61 @@ def owner_dividend_restores_household_purchase(work):
         rejected(run("--history", start), message)
 
 
+
+def private_dividend_tax_uses_the_owner_and_tax_level(work):
+    start = work / "private dividend tax.txt"
+    fixture = ("VIC25-HISTORY-2 FICTIONAL_OWNER_TAX 1840 1\n"
+               "land 7 RIVER FOOD-LAND\n"
+               "land 8 COAST OTHER-LAND\n"
+               "food-start 7 1 240 F SAMPLE-CULTURE SAMPLE-FAITH 20 20 2 4\n"
+               "food-owner 7 4\n"
+               "executive-start FOOD-LAND HEAD PRIME 50 law:proportional_taxation medium\n"
+               "executive-start OTHER-LAND OTHER-HEAD OTHER-PRIME 80 law:graduated_taxation very_high\n")
+    cases = (
+        ("incorporated", 2, None, "proportional_taxation"),
+        ("incorporated", 3, "high", "proportional_taxation"),
+        ("incorporated", 4, None, "graduated_taxation"),
+        ("incorporated", 0, None, "per_capita_based_taxation"),
+        ("unincorporated", 0, "high", "proportional_taxation"),
+        (None, 0, None, "proportional_taxation"),
+    )
+    for trial, (incorporation, tax, level, law) in enumerate(cases):
+        checkpoint = work / f"dividend tax before payment {trial}.sav"
+        direct = work / f"dividend tax direct {trial}.sav"
+        replay = work / f"dividend tax replay {trial}.sav"
+        record = f"state-status 7 {incorporation}\n" if incorporation else ""
+        start.write_text(fixture.replace("proportional_taxation", law) + record, encoding="ascii")
+        policy = f"tax-level {level}\n" if level else ""
+        days = 30 if level else 31
+        result = run("--panel-stdio", script=(
+            f"history-open {start}\nchoose-country FOOD-LAND\n{policy}"
+            f"step {days}\nsave {checkpoint}\nstep 1\nsave {direct}\n"
+            "choose-country OTHER-LAND\nquit\n"))
+        success(result)
+        replies = list(map(json.loads, result.stdout.splitlines()))
+        assert all(r["ok"] for r in replies), replies
+        before, after, other = (replies[i]["status"] for i in (-6, -4, -2))
+        assert (before["date"], before["treasury"], before["revenue"]) == ("1840-02-01", 50, 0), before
+        assert (after["date"], after["treasury"], after["revenue"]) == ("1840-02-02", 50 + tax, tax), after
+        eco = after["history"]["economy"]
+        # At tax zero the owner's full payout finances one extra purchase.
+        assert (eco["food_stock"], eco["household_cash"], eco["seller_cash"]) == (
+            1 if tax else 0, 20 - tax if tax else 0, 4 if tax else 24), eco
+        assert (other["treasury"], other["revenue"]) == (80, 0), other
+        start.unlink()
+        result = run("--panel-stdio", script=f"history-load {checkpoint}\nstep 1\nsave {replay}\nquit\n")
+        success(result)
+        assert json.loads(result.stdout.splitlines()[1])["status"] == after
+        assert direct.read_bytes() == replay.read_bytes()
+
+    for record, error in (("state-status 9 incorporated\n", "requires an existing land province"),
+                          ("state-status 7 colony\n", "invalid state-status record"),
+                          ("state-status 7 incorporated\nstate-status 7 unincorporated\n",
+                           "duplicate state-status province")):
+        start.write_text(fixture + record, encoding="ascii")
+        rejected(run("--history", start), error)
+
+
 def local_food_market(work):
     start = work / "local market.txt"
     legacy_header, *rows = FIXTURE.splitlines()
@@ -1134,6 +1189,7 @@ def main():
         history_panel(start, work, tutorial, saved)
         two_foods_share_one_need(work)
         owner_dividend_restores_household_purchase(work)
+        private_dividend_tax_uses_the_owner_and_tax_level(work)
         local_food_market(work)
         local_food_mill(work)
         executive_tax(work)

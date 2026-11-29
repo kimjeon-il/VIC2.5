@@ -553,6 +553,7 @@ inline daily::World open(const std::filesystem::path& path,
     std::map<Id,FoodStart> food_starts;
     std::map<Id,FoodAlternate> alternates;
     FoodOwnerReserves food_owners;
+    std::map<Id,bool> state_status;
     std::map<Id,CopperTelephoneStart> copper_telephones;
     std::map<Id,MillStart> mills;
     std::map<std::string,ExecutiveStart> executives;
@@ -584,6 +585,14 @@ inline daily::World open(const std::filesystem::path& path,
             continue;
         }
         const Id id=positive(id_text,"invalid province ID");
+        if(type=="state-status") {
+            if(!economy_allowed)throw std::invalid_argument("state-status requires VIC25-HISTORY-2");
+            if(!(row>>a)||row>>extra||(a!="incorporated"&&a!="unincorporated"))
+                throw std::invalid_argument("invalid state-status record");
+            if(!state_status.emplace(id,a=="incorporated").second)
+                throw std::invalid_argument("duplicate state-status province");
+            continue;
+        }
         if(type=="grain-supply") {
             if(!economy_allowed)throw std::invalid_argument("grain-supply requires VIC25-HISTORY-2");
             if(!supplies.emplace(id,parse_grain_supply(row)).second)
@@ -690,6 +699,11 @@ inline daily::World open(const std::filesystem::path& path,
     }
     if(economy_allowed&&food_starts.empty())
         throw std::invalid_argument("VIC25-HISTORY-2 requires a food-start record");
+    for(const auto& [id,incorporated]:state_status) {
+        (void)incorporated;
+        if(!nodes.contains(id)||nodes.at(id).kind!=geo::Kind::land)
+            throw std::invalid_argument("state-status requires an existing land province");
+    }
     for(const auto& [id,start]:food_starts) {
         (void)start;
         if(!nodes.contains(id)||nodes.at(id).kind!=geo::Kind::land)
@@ -828,6 +842,8 @@ inline daily::World open(const std::filesystem::path& path,
         if(contact.a.kind==geo::Kind::ocean&&contact.b.kind==geo::Kind::ocean)
             world.seed_ocean_border(contact.a.id,contact.b.id);
     if(!executives.empty())seed_executives(world.seed_core().seed_core(),executives);
+    for(const auto& [id,incorporated]:state_status)
+        world.seed_core().seed_core().p1_set_incorporation(world.province(id).region,incorporated);
     for(const auto& [pair,road]:roads) {
         (void)road;
         if(!world.province(pair.first).neighbors.contains(pair.second))
