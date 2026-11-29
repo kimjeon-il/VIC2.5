@@ -3746,6 +3746,8 @@ public:
     void phase_time_settle_wage_arrears(std::int64_t today=-1) {
         require_stage({5});
         std::map<std::string,std::int32_t> country_enforcement;
+        std::map<std::string,int> country_collectible_rate;
+        std::optional<P1PopulationTotals> payroll_population;
         for(auto it=wage_arrears_.begin();it!=wage_arrears_.end();) {
             auto& claim=it->second;
             const Money free=std::max<Money>(0,
@@ -3767,9 +3769,24 @@ public:
             }
             const Money paid=std::min(enforceable,claim.outstanding);
             if(paid<=0){++it;continue;}
-            const int tax=claim.country.empty()?income_tax_ppm_:
-                (governments_.contains(claim.country)?
-                    income_tax_ppm(claim.country):income_tax_ppm_);
+            int tax=income_tax_ppm_;
+            if(!claim.country.empty()&&governments_.contains(claim.country)) {
+                const auto [rate,first]=country_collectible_rate.try_emplace(claim.country);
+                if(first) {
+                    rate->second=income_tax_ppm(claim.country);
+                    if(rate->second>0) {
+                        const auto admin=p1_bureaucracy_for_batch(
+                            claim.country,payroll_population);
+                        // Apply the same verified national tax waste as
+                        // scenario payroll, before carrying fractions of
+                        // the collectible amount for actual paid wages.
+                        if(admin.capacity.complete)
+                            rate->second=static_cast<int>(phaseb::mul_checked(
+                                rate->second,1'000'000-admin.tax_waste_ppm)/1'000'000);
+                    }
+                }
+                tax=rate->second;
+            }
             const auto tax_key=std::pair{claim.worker,claim.treasury};
             const auto prior=wage_tax_fraction_.find(tax_key);
             const Money fraction=(paid%wage_tax_denominator_)*tax+

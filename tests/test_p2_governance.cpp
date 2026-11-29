@@ -567,6 +567,63 @@ static void default_wage_tax_tracks_a_law_change_without_rate_order() {
          "default wage tax law transition diverges after load");
 }
 
+
+static void ordinary_contract_payroll_respects_verified_tax_waste() {
+    using namespace phasec;
+    const auto run=[](People population,bool incorporated,int waste,Money tax,
+                      Money daily_gross=100,int days=1) {
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.seed_province(1,"REGION","A");
+        geo.seed_unit(1,"A","Capital");
+        geo.seed_assignment(1,1);
+        auto& c=geo.seed_core().seed_core();
+        c.seed_actor("A",0);
+        const auto gross=daily_gross*days;
+        c.seed_actor("EMPLOYER",gross);
+        c.seed_government("A","HEAD_A","PM_A",1,1);
+        c.seed_country_treasury("A","A");
+        c.seed_country_income_tax("A",200'000);
+        if(incorporated)c.p1_set_incorporation("REGION",true);
+        auto& pop=c.seed_population();
+        const auto h=pop.household_profile({"REGION","worker","shared",100});
+        const auto e=pop.economic_profile({
+            "REGION","worker","wage","employee",pop.default_education()});
+        const auto d=pop.demographic_profile({"REGION",23640,phaseb::Sex::female,
+            "culture","faith","citizen","free",pop.default_health(),
+            phaseb::Service::civilian});
+        const auto worker=pop.seed_population(d,e,h,population);
+        pop.hire(worker,1,"EMPLOYER","worker",31*daily_gross,{});
+        p0::DailyGame game(daily::World::adopt(std::move(gh),412));
+        const auto admin=actual(game.world()).p1_bureaucracy("A");
+        need(admin.capacity.complete==incorporated && admin.tax_waste_ppm==waste,
+             "payroll test fixture has unexpected tax waste");
+        if(days>1) {
+            game.advance_day();
+            need(actual(game.world()).cash("A")==0,
+                 "small tax was rounded up rather than carried");
+        }
+        p0::DailyGame replay(daily::SnapshotCodec::decode(
+            daily::SnapshotCodec::encode(game.world())));
+        for(int n=days>1?1:0;n<days;++n) {
+            game.advance_day();
+            replay.advance_day();
+        }
+        const auto& settled=actual(game.world());
+        const auto wallet="HH:"+std::to_string(h);
+        need(settled.cash("A")==tax&&settled.cash(wallet)==gross-tax&&
+             settled.cash("EMPLOYER")==0&&settled.wage_arrears().empty(),
+             "real contract paycheck missed verified administrative tax waste");
+        need(daily::SnapshotCodec::encode(game.world())==
+             daily::SnapshotCodec::encode(replay.world()),
+             "ordinary tax-waste payroll diverges after reload");
+    };
+    run(1,true,0,20);
+    run(3'500'000,true,500'000,10);
+    run(3'500'000,false,0,20);
+    run(3'500'000,true,500'000,3,3,10);
+}
+
 int main() {
     try{
         exact_day_law_enactment_amendment_and_repeal();
@@ -582,7 +639,8 @@ int main() {
         pending_tax_respects_effective_ceiling(200'000,200'000,true,250'000);
         default_wage_tax_uses_active_taxation_law();
         default_wage_tax_tracks_a_law_change_without_rate_order();
-        std::cout<<"P2 law, amendment, elected-term and tax scenarios: 13 PASS\n";
+        ordinary_contract_payroll_respects_verified_tax_waste();
+        std::cout<<"P2 law, amendment, elected-term and tax scenarios: 14 PASS\n";
         return 0;
     }catch(const std::exception& e) {
         std::cerr<<"P2 GOVERNANCE FAILED: "<<e.what()<<"\n";
