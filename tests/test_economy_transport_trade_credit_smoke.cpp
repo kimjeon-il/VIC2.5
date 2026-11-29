@@ -407,6 +407,156 @@ static void factory_freight_wages_and_fifty_day_replay(bool route_available) {
     }
 }
 
+// Unlike the grain tariff demonstration, this closed control has a paid
+// return flow. Each workshop buys the other's input and sells its own
+// workers food. No external household income, bank draws or cash top-ups.
+static void reciprocal_staples_recycle_working_capital(bool reverse_service) {
+    constexpr phasec::Money input_price=4;
+    constexpr phasec::Money firm_opening_cash=12;
+    constexpr phasec::Money household_opening_cash=4;
+    phasegh::World opening(24000);
+    auto& geo=opening.seed_geography();
+    geo.seed_province(1,"FIELD","A");
+    geo.seed_province(2,"MILL","B");
+    geo.seed_border(1,2);
+    geo.seed_unit(11,"A","Field");
+    geo.seed_unit(22,"B","Mill");
+    geo.seed_assignment(1,11);
+    geo.seed_assignment(2,22);
+    auto& d=geo.seed_core();
+    auto& c=d.seed_core();
+    for(const std::string country:{"A","B"}) {
+        c.seed_actor(country,0);
+        c.seed_government(country,"HEAD_"+country,"PM_"+country,5,3);
+        c.seed_country_treasury(country,country);
+        // Existing tax-test cases cover withheld wages. Keep this cash loop
+        // closed: there is no authored fiscal expenditure returning taxes.
+        c.seed_country_income_tax(country,0);
+    }
+    c.seed_actor("CARRIER",0);
+    auto& pop=c.seed_population();
+    const auto plant=[&](const std::string& region,const std::string& firm,
+                         const std::string& input,const std::string& output) {
+        c.seed_actor(firm,firm_opening_cash);
+        c.seed_market(region,"food",1,1,1,6);
+        c.seed_market(region,input,input_price,input_price,input_price,0);
+        c.seed_market(region,output,input_price,input_price,input_price,1);
+        c.seed_stock(firm,region,input,1); // a single opening batch per plant
+        const auto h=pop.household_profile({region,"mixed","shared",1});
+        const auto e=pop.economic_profile({region,"worker","wage","employee",
+                                          pop.default_education()});
+        const auto dem=pop.demographic_profile({region,23700,phaseb::Sex::female,
+            "culture","faith","citizen","free",pop.default_health(),phaseb::Service::civilian});
+        const auto worker=pop.seed_population(dem,e,h,1);
+        const auto wallet="HH:"+std::to_string(h);
+        c.seed_actor(wallet,household_opening_cash);
+        pop.hire(worker,1,firm,"worker",30,phaseb::JobRequirements{});
+        c.seed_production_facility(firm+"-PLANT",firm,region,31);
+        phased::IndustryRecipe r;
+        r.id=firm+"-RECIPE";
+        r.site=firm+"-PLANT";
+        r.inputs={{input,1}};
+        r.outputs={{"food",6},{output,1}};
+        r.workers_per_batch=1;
+        d.seed_recipe(r);
+        return wallet;
+    };
+    const auto field_worker=plant("FIELD","FARM","tools","grain");
+    const auto mill_worker=plant("MILL","MILLER","grain","tools");
+    const auto road=[&](int from,int to,const std::string& id) {
+        opening.seed_verified_geographic_link(id,from,to,"road");
+        phasegh::TransportEdge edge;
+        edge.id=id;
+        edge.carrier="CARRIER";
+        edge.from=from;
+        edge.to=to;
+        edge.mode="road";
+        edge.monthly_capacity=31;
+        edge.transit_days=1;
+        edge.evidence_id=id;
+        edge.valid_from_month=23999;
+        edge.valid_through_month=24012;
+        // No charge in this closed accounting control; the other freight
+        // tests verify real positive freight and its payee.
+        opening.seed_transport_edge(edge);
+    };
+    road(1,2,"grain-road");
+    if(reverse_service)road(2,1,"tool-road");
+    p0::Policies policy;
+    policy.monthly_clothing_units_per_person=0;
+    policy.allow_endogenous_investment_credit=false;
+    policy.allow_collateralized_enterprise_credit=false;
+    p0::DailyGame game(daily::World::adopt(std::move(opening),1),policy);
+    std::optional<p0::DailyGame> replay;
+    std::size_t previous_fills=0;
+    phasec::Money previous_receipts=0;
+    for(int tick=1;tick<=120;++tick) {
+        game.advance_day();
+        const auto& engine=game.world().engine();
+        const auto& core=engine.base().core().core();
+        const auto& trade=engine.commerce();
+        verify(core.cash("FARM")+core.cash("MILLER")+core.cash(field_worker)+
+               core.cash(mill_worker)+core.cash("A")+core.cash("B")+core.cash("CARRIER")==
+               2*(firm_opening_cash+household_opening_cash),
+               "reciprocal production changed the closed economy's cash supply");
+        if(tick==2&&reverse_service) {
+            verify(trade.daily_shipments.size()==2 &&
+                   core.stock("FARM","FIELD","tools")==0 &&
+                   core.stock("MILLER","MILL","grain")==0,
+                   "paid reciprocal freight did not dispatch or was used before arrival");
+            const auto saved=daily::SnapshotCodec::encode(game.world());
+            replay.emplace(daily::SnapshotCodec::decode(saved),policy);
+        } else if(replay) {
+            replay->advance_day();
+        }
+        if(reverse_service) {
+            verify(core.cash("FARM")>=firm_opening_cash-2 &&
+                   core.cash("MILLER")>=firm_opening_cash-2 &&
+                   core.outstanding_worker_wages("FARM")==0 &&
+                   core.outstanding_worker_wages("MILLER")==0 &&
+                   core.outstanding_loan("FARM")==0 &&
+                   core.outstanding_loan("MILLER")==0,
+                   "a solvent reciprocal chain exhausted its own working capital");
+            if(tick%30==0) {
+                const auto receipts=core.firm_finance("FARM").receipts;
+                verify(trade.fills.size()>=previous_fills+6 &&
+                       receipts>=previous_receipts+25 &&
+                       core.firm_finance("MILLER").receipts==receipts,
+                       "both plants must keep settling food and return trade each period");
+                verify(daily::SnapshotCodec::encode(game.world())==
+                       daily::SnapshotCodec::encode(replay->world()),
+                       "reciprocal trade diverged after reload with cargo in transit");
+                previous_fills=trade.fills.size();
+                previous_receipts=receipts;
+            }
+        }
+    }
+    const auto& engine=game.world().engine();
+    const auto& c_end=engine.base().core().core();
+    const auto& fills=engine.commerce().fills;
+    std::size_t forward=0,reverse=0;
+    for(const auto& fill:fills) {
+        verify(fill.shipped&&fill.quantity==1&&fill.goods_value==input_price&&
+               fill.duty_paid==0&&fill.freight_paid==0,
+               "return-flow accounting must use the settled trade");
+        if(fill.seller_country=="A"&&fill.buyer_country=="B"&&
+           fill.physical_path==std::vector<std::string>{"grain-road"})++forward;
+        else if(fill.seller_country=="B"&&fill.buyer_country=="A"&&
+                fill.physical_path==std::vector<std::string>{"tool-road"})++reverse;
+        else verify(false,"unexpected flow changed the closed trade test");
+    }
+    if(reverse_service)
+        verify(forward>=18&&forward==reverse,
+               "two-way earned cash did not continue over all four test periods");
+    else
+        verify(forward==1&&reverse==0&&
+               (c_end.outstanding_worker_wages("FARM")>0||
+                c_end.firm_bankrupt("FARM"))&&
+               (c_end.outstanding_worker_wages("MILLER")>0||
+                c_end.firm_bankrupt("MILLER")),
+               "removing the return road failed to expose an unfunded one-way chain");
+}
+
 static void repeated_recipe_inputs_share_a_single_procurement_target(bool enough) {
     phasegh::World opening(24000);
     auto& geo=opening.seed_geography();
@@ -664,6 +814,8 @@ int main() {
     repeated_recipe_inputs_share_a_single_procurement_target(false);
     factory_freight_wages_and_fifty_day_replay(true);
     factory_freight_wages_and_fifty_day_replay(false);
+    reciprocal_staples_recycle_working_capital(true);
+    reciprocal_staples_recycle_working_capital(false);
     merchant_discovers_seller_goods_and_path();
     no_historical_service_no_trade();
     producer_imports_for_final_sales_not_ore_resale(false,2,1000,true);
