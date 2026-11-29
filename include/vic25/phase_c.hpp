@@ -4041,8 +4041,19 @@ public:
     [[nodiscard]] int income_tax_ppm() const { return income_tax_ppm_; } // legacy only
     [[nodiscard]] int income_tax_ppm(const std::string& country)const {
         ensure(governments_.contains(country),"unknown tax jurisdiction");
-        const auto found=country_income_tax_.find(country);
-        return found==country_income_tax_.end()?income_tax_ppm_:found->second;
+        if(const auto found=country_income_tax_.find(country);
+           found!=country_income_tax_.end())return found->second;
+        // Use the Normal wage component of the active taxation law when an
+        // older scenario has not supplied an explicit custom rate. This
+        // does not enable the separate land, poll, dividend or goods taxes.
+        // Source: Victoria 3 1.15.2, common/laws/01_taxation.txt.
+        if(const auto law=p2_selected_law(country,"taxation")) {
+            if(*law=="consumption_based_taxation"||*law=="land_based_taxation")return 0;
+            if(*law=="per_capita_based_taxation")return 100'000;
+            if(*law=="proportional_taxation")return 200'000;
+            if(*law=="graduated_taxation")return 150'000;
+        }
+        return income_tax_ppm_;
     }
     void enact_conscription(bool enabled) {
         require_stage({9});

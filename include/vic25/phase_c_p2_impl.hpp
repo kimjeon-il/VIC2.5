@@ -358,11 +358,10 @@ inline std::optional<std::int64_t> IntegratedWorld::p2_rule(
 inline std::optional<std::string> IntegratedWorld::p2_selected_law(
         const std::string& country,const std::string& group)const {
     const auto normalized=politics::bare_group(group);
-    for(const auto& [slot,id]:p2_active_base_) {
-        (void)slot;
-        const auto& law=p2_laws_.at(id);
-        if(law.country==country&&
-           politics::bare_group(law.domain)==normalized&&
+    for(auto it=p2_active_base_.lower_bound(P2BaseSlot{country,{},{}});
+        it!=p2_active_base_.end()&&std::get<0>(it->first)==country;++it) {
+        const auto& law=p2_laws_.at(it->second);
+        if(politics::bare_group(law.domain)==normalized&&
            politics::catalogue().has(normalized,law.base_choice))
             return politics::bare_law(law.base_choice);
     }
