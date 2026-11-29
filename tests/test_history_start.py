@@ -255,6 +255,45 @@ def private_dividend_tax_uses_the_owner_and_tax_level(work):
         rejected(run("--history", start), error)
 
 
+
+def ordinary_wages_respect_explicit_unincorporated_residence(work):
+    start = work / "paired ordinary payroll.txt"
+    fixture = ("VIC25-HISTORY-2 INCORPORATION_PAYROLL 1840 1\n"
+               "land 7 HOME AAA\n"
+               "land 8 FRONTIER AAA\n"
+               "food-start 7 2 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 5 0 10000\n"
+               "food-mill 7 1 3100 31 100 1\n"
+               "food-start 8 2 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 5 0 10000\n"
+               "food-mill 8 1 3100 31 100 1\n"
+               "executive-start AAA HEAD PRIME 50 law:proportional_taxation medium\n"
+               "state-status 7 incorporated\n")
+    for trial, (status, tax) in enumerate((("incorporated", 40), (None, 40),
+                                          ("unincorporated", 20))):
+        record = f"state-status 8 {status}\n" if status else ""
+        start.write_text(fixture + record, encoding="ascii")
+        checkpoint = work / f"incorporation before wages {trial}.sav"
+        direct = work / f"incorporation after wages {trial}.sav"
+        replay = work / f"incorporation replay {trial}.sav"
+        result = run("--panel-stdio", script=(
+            f"history-open {start}\nchoose-country AAA\nsave {checkpoint}\n"
+            f"step 1\nsave {direct}\nquit\n"))
+        success(result)
+        replies = list(map(json.loads, result.stdout.splitlines()))
+        assert all(r["ok"] for r in replies), replies
+        paid = replies[3]["status"]
+        assert paid["date"] == "1840-01-02", paid
+        assert (paid["treasury"], paid["revenue"]) == (50 + tax, tax), (status, paid)
+        economy = paid["history"]["economy"]
+        assert (economy["seller_cash"], economy["household_cash"]) == (
+            19_800, 200 - tax), (status, paid)
+        start.unlink()
+        loaded = run("--panel-stdio", script=(
+            f"history-load {checkpoint}\nstep 1\nsave {replay}\nquit\n"))
+        success(loaded)
+        assert json.loads(loaded.stdout.splitlines()[1])["status"] == paid
+        assert direct.read_bytes() == replay.read_bytes()
+
+
 def local_food_market(work):
     start = work / "local market.txt"
     legacy_header, *rows = FIXTURE.splitlines()
@@ -1184,6 +1223,7 @@ def main():
         two_foods_share_one_need(work)
         owner_dividend_restores_household_purchase(work)
         private_dividend_tax_uses_the_owner_and_tax_level(work)
+        ordinary_wages_respect_explicit_unincorporated_residence(work)
         local_food_market(work)
         local_food_mill(work)
         executive_tax(work)

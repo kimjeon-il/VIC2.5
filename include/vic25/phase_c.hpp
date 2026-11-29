@@ -1218,19 +1218,7 @@ public:
         // Resolve live owners, not the location of the firm or its customers.
         // A pooled wallet can be taxed only if all of its resident slices
         // are in incorporated territory of one known country.
-        std::map<std::string,std::string> living_households;
-        for(const auto& [id,pop]:people_.slices()) {
-            (void)id;
-            if(pop.count<=0)continue;
-            const auto wallet="HH:"+std::to_string(pop.key.household);
-            const auto& region=people_.demographic(pop.key.demographic).region;
-            const auto owner=sovereignty_.find(region);
-            const std::string country=owner!=sovereignty_.end()&&
-                p1_region_incorporated(region)==std::optional<bool>{true}
-                ?owner->second:std::string{};
-            const auto [entry,first]=living_households.try_emplace(wallet,country);
-            if(!first&&entry->second!=country)entry->second.clear();
-        }
+        const auto living_households=household_tax_residence(true);
         std::map<std::string,int> collectible_rates;
         std::optional<P1PopulationTotals> population;
         for(const auto& [firm,reserve]:firm_reserves)
@@ -1238,6 +1226,26 @@ public:
                                                  collectible_rates,population);
     }
 private:
+    // Preserve all living wallets for the dividend eligibility check. A
+    // nonempty country additionally proves all members share that status
+    // and jurisdiction; a missing/mixed/unknown status never proves it.
+    [[nodiscard]] std::map<std::string,std::string> household_tax_residence(
+            bool incorporated)const {
+        std::map<std::string,std::string> households;
+        for(const auto& [id,row]:people_.slices()) {
+            (void)id;
+            if(row.count<=0)continue;
+            const auto& region=people_.demographic(row.key.demographic).region;
+            const auto owner=sovereignty_.find(region);
+            const std::string country=owner!=sovereignty_.end()&&
+                p1_region_incorporated(region)==std::optional<bool>{incorporated}
+                ?owner->second:std::string{};
+            const auto [entry,first]=households.try_emplace(
+                "HH:"+std::to_string(row.key.household),country);
+            if(!first&&entry->second!=country)entry->second.clear();
+        }
+        return households;
+    }
     void phase_time_pay_private_goods_surplus(
             const std::string& firm,Money reserve,
             const std::map<std::string,std::string>& living_households,
@@ -3847,6 +3855,21 @@ public:
         std::map<std::string,std::int32_t> country_enforcement;
         std::map<std::string,int> country_collectible_rate;
         std::optional<P1PopulationTotals> payroll_population;
+        std::optional<std::map<std::string,std::string>> frontier_households;
+        const auto same_day_exempt=[&](const WageArrearsClaim& claim) {
+            // Only the current residence of a fresh wage is established here.
+            // Existing arrears retain their original settlement path.
+            if(today<0||claim.issued_day!=today||claim.country.empty()||
+               !claim.worker.starts_with("HH:"))return false;
+            if(!frontier_households) {
+                const bool has_frontier=std::any_of(p1_incorporation_.begin(),
+                    p1_incorporation_.end(),[](const auto& status){return !status.second;});
+                frontier_households=has_frontier?household_tax_residence(false):
+                    std::map<std::string,std::string>{};
+            }
+            const auto wallet=frontier_households->find(claim.worker);
+            return wallet!=frontier_households->end()&&wallet->second==claim.country;
+        };
         for(auto it=wage_arrears_.begin();it!=wage_arrears_.end();) {
             auto& claim=it->second;
             const Money free=std::max<Money>(0,
@@ -3885,6 +3908,7 @@ public:
                     }
                 }
                 tax=rate->second;
+                if(tax>0&&same_day_exempt(claim))tax=0;
             }
             const auto tax_key=std::pair{claim.worker,claim.treasury};
             const auto prior=wage_tax_fraction_.find(tax_key);
