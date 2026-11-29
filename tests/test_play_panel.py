@@ -117,6 +117,7 @@ def run(exe):
             run_copper_trial(root, panel)
             run_history_tax(root, panel, Path(directory))
             run_history_tax_level(root, panel, Path(directory))
+            run_history_consumption_tax(root, panel, Path(directory))
             run_bundled_trial(root, panel, Path(directory))
             run_public_freight_works(root, panel)
             run_variable_food_prices(root, panel, Path(directory))
@@ -1050,6 +1051,48 @@ def run_history_tax_level(root, panel, directory):
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
     assert not panel.tax_level_choice.winfo_ismapped() and not panel.tax_button.winfo_ismapped()
+
+
+def run_history_consumption_tax(root, panel, directory):
+    start = directory / "가상 소비세.txt"
+    start.write_text(
+        "VIC25-HISTORY-2 CONSUMPTION_WINDOW 1836 1\n"
+        "land 7 WEST AAA\nland 9 EAST BBB\n"
+        "food-start 7 2 240 F SAMPLE-CULTURE SAMPLE-FAITH 100 10 100 100 10 11\n"
+        "food-mill 7 1 31 31 100 1\n"
+        "executive-start AAA SAMPLE-HEAD SAMPLE-MINISTER 50 law:consumption_based_taxation medium\n",
+        encoding="ascii")
+    panel.country.set(panel.HISTORY)
+    with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(start)):
+        panel.new_button.invoke()
+        wait(root, panel)
+    assert not panel.consumption_box.winfo_ismapped()
+    panel.history_choice.current(0)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert panel.consumption_box.winfo_ismapped() and panel.consumption_choice.get() == "식료품"
+    before = panel.current.copy()
+    panel.consumption_choice.event_generate("<<ComboboxSelected>>")
+    root.update()
+    preview = panel.consumption_preview.cget("text")
+    assert "25%" in preview and "권위 150 필요" in preview and panel.current == before
+    panel.consumption_button.invoke()
+    wait(root, panel)
+    assert panel.current["treasury"] == 50 and panel.current["date"] == "1836-01-02"
+    assert "부과 중:" in panel.consumption_preview.cget("text")
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert panel.current["treasury"] == 55 and "누적 세입: 5" in panel.budget.get()
+    panel.consumption_button.invoke()
+    wait(root, panel)
+    assert panel.current["treasury"] == 60 and "부과 후" in panel.consumption_button.cget("text")
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert panel.current["treasury"] == 60
+    panel.history_choice.current(1)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert not panel.consumption_box.winfo_ismapped()
 
 
 def run_bundled_trial(root, panel, directory):

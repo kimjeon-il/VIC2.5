@@ -61,6 +61,11 @@ class PlayPanel:
     TAX_LEVELS = {"매우 낮음": "very_low", "낮음": "low", "보통": "medium",
                   "높음": "high", "매우 높음": "very_high"}
 
+    TAX_GOODS = {"grain": "곡물", "fish": "생선", "fabric": "직물", "wood": "목재",
+                 "groceries": "식료품", "clothes": "의류", "furniture": "가구", "paper": "종이",
+                 "services": "서비스", "transportation": "운송", "electricity": "전기",
+                 "oil": "석유", "meat": "육류", "fruit": "과일", "coal": "석탄"}
+
     TAX_LAWS = {
         "law_consumption_based_taxation": "소비세 중심",
         "law_land_based_taxation": "토지세 중심",
@@ -97,6 +102,7 @@ class PlayPanel:
         self.tariff = tk.StringVar(root, "0")
         self.tax = tk.StringVar(root, "0")
         self.tax_level = tk.StringVar(root, "")
+        self.consumption_good = tk.StringVar(root, "")
         self.spending = tk.StringVar(root, "0")
         self.law_party = tk.StringVar(root, "")
         self.heading = tk.StringVar(root, "열린 시범 시나리오 없음")
@@ -185,6 +191,19 @@ class PlayPanel:
         self.tax_button = ttk.Button(actions, text="소득세 제출 후 하루 진행", command=self.set_income_tax)
         self.tax_button.grid(row=1, column=3, pady=(4, 0))
         self.tax_entry.bind("<Return>", lambda event: self.set_income_tax())
+        self.consumption_box = ttk.Frame(actions)
+        self.consumption_box.grid(row=5, column=0, columnspan=4, sticky="w", pady=(5, 0))
+        self.consumption_box.grid_remove()
+        ttk.Label(self.consumption_box, text="품목별 소비세:").grid(row=0, column=0)
+        self.consumption_choice = ttk.Combobox(self.consumption_box, width=13,
+            textvariable=self.consumption_good, state="readonly")
+        self.consumption_choice.grid(row=0, column=1, padx=5)
+        self.consumption_choice.bind("<<ComboboxSelected>>", lambda event: self._update_consumption_tax())
+        self.consumption_choice.bind("<Return>", lambda event: self.set_consumption_tax())
+        self.consumption_button = ttk.Button(self.consumption_box, command=self.set_consumption_tax)
+        self.consumption_button.grid(row=0, column=2)
+        self.consumption_preview = ttk.Label(self.consumption_box, wraplength=550, justify="left")
+        self.consumption_preview.grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.spending_label = ttk.Label(actions, text="하루 공공사업 한도:")
         self.spending_label.grid(row=2, column=1, pady=(4, 0))
         self.spending_entry = ttk.Entry(actions, textvariable=self.spending, width=9)
@@ -279,6 +298,7 @@ class PlayPanel:
             else:
                 widget.grid_remove()
         self._update_tax_level_preview()
+        self._update_consumption_tax()
         budget = self._budget(self.current)
         history_works = history and "public_works" in self.current
         spending_ready = ready and (history_works or spending_vote or
@@ -889,6 +909,46 @@ class PlayPanel:
         self.tax_level_preview.configure(
             text=f"선택한 기본 임금세율: {self._percent(rate)}% · 제출 후 다음 급여부터")
         self.tax_level_preview.grid()
+
+    def _consumption_tax_items(self):
+        status = self.current or {}
+        tax = status.get("consumption_tax", {})
+        items = {self.TAX_GOODS.get(row["good"], row["good"]): row
+                 for row in tax.get("goods", [])}
+        return tax, items
+
+    def _update_consumption_tax(self):
+        tax, items = self._consumption_tax_items()
+        if not items:
+            self.consumption_good.set("")
+            self.consumption_box.grid_remove()
+            return
+        self.consumption_box.grid()
+        self.consumption_choice.configure(values=tuple(items))
+        if self.consumption_good.get() not in items:
+            self.consumption_good.set(next(iter(items)))
+        row = items[self.consumption_good.get()]
+        ready = not (self.busy or self.closing or self.disconnected)
+        self.consumption_choice.configure(state="readonly" if ready else "disabled")
+        self.consumption_button.state(["!disabled"] if ready and (row["active"] or row["can_add"])
+                                      else ["disabled"])
+        rate = self._percent(tax["rate_ppm"])
+        available = tax["authority_available"]
+        if row["active"]:
+            self.consumption_button.configure(text="해제 후 하루 진행")
+            explanation = f"부과 중: 가계 구매액의 {rate}% · 해제 시 권위 {row['cost']} 반환"
+        else:
+            self.consumption_button.configure(text="부과 후 하루 진행")
+            reason = "구매 주문이 있으면 적용" if row["can_add"] else "권위 부족"
+            explanation = f"가계 구매액의 {rate}% · 권위 {row['cost']} 필요 · {reason}"
+        self.consumption_preview.configure(text=f"{explanation} (가용 권위 {available}) · 다음 날 구매부터 반영")
+
+    def set_consumption_tax(self):
+        _, items = self._consumption_tax_items()
+        row = items.get(self.consumption_good.get())
+        if row and (row["active"] or row["can_add"]):
+            action = "remove" if row["active"] else "add"
+            self._send(f"consumption-tax {action} {row['good']}")
 
     def set_income_tax(self):
         if (not self.current or self._industry(self.current) or self._legislature(self.current)

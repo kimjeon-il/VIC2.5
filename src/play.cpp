@@ -2253,6 +2253,21 @@ std::string history_panel_status(const p0::DailyGame& game,const std::string& se
             if(const auto level=core.country_wage_tax_level(selected))
                 out<<",\"income_tax_level\":"<<json_string(
                     phasec::wage_tax_level_names.at(static_cast<std::size_t>(*level)));
+            const auto goods=core.p1_consumption_tax_choices(selected);
+            if(!goods.empty()) {
+                out<<",\"consumption_tax\":{\"rate_ppm\":"<<core.p1_consumption_tax_rate(selected)
+                   <<",\"authority_available\":"<<core.p1_authority_budget(selected).available
+                   <<",\"goods\":[";
+                bool comma_good=false;
+                for(const auto& [good,option]:goods) {
+                    if(comma_good)out<<',';
+                    comma_good=true;
+                    out<<"{\"good\":"<<json_string(good)<<",\"cost\":"<<option.cost
+                       <<",\"active\":"<<(option.active?"true":"false")
+                       <<",\"can_add\":"<<(option.can_add?"true":"false")<<'}';
+                }
+                out<<"]}";
+            }
             const auto pending=core.pending_country_tax(selected);
             out<<",\"income_tax_ppm\":"<<fiscal.income_tax_ppm
                <<",\"pending_income_tax_ppm\":"<<(pending?std::to_string(pending->second):"null")
@@ -2373,6 +2388,23 @@ void run_panel() {
                     });
                     session->game.advance_day(order);
                     last_status=history_panel_status(session->game,session->tag,session->history,session->works);
+                } else if(command=="consumption-tax") {
+                    const auto [action,key]=panel_token(arg);
+                    const auto& core=session->game.world().engine().base().core().core();
+                    if(!history_direct_tax(core,session->tag)||(action!="add"&&action!="remove"))
+                        throw std::invalid_argument("no valid consumption tax order for selected government");
+                    const std::string good(key),tag=session->tag;
+                    const auto goods=core.p1_consumption_tax_choices(tag);
+                    if(!goods.contains(good)||(action=="add"?!goods.at(good).can_add:!goods.at(good).active))
+                        throw std::invalid_argument("consumption tax is unavailable for the selected good");
+                    const auto proposer=core.government(tag).prime_minister;
+                    const auto today=session->game.world().day_index();
+                    phasegh::World::Plan order;
+                    order[9].push_back([tag,proposer,good,add=action=="add",today](phasegh::Stage& stage) {
+                        stage.phase_c().set_executive_consumption_tax(tag,proposer,good,add,today);
+                    });
+                    session->game.advance_day(order);
+                    last_status=history_panel_status(session->game,tag,session->history,session->works);
                 } else if(command=="public-works") {
                     const auto& core=session->game.world().engine().base().core().core();
                     if(!session->works.freight||session->works.freight->sponsor!=session->tag||

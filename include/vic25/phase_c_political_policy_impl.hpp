@@ -34,6 +34,51 @@ inline int IntegratedWorld::p1_consumption_tax_authority_cost(
     return (*law=="consumption_based_taxation"||*law=="law_consumption_based_taxation")?
         base/2:base;
 }
+inline int IntegratedWorld::p1_consumption_tax_rate(const std::string& country)const {
+    if(!has_country_treasury(country))return 0;
+    const auto law=p2_selected_law(country,"taxation");
+    return law?canonical_consumption_tax_ppm(*law,
+        country_wage_tax_level(country).value_or(WageTaxLevel::medium)):0;
+}
+inline std::map<std::string,P1ConsumptionTaxOption>
+IntegratedWorld::p1_consumption_tax_choices(const std::string& country)const {
+    std::map<std::string,P1ConsumptionTaxOption> options;
+    if(!p1_consumption_tax_rate(country))return options;
+    const auto budget=p1_authority_budget(country);
+    for(const auto& [key,quote]:markets_) {
+        if(quote.floor==quote.ceiling)continue;
+        const auto region=sovereignty_.find(key.first);
+        if(region==sovereignty_.end()||region->second!=country)continue;
+        const int cost=p1_consumption_tax_authority_cost(country,key.second);
+        if(cost)options.try_emplace(key.second,P1ConsumptionTaxOption{cost,false,budget.available>=cost});
+    }
+    for(const auto& [id,m]:p1_mandates_) {
+        (void)id;
+        if(m.active&&m.country==country&&m.kind==P1PoliticalMandateKind::consumption_tax)
+            options.insert_or_assign(m.target,P1ConsumptionTaxOption{
+                p1_consumption_tax_authority_cost(country,m.target),true,false});
+    }
+    return options;
+}
+inline void IntegratedWorld::set_executive_consumption_tax(
+        const std::string& country,const std::string& proposer,const std::string& good,
+        bool active,std::int64_t today) {
+    require_stage({9});
+    ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
+           government(country).prime_minister==proposer,"unauthorized consumption tax order");
+    if(active) {
+        p1_activate_mandate({unique("executive-consumption-tax"),country,good,
+            P1PoliticalMandateKind::consumption_tax,P1DecreeKind::construction_drive,
+            p1_consumption_tax_authority_cost(country,good)},today);
+        return;
+    }
+    for(const auto& [id,m]:p1_mandates_)
+        if(m.active&&m.country==country&&m.target==good&&
+           m.kind==P1PoliticalMandateKind::consumption_tax) {
+            p1_deactivate_mandate(id);return;
+        }
+    throw std::invalid_argument("no active consumption tax for selected good");
+}
 inline void IntegratedWorld::p1_activate_mandate(
         P1PoliticalMandate mandate,std::int64_t today) {
     require_stage({9});
