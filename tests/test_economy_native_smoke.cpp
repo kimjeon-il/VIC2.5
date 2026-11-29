@@ -1196,7 +1196,54 @@ static void staple_substitution_uses_paid_prices() {
           "tax-sensitive substitution changed after loading the same state");
 }
 
+static void explicit_household_only_spends_free_market_resources(bool hold_cash) {
+    phasegh::World gh(24005);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");
+    geo.seed_unit(1,"A","ROOT");geo.seed_assignment(1,1);
+    const auto slice=add_worker(gh,5);
+    auto& c=geo.seed_core().seed_core();
+    const auto wallet="HH:"+std::to_string(c.seed_population().slice(slice).key.household);
+    c.seed_actor(wallet,50);c.seed_actor("FARM",0);
+    c.seed_market("R","food",10,10,15);
+    c.seed_stock("FARM","R","food",5);
+    p0::Policies rules;
+    rules.monthly_clothing_units_per_person=0;
+    rules.buyers.push_back({slice,wallet,"FARM","R","food",1});
+    p0::DailyGame game(daily::World::adopt(std::move(gh),29),rules);
+    const auto before=daily::SnapshotCodec::encode(game.world());
+    p0::DailyGame replay(daily::SnapshotCodec::decode(before),rules);
+    phasegh::World::Plan orders;
+    orders[1].push_back([=](phasegh::Stage& stage) {
+        auto& live=stage.phase_c();
+        if(hold_cash)live.phase_d_reserve_cash(wallet,"existing obligation",30);
+        else live.phase_d_reserve_material("FARM","R","food","committed shipment",3);
+    });
+    orders[7].push_back([=](phasegh::Stage& stage) {
+        auto& live=stage.phase_c();
+        const auto& quote=live.market("R","food");
+        check(quote.delivered==2&&quote.solvent_demand==(hold_cash?2:5)&&
+              quote.unmet==(hold_cash?0:3)&&quote.stock_offered==(hold_cash?5:2),
+              "explicit household order did not distinguish available funds and free stock");
+        if(hold_cash) {
+            check(live.phase_d_cash_available(wallet)==0,"reserved funds were spent");
+            live.phase_d_release_cash(wallet,"existing obligation",30);
+        } else {
+            check(live.phase_d_material_available("FARM","R","food")==0,"reserved stock was sold");
+            live.phase_g_release_reserved_goods("FARM","R","food","committed shipment",3);
+        }
+    });
+    game.advance_day(orders);replay.advance_day(orders);
+    const auto& live=game.world().engine().base().core().core();
+    check(live.cash(wallet)==30&&live.cash("FARM")==20&&live.stock("FARM","R","food")==3,
+          "available partial order lost actual goods or money");
+    check(daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(replay.world()),
+          "native replay diverged in the reservation-aware order");
+}
+
 int main() {
+    explicit_household_only_spends_free_market_resources(false);
+    explicit_household_only_spends_free_market_resources(true);
     staple_substitution_uses_paid_prices();
     paid_consumption_tax(false);
     paid_consumption_tax(true);
