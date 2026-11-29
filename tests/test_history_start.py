@@ -327,7 +327,7 @@ def executive_tax(work):
     prefix = (f"history-open {start}", "choose-country BBB", "income-tax 50",
               "choose-country AAA", "step 29")
     opened, peer, unavailable, selected, january, proposed, _, boundary, changed, _ = panel(
-        *prefix, "income-tax 50", f"save {pending}", "step 1", "step 1", f"save {direct}")
+        *prefix, "income-tax 12.5", f"save {pending}", "step 1", "step 1", f"save {direct}")
     assert opened["ok"], opened
     assert peer["ok"] and "treasury" not in peer["status"]
     assert not unavailable["ok"] and unavailable["status"] == peer["status"]
@@ -335,12 +335,12 @@ def executive_tax(work):
     assert january["status"]["date"] == "1836-01-30"
     assert proposed["status"]["date"] == "1836-01-31"
     assert proposed["status"]["income_tax_ppm"] == 100_000
-    assert proposed["status"]["pending_income_tax_ppm"] == 500_000
+    assert proposed["status"]["pending_income_tax_ppm"] == 125_000
     assert proposed["status"]["pending_income_tax_date"] == "1836-02-01"
     assert boundary["status"]["date"] == "1836-02-01"
     assert boundary["status"]["income_tax_ppm"] == 100_000
     assert changed["status"]["date"] == "1836-02-02"
-    assert changed["status"]["income_tax_ppm"] == 500_000
+    assert changed["status"]["income_tax_ppm"] == 125_000
     assert changed["status"]["pending_income_tax_ppm"] is None
     separate = panel(*prefix, "income-tax 50", "step 2", "choose-country CCC")[-1]["status"]
     assert separate["treasury"] == 25 and separate["revenue"] == 0
@@ -354,6 +354,11 @@ def executive_tax(work):
     assert control_food["household_cash"] - actual_food["household_cash"] == extra_tax
     assert control_food["food_stock"] == actual_food["food_stock"]
     assert actual["treasury"] + actual_food["household_cash"] + actual_food["seller_cash"] == 10050
+    # Invalid inputs must not advance the day or reserve a partial change.
+    bad = ("12.", ".5", "12.34567", "100.0001", "-1", "+2", "5e1", "12,5")
+    replies = panel(*prefix, *("income-tax " + token for token in bad))
+    unchanged = replies[len(prefix) - 1]["status"]
+    assert all(not row["ok"] and row["status"] == unchanged for row in replies[len(prefix):])
     start.unlink()
     loaded, same, _ = panel(f"history-load {pending}", "step 2", f"save {replay}")
     assert loaded == proposed and same == changed
