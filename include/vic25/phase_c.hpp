@@ -120,7 +120,7 @@ struct CountryFiscalView {
     Money cash{}, bank_debt{};
     int income_tax_ppm{};
     Money bond_principal{},unpaid_coupons{};
-    Money realized_revenue{},realized_expenditure{},consumption_tax_revenue{};
+    Money realized_revenue{},realized_expenditure{},consumption_tax_revenue{},dividend_tax_revenue{};
 };
 struct WageArrearsClaim {
     std::string id,employer,worker,treasury,country;
@@ -3245,14 +3245,18 @@ public:
         for(const auto& [key,amount]:sovereign_coupon_due_)
             if(sovereign_bonds_.at(key.first).country==country)
                 due=phaseb::add_checked(due,amount);
-        const auto consumption_account=account(treasury,"consumption_tax_revenue");
-        const Money consumption=money_.has_account(consumption_account)?
-                                 -money_.balance(consumption_account):0;
+        const auto receipts=[&](const auto* category) {
+            const auto key=account(treasury,category);
+            return money_.has_account(key)?-money_.balance(key):0;
+        };
+        const Money consumption=receipts("consumption_tax_revenue");
+        const Money dividend_tax=receipts("dividend_tax_revenue");
+        const auto realized=phaseb::add_checked(receipts("revenue"),
+                                      phaseb::add_checked(consumption,dividend_tax));
         return {country,treasury,cash(treasury),
                 outstanding_loan(treasury),income_tax_ppm(country),
                 sovereign_bond_principal(country),due,
-                phaseb::add_checked(-money_.balance(account(treasury,"revenue")),consumption),
-                money_.balance(account(treasury,"expense")),consumption};
+                realized,money_.balance(account(treasury,"expense")),consumption,dividend_tax};
     }
     // Scenario-defined civilian funding authority, not a universal
     // appropriation power or a substitute for parliamentary approval.
@@ -3531,8 +3535,11 @@ private:
             {retained,amount,0},{account(firm,"cash"),0,amount},
             {account(holder,"cash"),net,0},{account(holder,"revenue"),0,net}};
         if(tax) {
+            const auto tax_account=account(treasury,"dividend_tax_revenue");
+            if(!money_.has_account(tax_account))
+                money_.add_account(tax_account,treasury,AccountType::revenue);
             journal.push_back({account(treasury,"cash"),tax,0});
-            journal.push_back({account(treasury,"revenue"),0,tax});
+            journal.push_back({tax_account,0,tax});
         }
         money_.post({unique("dividend"),tax?"private dividend after tax withholding":
                     "net shareholder dividend after administrative waste",journal});

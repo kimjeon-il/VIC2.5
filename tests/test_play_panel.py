@@ -118,6 +118,7 @@ def run(exe):
             run_history_tax(root, panel, Path(directory))
             run_history_tax_level(root, panel, Path(directory))
             run_history_consumption_tax(root, panel, Path(directory))
+            run_history_dividend_tax_receipts(root, panel, Path(directory))
             run_bundled_trial(root, panel, Path(directory))
             run_public_freight_works(root, panel)
             run_variable_food_prices(root, panel, Path(directory))
@@ -1094,6 +1095,34 @@ def run_history_consumption_tax(root, panel, directory):
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
     assert not panel.consumption_box.winfo_ismapped()
+
+
+def run_history_dividend_tax_receipts(root, panel, directory):
+    start = directory / "가상 배당세.txt"
+    start.write_text(
+        "VIC25-HISTORY-2 DIVIDEND_TAX_WINDOW 1840 1\n"
+        "land 7 RIVER FOOD-LAND\nland 8 COAST OTHER-LAND\n"
+        "food-start 7 1 240 F SAMPLE-CULTURE SAMPLE-FAITH 20 20 2 4\n"
+        "food-owner 7 4\nstate-status 7 incorporated\n"
+        "executive-start FOOD-LAND HEAD PRIME 50 law:proportional_taxation medium\n"
+        "executive-start OTHER-LAND OTHER-HEAD OTHER-PRIME 80 law:graduated_taxation very_high\n",
+        encoding="ascii")
+    panel.country.set(panel.HISTORY)
+    with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(start)):
+        panel.new_button.invoke()
+        wait(root, panel)
+    panel.history_choice.current(0)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert "기록된 배당세" not in panel.budget.get()
+    panel._send("step 32")
+    wait(root, panel)
+    assert panel.current["treasury"] == 52 and "누적 세입: 2" in panel.budget.get()
+    assert "기록된 배당세: 2 (세입에 포함)" in panel.budget.get()
+    panel.history_choice.current(1)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert panel.current["treasury"] == 80 and "기록된 배당세" not in panel.budget.get()
 
 
 def run_bundled_trial(root, panel, directory):
