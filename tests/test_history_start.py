@@ -686,6 +686,62 @@ def bundled_border_trade():
     assert food(still_arrived) == food(arrived) and still_arrived["treasury"] == 53
 
 
+def grain_import_contract_margin(work):
+    # Identical full-batch receipts (24), landed grain (11 at 50%),
+    # and monthly wages (372). Only calendar length changes.
+    bundled = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-grain-border-trade.txt"
+    source = bundled.read_text(encoding="ascii")
+    start = work / "grain-margin.txt"
+    for year, month, tariff, expect_dispatch in (
+        (1841, 2, 50, False),  # 28 days: even the exact margin is negative
+        (1840, 2, 50, True),   # 29 days: ceil payroll would hide the margin
+        (1840, 4, 50, True),   # 30 days: same defect
+        (1840, 1, 50, True),
+        (1840, 1, 60, False),  # landed cost 12 and wages 12: true break-even
+    ):
+        scenario = source.replace("1840 1\n", f"{year} {month}\n", 1)
+        scenario = scenario.replace("grain-tariff MILL-LAND 50",
+                                    f"grain-tariff MILL-LAND {tariff}")
+        start.write_text(scenario, encoding="ascii")
+        result = run("--panel-stdio", script=(
+            f"history-open {start}\nchoose-country MILL-LAND\nstep 8\nquit\n"))
+        success(result)
+        opened, chosen, advanced, _ = map(json.loads, result.stdout.splitlines())
+        assert opened["ok"] and chosen["ok"] and advanced["ok"], advanced
+        status = advanced["status"]
+        dispatched = status["grain_trade"]["duties_paid"] > 0
+        assert dispatched == expect_dispatch, (year, month, tariff, status)
+
+    # In the profitable 29-day case, 37 opening cash is one unit short
+    # of funding the shipment and keeping the conservative wage reserve.
+    checkpoint = work / "grain-margin.sav"
+    continued = work / "grain-margin-continued.sav"
+    replayed = work / "grain-margin-replayed.sav"
+    for cash in (37, 38):
+        scenario = source.replace("1840 1\n", "1840 2\n", 1)
+        scenario = scenario.replace("100 8 0 800", f"100 8 0 {cash}")
+        start.write_text(scenario, encoding="ascii")
+        trailing = (f"save {checkpoint}\nstep 2\nsave {continued}\n"
+                    if cash == 38 else "")
+        result = run("--panel-stdio", script=(
+            f"history-open {start}\nchoose-country MILL-LAND\nstep 3\n"
+            f"{trailing}quit\n"))
+        success(result)
+        replies = list(map(json.loads, result.stdout.splitlines()))[:-1]
+        assert all(reply["ok"] for reply in replies), replies
+        status = replies[2]["status"]
+        economy = status["history"]["economy"]
+        assert status["grain_trade"]["duties_paid"] == (3 if cash == 38 else 0), status
+        assert economy.get("grain_in_transit", 0) == (1 if cash == 38 else 0), status
+        assert economy["seller_cash"] == (13 if cash == 38 else 23), status
+    start.unlink()
+    result = run("--panel-stdio", script=(
+        f"history-load {checkpoint}\nstep 2\nsave {replayed}\nquit\n"))
+    success(result)
+    assert all(json.loads(line)["ok"] for line in result.stdout.splitlines()[:-1]), result
+    assert replayed.read_bytes() == continued.read_bytes()
+
+
 def history_public_works(work):
     sample = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-grain-freight-works.txt"
     start = work / "public-works.txt"
@@ -761,11 +817,11 @@ def history_public_works(work):
     assert funded_delivery["history"]["economy"]["mill_output_this_month"] == 6
     assert delayed_delivery["history"]["economy"]["mill_output_this_month"] == 3
 
-    # At the fixed quote, February's conservative daily payroll raises
-    # the break-even input burden. The freight terminal alone is not a
-    # subsidy; a lower tariff lets the same mill place profitable orders.
+    # The freight terminal is not a subsidy: at 60%, the landed cost
+    # exceeds the February batch's exact operating margin. A lower
+    # tariff lets the same mill place profitable orders.
     february = (*fixed, "public-works 20", "choose-country MILL-LAND", "step 30")
-    unchanged = panels(*february, "tariff 50", "step 28")[-1]
+    unchanged = panels(*february, "tariff 60", "step 28")[-1]
     lowered = panels(*february, "tariff 25", "step 28")[-1]
     assert unchanged["date"] == lowered["date"] == "1840-02-29"
     assert unchanged["history"]["economy"]["mill_output_this_month"] == 3
@@ -935,6 +991,7 @@ def main():
         staffed_grain_farm(work)
         cross_border_grain(work)
         bundled_border_trade()
+        grain_import_contract_margin(work)
         history_public_works(work)
         copper_telephone_trial(work)
         victoria3_telephone_input_mix(work)

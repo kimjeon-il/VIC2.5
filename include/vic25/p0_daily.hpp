@@ -925,20 +925,32 @@ inline Money highest_monthly_contract_wage(const phasec::IntegratedWorld& c,
     }
     return highest;
 }
+// Inputs and revenue are posted in integer currency. Subtracting the
+// floor of the aggregate exact wage share from revenue - 1 is equivalent
+// to requiring a strictly positive margin; the cash reserve is separate.
+inline Money projected_operating_input_budget(Money revenue,People workers,
+        Money explicit_daily_wage,Money monthly_contract_wage,int days) {
+    if(revenue<=0)return -1;
+    const Money budget=revenue-1;
+    if(workers<=0)return budget;
+    if(explicit_daily_wage>0) {
+        if(explicit_daily_wage>budget/workers)return -1;
+        return budget-times(workers,explicit_daily_wage);
+    }
+    const Money whole=monthly_contract_wage/days;
+    const Money remainder=monthly_contract_wage%days;
+    if(whole>budget/workers)return -1;
+    // Divide before multiplying so extreme valid monthly totals cannot overflow.
+    const Money fraction=times(workers/days,remainder)+
+                         times(workers%days,remainder)/days;
+    return budget-times(workers,whole)-fraction;
+}
+
 inline bool positive_projected_operating_margin(Money revenue,Money inputs,
         People workers,Money explicit_daily_wage,Money monthly_contract_wage,int days) {
     if(revenue<=inputs)return false;
-    if(workers<=0)return true;
-    const Money budget=revenue-inputs-1; // Strictly positive, even at true break-even.
-    if(explicit_daily_wage>0)return explicit_daily_wage<=budget/workers;
-    const Money whole=monthly_contract_wage/days;
-    const Money remainder=monthly_contract_wage%days;
-    if(whole>budget/workers)return false;
-    // Floor the aggregate payroll share, never each worker's share. Divide
-    // before multiplying so extreme valid monthly totals cannot overflow.
-    const Money fraction=times(workers/days,remainder)+
-                         times(workers%days,remainder)/days;
-    return fraction<=budget-times(workers,whole);
+    return inputs<=projected_operating_input_budget(
+        revenue,workers,explicit_daily_wage,monthly_contract_wage,days);
 }
 
 inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p) {
@@ -4328,12 +4340,14 @@ public:
                         max_wage=std::max(max_wage,daily);
                     }
                     if(paid_workers<r.workers_per_batch||max_wage<=0)continue;
-                    // Local paid staffing is mandatory, but production prices
-                    // use the firm's highest actual day wage across regions.
+                    // Use the same nominal-contract margin as local buying,
+                    // but still reserve conservative integer cash for wages.
                     const Money payroll=times(std::max(max_wage,
                         actual_daily_worker_wage(c,f.owner,date.day,dim)),
                         r.workers_per_batch);
-                    Money remaining=projected_operating_revenue(c,f,r,today)-payroll;
+                    Money remaining=projected_operating_input_budget(
+                        projected_operating_revenue(c,f,r,today),
+                        r.workers_per_batch,0,highest_monthly_contract_wage(c,f.owner),dim);
                     if(remaining<=0)continue;
                     auto input_units=phased::recipe_input_totals(r);
                     // Import admission previously evaluated goods by ID.
@@ -4353,14 +4367,14 @@ public:
                             still_wanted=gap;
                         } else {
                             const auto expense=times(units,c.market(f.region,good).price);
-                            if(expense>=remaining) {valid=false;break;}
+                            if(expense>remaining) {valid=false;break;}
                             remaining-=expense;
                         }
                     }
                     if(!valid||missing.empty())continue;
                     // Require entire batch to be profitable after wages and
                     // all other inputs, not just a cheap raw commodity.
-                    const Money ceiling=(remaining-1)/needed;
+                    const Money ceiling=remaining/needed;
                     if(ceiling<c.market(f.region,missing).price)continue;
                     for(const auto& [key,stock]:c.physical_inventory()) {
                         if(stock<=0||key.good_id!=missing||key.region_id!=f.region||
