@@ -367,6 +367,30 @@ int command_number(std::string_view value,int minimum,int maximum) {
     return result;
 }
 
+// Player tax rates use the same exact integer ppm as the fiscal ledger.
+int income_tax_percent_ppm(std::string_view value) {
+    constexpr auto error="enter an income tax percent from 0 to 100, with up to four decimal places";
+    const auto dot=value.find('.');
+    const auto whole=value.substr(0,dot);
+    const auto fraction=dot==value.npos?std::string_view{}:value.substr(dot+1);
+    const auto digits=[](std::string_view part) {
+        return std::all_of(part.begin(),part.end(),[](char c){return c>='0'&&c<='9';});
+    };
+    if(whole.empty()||whole.size()>3||!digits(whole)||
+       (dot!=value.npos&&(fraction.empty()||fraction.size()>4||!digits(fraction))))
+        throw std::invalid_argument(error);
+    int ppm=0;
+    for(char c:whole)ppm=ppm*10+(c-'0');
+    ppm*=10'000;
+    int place=1'000;
+    for(char c:fraction) {
+        ppm+=(c-'0')*place;
+        place/=10;
+    }
+    if(ppm>1'000'000)throw std::invalid_argument(error);
+    return ppm;
+}
+
 std::string_view trim(std::string_view value) {
     const auto first=value.find_first_not_of(" \t\r");
     if(first==std::string_view::npos)return {};
@@ -446,8 +470,7 @@ void set_trial_tariff(p0::DailyGame& game,const std::string& tag,int percent) {
     game.advance_day(tariff_order(game,tag,trial_good,percent,"TRIAL-TARIFF:"));
 }
 
-void propose_direct_income_tax(p0::DailyGame& game,const std::string& tag,int percent) {
-    const auto ppm=percent*10'000;
+void propose_direct_income_tax(p0::DailyGame& game,const std::string& tag,int ppm) {
     phasegh::World::Plan order;
     order[9].push_back([tag,ppm](phasegh::Stage& stage){
         auto& c=stage.phase_c();
@@ -2313,7 +2336,7 @@ void run_panel() {
                     const auto& core=session->game.world().engine().base().core().core();
                     if(!history_direct_tax(core,session->tag))
                         throw std::invalid_argument("no modeled fiscal government for the selected country");
-                    propose_direct_income_tax(session->game,session->tag,command_number(arg,0,100));
+                    propose_direct_income_tax(session->game,session->tag,income_tax_percent_ppm(arg));
                     last_status=history_panel_status(session->game,session->tag,session->history,session->works);
                 } else if(command=="public-works") {
                     const auto& core=session->game.world().engine().base().core().core();
@@ -2398,7 +2421,7 @@ void run_panel() {
                     const auto [rate,party]=panel_token(arg);
                     if(party.empty()||party.find_first_of(" \t")!=party.npos)
                         throw std::invalid_argument("campaign income-tax requires one elected party");
-                    const auto ppm=command_number(rate,0,100)*10'000;
+                    const auto ppm=income_tax_percent_ppm(rate);
                     phasegh::World::Plan order;
                     order[9].push_back([ppm,party=std::string(party)](phasegh::Stage& stage) {
                         auto& c=stage.phase_c();
@@ -2410,7 +2433,7 @@ void run_panel() {
                         throw std::invalid_argument("the elected law trial has no direct income-tax order");
                     if(session->tag==country)
                         throw std::invalid_argument("the industry trial has no income-tax order");
-                    propose_direct_income_tax(session->game,session->tag,command_number(arg,0,100));
+                    propose_direct_income_tax(session->game,session->tag,income_tax_percent_ppm(arg));
                 } else if(command=="spending-cap"&&is_elected_budget_campaign(session->game.world())) {
                     if(session->tag!="A")
                         throw std::invalid_argument("the inspected peer is read-only");
@@ -2560,7 +2583,7 @@ void run(p0::DailyGame game,const std::optional<std::string>& selected={},bool h
                 std::cout<<"Tariff set within the current legal ceiling. Duty is collected only on actual trade.\n";
                 show_status();
             } else if(selected&&command=="income-tax"&&!arg.empty()) {
-                propose_direct_income_tax(game,*selected,command_number(arg,0,100));
+                propose_direct_income_tax(game,*selected,income_tax_percent_ppm(arg));
                 std::cout<<"Income-tax change scheduled for the opening of the next month.\n";
                 show_status();
             } else if(selected&&command=="spending-cap"&&!arg.empty()) {

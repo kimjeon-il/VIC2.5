@@ -991,15 +991,15 @@ def run_history_tax(root, panel, directory):
     assert "국고: 50" in panel.budget.get() and "소득세율: 10%" in panel.policy.get()
     assert panel.tax_button.winfo_ismapped() and panel.tax_button.instate(["!disabled"])
     assert not panel.tariff_button.winfo_ismapped() and not panel.spending_button.winfo_ismapped()
-    panel.tax.set("50")
+    panel.tax.set("12.5")
     panel.tax_button.invoke()
     wait(root, panel)
     assert panel.current["income_tax_ppm"] == 100_000 and panel.tax_button.instate(["disabled"])
-    assert "50% (1836-02-01 시행)" in panel.policy.get()
+    assert "12.5% (1836-02-01 시행)" in panel.policy.get()
     panel._send("step 31")
     wait(root, panel)
     assert panel.current["date"] == "1836-02-02" and panel.tax_button.instate(["!disabled"])
-    assert "소득세율: 50%" in panel.policy.get()
+    assert "소득세율: 12.5%" in panel.policy.get()
     assert "누적 세입:" in panel.budget.get() and panel.current["treasury"] > 50
 
 

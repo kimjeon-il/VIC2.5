@@ -3,6 +3,7 @@ from datetime import date
 import json
 from pathlib import Path
 from queue import Empty, Queue
+import re
 import subprocess
 import sys
 from threading import Thread
@@ -844,8 +845,12 @@ class PlayPanel:
                 or self.current["pending_income_tax_ppm"] is not None):
             return
         value = self.tax.get().strip()
-        if not value or not value.isascii() or not value.isdecimal() or len(value) > 3 or int(value) > 100:
-            self.notice.set("오류: 소득세율을 0부터 100 사이의 정수로 입력하세요.")
+        if not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,4})?", value):
+            self.notice.set("오류: 소득세율을 0~100 사이 숫자로 입력하세요. 소수점 아래 네 자리까지 가능합니다.")
+            return
+        whole, _, fraction = value.partition(".")
+        if int(whole) * 10_000 + int(fraction.ljust(4, "0")) > 1_000_000:
+            self.notice.set("오류: 소득세율은 100%를 넘을 수 없습니다.")
             return
         if self._campaign(self.current):
             if not self._campaign_can_act(self.current) or not self.current["campaign_tax_allowed"]:
