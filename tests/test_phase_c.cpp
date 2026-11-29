@@ -470,8 +470,14 @@ int main() {
         f.w.seed_market("R","food",4,2,5,1);
         IntegratedWorld::Plan plan;
         plan[7].push_back([](auto& w){
-            verify(w.clear_consumer_market("S","H","R","food",10)==5,
-                   "market sold more than stock");
+            verify(w.clear_consumer_market("S","H","R","food",2)==2,
+                   "first order did not use offered stock");
+            verify(w.market("R","food").stock_offered==5,
+                   "current delivery was deducted from the existing offer");
+            verify(w.clear_consumer_market("S","H","R","food",8)==3,
+                   "market sold more than remaining stock");
+            verify(w.market("R","food").stock_offered==5,
+                   "later order double counted or lost an existing offer");
         });
         f.w.advance(plan);
         const auto& m=f.w.market("R","food");
@@ -481,6 +487,19 @@ int main() {
                "market shortage and next-month quote mismatch");
         f.w.advance();
         verify(f.w.market("R","food").price==5,"price altered without new price pressure");
+        F surplus;
+        surplus.w.seed_stock("S","R","food",20);
+        surplus.w.seed_market("R","food",4,2,5,1);
+        IntegratedWorld::Plan sale;
+        sale[7].push_back([](auto& w){
+            verify(w.clear_consumer_market("S","H","R","food",10)==10,
+                   "fully funded order not delivered");
+        });
+        surplus.w.advance(sale);
+        verify(surplus.w.market("R","food").price==3 &&
+               surplus.w.stock("S","R","food")==10 &&
+               surplus.w.stock("H","R","food")==10 && surplus.w.cash("H")==10,
+               "sold goods concealed real excess supply from the price update");
     });
     test.run(13, []{
         F f;IntegratedWorld::Plan p;
