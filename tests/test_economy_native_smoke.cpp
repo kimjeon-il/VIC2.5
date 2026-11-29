@@ -1078,7 +1078,81 @@ static void daily_distillery_recognizes_a_marketable_coproduct(DistilleryTrial t
           "unbought secondary production must not be booked as a sale");
 }
 
+static void paid_consumption_tax(bool explicit_buyer) {
+    using namespace phasec;
+    // First two days are not on the normal integer price update tick.
+    phasegh::World gh(24005);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");
+    geo.seed_unit(1,"A","ROOT");geo.seed_assignment(1,1);
+    const auto slice=add_worker(gh,5);
+    auto& c=geo.seed_core().seed_core();
+    const auto wallet="HH:"+std::to_string(c.seed_population().slice(slice).key.household);
+    c.seed_actor(wallet,85);c.seed_actor("TAX",0);
+    c.seed_actor("S1",0);c.seed_actor("S2",0);c.seed_actor("FACTORY",10);
+    c.seed_government("A","HEAD","PM",5,3);
+    c.seed_country_treasury("A","TAX");
+    c.seed_p1_constitution("A",{P1GovernancePrinciple::monarchy,
+        P1PowerDistribution::autocracy,P1LegislatureKind::none,"fixture"});
+    c.p2_seed_base({"A:power","A","distribution_of_power","","law_autocracy","fixture"});
+    c.p2_seed_base({"A:tax","A","taxation","national","law_consumption_based_taxation","fixture"});
+    c.seed_country_wage_tax_level("A",WageTaxLevel::medium);
+    c.seed_market("R","groceries",10,5,15,0);
+    c.seed_stock("S1","R","groceries",explicit_buyer?20:6);
+    c.seed_stock("S2","R","groceries",20);
+    p0::Policies rules;
+    rules.monthly_clothing_units_per_person=0;
+    if(explicit_buyer)rules.buyers.push_back({slice,wallet,"S1","R","groceries",1});
+    auto w=daily::World::adopt(std::move(gh),29);
+    p0::PoliticalOrder order;
+    order.date=w.date();
+    order.mandate={"tax-grocery","A","groceries",P1PoliticalMandateKind::consumption_tax,
+        P1DecreeKind::construction_drive,150};
+    rules.political_orders.push_back(order);
+    p0::DailyGame game(std::move(w),rules);
+    const auto state=[&]()->const IntegratedWorld& {return game.world().engine().base().core().core();};
+    game.advance_day();
+    check(state().cash(wallet)==35&&state().cash("TAX")==0&&
+          state().p1_authority_budget("A").reserved==150,
+          "adoption charged past purchases or failed to reserve authority");
+    auto replay=p0::DailyGame(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(game.world())),rules);
+    const auto replay_before=daily::SnapshotCodec::encode(replay.world());
+    phasegh::World::Plan duplicate;
+    duplicate[9].push_back([&](phasegh::Stage& s) {
+        auto again=order.mandate;
+        again.id="tax-grocery-duplicate";
+        s.phase_c().p1_activate_mandate(again,replay.world().day_index());
+    });
+    bool rejected=false;
+    try {replay.advance_day(duplicate);}
+    catch(const std::invalid_argument& e) {rejected=std::string(e.what()).find("cannot stack")!=std::string::npos;}
+    check(rejected&&daily::SnapshotCodec::encode(replay.world())==replay_before,
+          "duplicate consumption tax was accepted or partly committed");
+    phasegh::World::Plan plan;
+    plan[7].push_back([](phasegh::Stage& s) {
+        auto& c=s.phase_c();
+        check(c.clear_household_market("FACTORY","R","groceries",1,{"S2"})==1,
+              "factory was charged the consumer surcharge");
+    });
+    game.advance_day(plan);replay.advance_day(plan);
+    check(state().cash(wallet)==10&&state().cash("TAX")==5,
+          "household did not pay exactly two units plus five tax");
+    check(state().cash("S1")== (explicit_buyer?70:60)&&
+          state().cash("S2")== (explicit_buyer?10:20)&&state().cash("FACTORY")==0,
+          "tax changed seller receipts or factory input costs");
+    check(state().market("R","groceries").price==10,"surcharge changed the untaxed base quote");
+    check(daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(replay.world()),
+          "per-good tax setup or settled money changed after save/reload");
+    phasegh::World::Plan release;
+    release[9].push_back([](phasegh::Stage& s){s.phase_c().p1_deactivate_mandate("tax-grocery");});
+    game.advance_day(release);
+    check(state().p1_authority_budget("A").reserved==0,"repeal did not release authority");
+}
+
 int main() {
+    paid_consumption_tax(false);
+    paid_consumption_tax(true);
     for(const auto trial:{DistilleryTrial::unpriced,DistilleryTrial::no_gap,
                           DistilleryTrial::single_batch,DistilleryTrial::stocked,
                           DistilleryTrial::auto_hire,DistilleryTrial::already_staffed,

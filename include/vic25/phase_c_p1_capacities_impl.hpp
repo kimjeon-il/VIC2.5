@@ -107,7 +107,9 @@ inline P1FlowCapacity IntegratedWorld::p1_authority_capacity(
     for(const auto& [id,policy]:p1_mandates_) {
         (void)id;
         if(policy.country==country&&policy.active)
-            committed=phaseb::add_checked(committed,policy.authority_cost);
+            committed=phaseb::add_checked(committed,
+                policy.kind==P1PoliticalMandateKind::consumption_tax?
+                    p1_consumption_tax_authority_cost(country,policy.target):policy.authority_cost);
     }
     return p1power::flow(generated,committed);
 }

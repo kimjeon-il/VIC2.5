@@ -87,6 +87,20 @@ inline std::optional<int> canonical_wage_tax_ppm(std::string_view law,WageTaxLev
     return std::nullopt;
 }
 
+// Household purchases of selectable goods, not business inputs or in-kind goods.
+inline int canonical_consumption_tax_ppm(std::string_view law,WageTaxLevel level) {
+    return canonical_wage_tax_ppm(law,level)?
+        std::array{150'000,200'000,250'000,300'000,350'000}[static_cast<std::size_t>(level)]:0;
+}
+inline int canonical_consumption_tax_authority_cost(std::string_view good) {
+    if(good=="grain")return 500;
+    if(good=="fish"||good=="fabric"||good=="wood"||good=="groceries"||
+       good=="clothes"||good=="furniture")return 300;
+    if(good=="paper"||good=="services"||good=="transportation"||
+       good=="electricity"||good=="oil"||good=="meat"||good=="fruit")return 200;
+    return good=="coal"?150:0;
+}
+
 // Dividend component paid by private owners, not government ownership receipts.
 // Victoria 3 1.15.2: common/laws/01_taxation.txt, very low to very high.
 inline int canonical_dividend_tax_ppm(std::string_view law,WageTaxLevel level) {
@@ -2412,17 +2426,64 @@ public:
         }
         return result;
     }
+private:
+    struct ConsumptionTaxQuote { int ppm{}; const std::string* treasury{}; };
+    [[nodiscard]] ConsumptionTaxQuote household_consumption_tax(
+            const std::string& buyer,const std::string& region,const std::string& good,
+            const MarketQuote& market)const {
+        if(p1_mandates_.empty()||market.floor==market.ceiling)return {};
+        const auto jurisdiction=sovereignty_.find(region);
+        if(jurisdiction==sovereignty_.end())return {};
+        const auto& country=jurisdiction->second;
+        for(const auto& [id,m]:p1_mandates_) {
+            (void)id;
+            if(!m.active||m.kind!=P1PoliticalMandateKind::consumption_tax||
+               m.country!=country||m.target!=good)continue;
+            const auto law=p2_selected_law(country,"taxation");
+            if(!law||!has_country_treasury(country))return {};
+            const auto& treasury=country_treasury(country);
+            if(treasury==buyer)return {};
+            return {canonical_consumption_tax_ppm(*law,
+                country_wage_tax_level(country).value_or(WageTaxLevel::medium)),&treasury};
+        }
+        return {};
+    }
+    [[nodiscard]] Quantity affordable_market_quantity(const std::string& buyer,
+            Money price,Quantity requested,int ppm)const {
+        const auto funds=std::max<Money>(0,ppm?phase_d_cash_available(buyer):cash(buyer));
+        Quantity high=std::min(requested,funds/price);
+        if(!ppm)return high;
+        Quantity low=0;
+        while(low<high) {
+            const Quantity span=high-low;
+            const Quantity mid=low+span/2+span%2;
+            const Money base=phaseb::mul_checked(mid,price);
+            if(p4_scaled(base,ppm,1'000'000)<=funds-base)low=mid;
+            else high=mid-1;
+        }
+        return low;
+    }
+public:
+    [[nodiscard]] Quantity affordable_household_quantity(const std::string& buyer,
+            const std::string& region,const std::string& good,Quantity requested)const {
+        const auto& quote=market(region,good);
+        return affordable_market_quantity(buyer,quote.price,requested,
+            household_consumption_tax(buyer,region,good,quote).ppm);
+    }
     // One household demand is cleared against real current remaining stock,
     // never the sum of stale seller offers captured earlier in the day.
     Quantity clear_household_market(const std::string& buyer,
                                     const std::string& region,
                                     const std::string& good,Quantity requested,
-                                    const std::vector<std::string>& seller_ids) {
+                                    const std::vector<std::string>& seller_ids,
+                                    bool household_consumption=false) {
         require_stage({7});
         ensure(requested>=0 && markets_.contains({region,good}) &&
                actors_.contains(buyer),"invalid household market request");
         auto& quote=markets_.at({region,good});
-        const Quantity solvent=std::min(requested,cash(buyer)/quote.price);
+        const auto tax=household_consumption?
+            household_consumption_tax(buyer,region,good,quote):ConsumptionTaxQuote{};
+        const Quantity solvent=affordable_market_quantity(buyer,quote.price,requested,tax.ppm);
         Quantity total_offered=0;
         std::vector<std::pair<std::string,Quantity>> sellers;
         for(const auto& seller:seller_ids) {
@@ -2445,7 +2506,13 @@ public:
             if(remaining<=0)break;
             const Quantity quantity=std::min(remaining,available);
             if(quantity<=0)continue;
-            trade(seller,buyer,region,good,quantity,quote.price);
+            const auto sold=accessible-remaining;
+            const auto tax_before=tax.ppm?p4_scaled(
+                phaseb::mul_checked(sold,quote.price),tax.ppm,1'000'000):0;
+            const auto tax_after=tax.ppm?p4_scaled(
+                phaseb::mul_checked(sold+quantity,quote.price),tax.ppm,1'000'000):0;
+            settle_market_trade(seller,buyer,region,good,quantity,quote.price,
+                                tax.treasury,tax_after-tax_before);
             remaining-=quantity;
         }
         const Quantity fulfilled=accessible-remaining;
@@ -2470,7 +2537,8 @@ public:
                actors_.contains(buyer) && actors_.contains(seller) && buyer!=seller,
                "invalid market order");
         auto& m=markets_.at({region,good});
-        const Quantity solvent=std::min(requested,cash(buyer)/m.price);
+        const auto tax=household_consumption_tax(buyer,region,good,m);
+        const Quantity solvent=affordable_market_quantity(buyer,m.price,requested,tax.ppm);
         const Quantity available=stock(seller,region,good);
         const Quantity accessible=p4_scaled(
             solvent,1'000'000-p5_guerrilla_disruption_ppm(region),1'000'000);
@@ -2483,7 +2551,8 @@ public:
             phaseb::add_checked(m.delivered,available));
         m.delivered=phaseb::add_checked(m.delivered,fulfilled);
         m.unmet=phaseb::add_checked(m.unmet,solvent-fulfilled);
-        if(fulfilled>0) trade(seller,buyer,region,good,fulfilled,m.price);
+        if(fulfilled>0) settle_market_trade(seller,buyer,region,good,fulfilled,m.price,
+            tax.treasury,tax.ppm?p4_scaled(phaseb::mul_checked(fulfilled,m.price),tax.ppm,1'000'000):0);
         events_.push_back("solvent-demand-market-clearance");
         return fulfilled;
     }
@@ -2495,7 +2564,7 @@ public:
         require_stage({7});
         ensure(due>0&&actors_.contains(buyer),"invalid household market shortage");
         auto& quote=markets_.at({region,good});
-        const auto solvent=std::min(due,cash(buyer)/quote.price);
+        const auto solvent=affordable_household_quantity(buyer,region,good,due);
         quote.solvent_demand=phaseb::add_checked(quote.solvent_demand,solvent);
         quote.unmet=phaseb::add_checked(quote.unmet,solvent);
     }
@@ -2678,6 +2747,8 @@ public:
         return p1_player_countries_.contains(country);
     }
     [[nodiscard]] P1AuthorityBudget p1_authority_budget(const std::string&)const;
+    [[nodiscard]] int p1_consumption_tax_authority_cost(
+        const std::string& country,const std::string& good)const;
     void p1_activate_mandate(P1PoliticalMandate,std::int64_t);
     [[nodiscard]] std::int32_t p1_region_decree_bonus_ppm(
         const std::string&,const std::string&,P1DecreeKind)const;
@@ -3396,12 +3467,15 @@ private:
         return money_.has_account(key)?-money_.balance(key):0;
     }
     void post_cash_payment(const std::string& from,const std::string& to,
-                           Money amount,bool goods_sale) {
+                           Money amount,bool goods_sale,
+                           const std::string* tax_treasury=nullptr,Money tax=0) {
         require_stage({3, 5, 7, 8});
+        const auto gross=phaseb::add_checked(amount,tax);
         if(phase_d_reservation_mode_)
-            resources_.assert_cash_available(from,amount,cash(from));
-        ensure(amount > 0 && cash(from) >= amount && actors_.contains(to) && from != to,
-               "unfunded payment");
+            resources_.assert_cash_available(from,gross,cash(from));
+        ensure(amount>0&&cash(from)>=gross&&actors_.contains(to)&&from!=to&&tax>=0&&
+               (tax==0||(goods_sale&&tax_treasury&&from!=*tax_treasury&&
+                         actors_.contains(*tax_treasury))),"unfunded payment");
         std::string revenue=account(to,"revenue");
         if(goods_sale&&is_private_registered_company(to)) {
             // A real paid goods sale has its own revenue account. Borrowing,
@@ -3410,10 +3484,17 @@ private:
             if(!money_.has_account(revenue))
                 money_.add_account(revenue,to,AccountType::revenue);
         }
-        money_.post({unique("pay"), "confirmed transfer", {
-            {account(from, "expense"), amount, 0}, {account(from, "cash"), 0, amount},
-            {account(to, "cash"), amount, 0}, {revenue, 0, amount}}});
+        std::vector<Posting> journal{
+            {account(from,"expense"),gross,0},{account(from,"cash"),0,gross},
+            {account(to,"cash"),amount,0},{revenue,0,amount}};
+        if(tax) {
+            journal.push_back({account(*tax_treasury,"cash"),tax,0});
+            journal.push_back({account(*tax_treasury,"revenue"),0,tax});
+        }
+        money_.post({unique("pay"),tax?"sale with paid consumption tax":"confirmed transfer",
+                     std::move(journal)});
         events_.push_back("payment");
+        if(tax)events_.push_back("household-consumption-tax-collected");
     }
     void post_paid_dividend(const std::string& firm,const std::string& holder,Money amount,
                             const std::string& treasury={},Money tax=0) {
@@ -4124,19 +4205,27 @@ public:
     void trade(const std::string& seller, const std::string& buyer,
                const std::string& region, const std::string& good,
                Quantity qty, Money unit_price) {
+        settle_market_trade(seller,buyer,region,good,qty,unit_price,nullptr,0);
+    }
+private:
+    void settle_market_trade(const std::string& seller,const std::string& buyer,
+            const std::string& region,const std::string& good,Quantity qty,
+            Money unit_price,const std::string* tax_treasury,Money tax) {
         require_stage({3, 7});
         ensure(qty > 0 && unit_price > 0 && stock(seller, region, good) >= qty,
                "insufficient sale stock");
-        const Money cost = positive_product(qty, unit_price);
+        const Money cost=positive_product(qty,unit_price);
+        const Money gross=phaseb::add_checked(cost,tax);
         if(phase_d_reservation_mode_) {
             resources_.assert_goods_available({seller,region,good},qty,stock(seller,region,good));
-            resources_.assert_cash_available(buyer,cost,cash(buyer));
+            resources_.assert_cash_available(buyer,gross,cash(buyer));
         }
-        ensure(cash(buyer) >= cost, "buyer cannot pay");
-        goods_.transfer({seller, region, good}, {buyer, region, good}, qty);
-        post_cash_payment(buyer,seller,cost,true);
+        ensure(cash(buyer)>=gross,"buyer cannot pay");
+        goods_.transfer({seller,region,good},{buyer,region,good},qty);
+        post_cash_payment(buyer,seller,cost,true,tax_treasury,tax);
         events_.push_back("trade");
     }
+public:
     void consume(const std::string& owner, const std::string& region,
                  const std::string& good, Quantity qty) {
         require_stage({7, 10});

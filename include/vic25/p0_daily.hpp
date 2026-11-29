@@ -2886,7 +2886,7 @@ public:
                         const auto market_sellers=sellers.find({region,product});
                         static const std::vector<std::string> nobody;
                         const auto n=c.clear_household_market(wallet,region,product,due,
-                            market_sellers==sellers.end()?nobody:market_sellers->second);
+                            market_sellers==sellers.end()?nobody:market_sellers->second,true);
                         if(n>0)c.consume(wallet,region,product,n);
                         return n;
                     };
@@ -2894,7 +2894,7 @@ public:
                     auto missing=exact-in_kind(good,exact);
                     if(need.fabric_allowance>0&&missing>0&&c.has_actor(wallet)) {
                         const auto affordable=c.has_market(region,good)?
-                            std::min(missing,c.cash(wallet)/c.market(region,good).price):0;
+                            c.affordable_household_quantity(wallet,region,good,missing):0;
                         const auto offered=available_household_offer(c,sellers,region,good,affordable);
                         const auto delivered=buy(good,offered);
                         // A blocked actual order already records its own gap;
@@ -2903,8 +2903,8 @@ public:
                         const auto eligible=std::min(unordered,need.fabric_allowance);
                         const auto fabric_in_kind=in_kind("fabric",eligible);
                         const auto fabric_to_buy=available_household_offer(c,sellers,
-                            region,"fabric",std::min(eligible-fabric_in_kind,
-                                c.cash(wallet)/c.market(region,"fabric").price));
+                            region,"fabric",c.affordable_household_quantity(
+                                wallet,region,"fabric",eligible-fabric_in_kind));
                         const auto fabric_bought=buy("fabric",fabric_to_buy);
                         unordered-=fabric_in_kind+fabric_to_buy;
                         if(unordered>0&&c.has_market(region,good))
@@ -2926,8 +2926,8 @@ public:
                             // units blocked by regional access limits twice.
                             for(const auto& product:preferred_order) {
                                 if(remaining<=0)break;
-                                const auto affordable=std::min(remaining,
-                                    c.cash(wallet)/c.market(region,product).price);
+                                const auto affordable=c.affordable_household_quantity(
+                                    wallet,region,product,remaining);
                                 if(affordable<=0)continue;
                                 const Quantity order=available_household_offer(
                                     c,sellers,region,product,affordable);
