@@ -218,10 +218,10 @@ struct GrainRoad {
     std::string evidence;
 };
 
-inline GrainRoad parse_grain_road(std::istringstream& row) {
+inline GrainRoad parse_grain_road(std::istringstream& row,bool groceries=false) {
     std::string capacity,freight,days,evidence,extra;
     if(!(row>>capacity>>freight>>days>>evidence)||row>>extra||!identifier(evidence))
-        throw std::invalid_argument("malformed grain-road record");
+        throw std::invalid_argument(groceries?"malformed groceries-road record":"malformed grain-road record");
     return {start_value(capacity,1,1'000'000'000,"invalid grain-road capacity"),
             start_value(freight,0,1'000'000'000,"invalid grain-road freight"),
             static_cast<int>(start_value(days,1,366,"invalid grain-road transit days")),
@@ -255,6 +255,30 @@ inline FreightWorks parse_freight_works(phasee::Id source,std::istringstream& ro
         start_value(reserve,0,1'000'000,"invalid freight-works reserve")};
 }
 
+inline void seed_food_trade_road(phasegh::World& engine,std::string_view prefix,
+        std::pair<phasee::Id,phasee::Id> endpoints,const GrainRoad& road,
+        std::int64_t month,std::string capacity_site={}) {
+    const auto [source,dest]=endpoints;
+    const auto id=std::string(prefix)+std::to_string(source)+"-"+std::to_string(dest);
+    const auto carrier=id+"-carrier";
+    engine.seed_geography().seed_core().seed_core().seed_actor(carrier,0);
+    engine.seed_verified_geographic_link(id,source,dest,"road");
+    phasegh::TransportEdge edge;
+    edge.id=id;
+    edge.from=source;
+    edge.to=dest;
+    edge.carrier=carrier;
+    edge.mode="road";
+    edge.monthly_capacity=road.monthly_capacity;
+    edge.freight_per_unit=road.freight_per_unit;
+    edge.transit_days=road.days;
+    edge.evidence_id=road.evidence;
+    edge.valid_from_month=month;
+    edge.valid_through_month=daily::legacy_month({9999,12,1});
+    edge.capacity_site=std::move(capacity_site);
+    engine.seed_transport_edge(std::move(edge));
+}
+
 inline void seed_grain_freight(phasegh::World& engine,
         const std::map<phasee::Id,GrainSupply>& supplies,
         const std::map<phasee::Id,FarmStart>& farms,
@@ -269,28 +293,10 @@ inline void seed_grain_freight(phasegh::World& engine,
         core.seed_market(region,grain_good,supply.price,supply.price,supply.price);
         if(supply.stock>0)core.seed_stock(seller,region,grain_good,supply.stock);
     }
-    for(const auto& [pair,road]:roads) {
-        const auto [source,dest]=pair;
-        const auto id="history-grain-road-"+std::to_string(source)+"-"+std::to_string(dest);
-        const auto carrier=id+"-carrier";
-        core.seed_actor(carrier,0);
-        engine.seed_verified_geographic_link(id,source,dest,"road");
-        phasegh::TransportEdge edge;
-        edge.id=id;
-        edge.from=source;
-        edge.to=dest;
-        edge.carrier=carrier;
-        edge.mode="road";
-        edge.monthly_capacity=road.monthly_capacity;
-        edge.freight_per_unit=road.freight_per_unit;
-        edge.transit_days=road.days;
-        edge.evidence_id=road.evidence;
-        edge.valid_from_month=month;
-        edge.valid_through_month=daily::legacy_month({9999,12,1});
-        if(works&&works->source==source&&works->destination==dest)
-            edge.capacity_site=works->site();
-        engine.seed_transport_edge(std::move(edge));
-    }
+    for(const auto& [pair,road]:roads)
+        seed_food_trade_road(engine,"history-grain-road-",pair,road,month,
+            works&&works->source==pair.first&&works->destination==pair.second?
+                works->site():std::string{});
 }
 
 // Fictional historical starts. Only the explicitly selected phone method
@@ -382,6 +388,7 @@ inline void seed_copper_telephone_start(phasee::World& world,phasee::Id id,
 inline void seed_food_starts(phasee::World& world,const std::map<phasee::Id,FoodStart>& starts,
         const std::map<phasee::Id,MillStart>& mills,const std::map<phasee::Id,FarmStart>& farms,
         const std::map<phasee::Id,FoodAlternate>& alternates,
+        const std::set<phasee::Id>& grocery_importers,
         const FoodOwnerReserves& food_owners,
         const std::map<phasee::Id,CopperTelephoneStart>& copper_telephones,
         bool government_mode,std::int64_t month,const std::optional<FreightWorks>& works) {
@@ -423,7 +430,10 @@ inline void seed_food_starts(phasee::World& world,const std::map<phasee::Id,Food
         if(const auto extra=alternates.find(id);extra!=alternates.end()) {
             const std::string alternate=alternate_food_good(good);
             const auto& quote=extra->second;
-            core.seed_market(region,alternate,quote.price,quote.price,quote.price);
+            // The farm's existing merchant may refill one day of local need.
+            // Trade, reserves, prices, transit and purchases stay native.
+            core.seed_market(region,alternate,quote.price,quote.price,quote.price,
+                             grocery_importers.contains(id)?seed.people:0);
             if(quote.stock>0)core.seed_stock(seller,region,alternate,quote.stock);
         }
         if(construction_crew) {
@@ -528,7 +538,7 @@ inline daily::World open(const std::filesystem::path& path,
     std::map<std::string,int> grain_tariffs;
     std::map<Id,GrainSupply> supplies;
     std::map<Id,FarmStart> farms;
-    std::map<std::pair<Id,Id>,GrainRoad> roads;
+    std::map<std::pair<Id,Id>,GrainRoad> roads,grocery_roads;
     std::optional<FreightWorks> works;
     while(std::getline(input,line)) {
         std::istringstream row(std::move(line));
@@ -576,6 +586,15 @@ inline daily::World open(const std::filesystem::path& path,
             const Id dest=positive(a,"invalid grain-road destination");
             if(!roads.emplace(std::pair{id,dest},parse_grain_road(row)).second)
                 throw std::invalid_argument("duplicate grain-road");
+            continue;
+        }
+        if(type=="groceries-road") {
+            if(!economy_allowed)
+                throw std::invalid_argument("groceries-road requires VIC25-HISTORY-2");
+            if(!(row>>a))throw std::invalid_argument("malformed groceries-road record");
+            const Id dest=positive(a,"invalid groceries-road destination");
+            if(!grocery_roads.emplace(std::pair{id,dest},parse_grain_road(row,true)).second)
+                throw std::invalid_argument("duplicate groceries-road");
             continue;
         }
         if(type=="food-start") {
@@ -727,6 +746,16 @@ inline daily::World open(const std::filesystem::path& path,
             grain_importers.insert(importer);
         }
     }
+    std::set<Id> grocery_importers;
+    for(const auto& [pair,road]:grocery_roads) {
+        (void)road;
+        const auto [source,dest]=pair;
+        if(!mills.contains(source)||!farms.contains(dest)||
+           !alternates.contains(dest)||!roads.contains({dest,source}))
+            throw std::invalid_argument(
+                "groceries-road requires a mill, a farm food-alternate and a reverse grain-road");
+        grocery_importers.insert(dest);
+    }
     if(works) {
         if(!roads.contains({works->source,works->destination})||
            !food_starts.contains(works->source)||!farms.contains(works->source)||
@@ -784,10 +813,12 @@ inline daily::World open(const std::filesystem::path& path,
             throw std::invalid_argument("grain-road requires adjacent land provinces");
     }
     if(!food_starts.empty())
-        seed_food_starts(world,food_starts,mills,farms,alternates,food_owners,
+        seed_food_starts(world,food_starts,mills,farms,alternates,grocery_importers,food_owners,
                          copper_telephones,!executives.empty(),daily::legacy_month(date),works);
     if(!supplies.empty())
         seed_grain_freight(engine,supplies,farms,roads,daily::legacy_month(date),works);
+    for(const auto& [pair,road]:grocery_roads)
+        seed_food_trade_road(engine,"history-groceries-road-",pair,road,daily::legacy_month(date));
     for(const auto& [country,ppm]:grain_tariffs)
         engine.seed_tariff(country,grain_good,ppm);
     if(opened_works)*opened_works=works;
