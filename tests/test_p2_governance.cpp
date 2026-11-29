@@ -409,6 +409,67 @@ static void exact_labour_suffrage_spelling_enacts_same_constitutional_choice() {
     }
 }
 
+static void pending_tax_respects_effective_ceiling(int cap,int pending,bool same_day,
+                                                   int opening=200'000) {
+    using namespace phasec;
+    phasegh::World gh(24000);
+    auto& region=gh.seed_geography();
+    region.seed_province(1,"REGION","A");
+    region.seed_unit(1,"A","Capital");
+    region.seed_assignment(1,1);
+    auto& core=region.seed_core().seed_core();
+    core.seed_actor("A",0);
+    core.seed_actor("EMPLOYER",100);
+    core.seed_actor("WORKER",0);
+    core.seed_government("A","HEAD_A","PM_A",1,1);
+    core.seed_country_treasury("A","A");
+    core.seed_country_income_tax("A",opening);
+    core.seed_p1_constitution("A",{P1GovernancePrinciple::monarchy,
+        P1PowerDistribution::autocracy,P1LegislatureKind::none,"tax-trial"});
+    const auto tax_law=[](std::string id,int limit) {
+        const auto basis="act:"+id;
+        return P2BaseLaw{id,"A","tax-guard","national",id,basis,P2NormTier::statute,
+            {clause(id+"-ceiling","A",P2ClauseKind::income_tax_max_ppm,limit)}};
+    };
+    core.p2_seed_base(tax_law("OLD-CAP",300'000));
+    auto world=daily::World::adopt(std::move(gh),409);
+    const auto jan1=day({2000,1,1});
+    const auto feb1=day({2000,2,1});
+    phasegh::World::Plan orders;
+    orders[9].push_back([&](phasegh::Stage& g) {
+        auto& c=g.phase_c();
+        c.propose_tax_law("A","PM_A",{},pending);
+        auto bill=bill_for("NEW-CAP-BILL",P2BillAction::enact_or_replace_base,
+                           same_day?feb1:feb1-1);
+        bill.proposed_base=tax_law("NEW-CAP",cap);
+        c.p2_submit_bill(std::move(bill),jan1);
+        c.p2_approve_bill("NEW-CAP-BILL",{});
+        c.p2_promulgate_bill("NEW-CAP-BILL","HEAD_A",jan1);
+    });
+    world.advance_day(orders);
+    while(world.day_index()<feb1)world.advance_day();
+    need(actual(world).income_tax_ppm("A")==opening &&
+         actual(world).pending_country_tax("A").has_value(),
+         "tax changed before the scheduled month");
+    auto replay=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(world));
+    phasegh::World::Plan payroll;
+    payroll[5].push_back([](phasegh::Stage& g){
+        g.phase_c().wages_under_law("EMPLOYER","WORKER","A",100,"A");
+    });
+    world.advance_day(payroll);
+    replay.advance_day(payroll);
+    const auto expected=pending<=cap?pending:opening;
+    const auto& c=actual(world);
+    need(c.p2_is_active_base("NEW-CAP") &&
+         c.income_tax_ppm("A")==expected &&
+         !c.pending_country_tax("A").has_value() &&
+         c.cash("A")==expected/10'000 &&
+         c.cash("WORKER")==100-expected/10'000,
+         "month-opening withholding ignored the newly effective tax ceiling");
+    need(daily::SnapshotCodec::encode(world)==daily::SnapshotCodec::encode(replay),
+         "a resumed pending tax order diverged under the new law");
+}
+
 int main() {
     try{
         exact_day_law_enactment_amendment_and_repeal();
@@ -418,7 +479,11 @@ int main() {
         incompatible_statutory_amendments_are_rejected();
         aliases_share_exactly_one_recognized_national_base_slot();
         exact_labour_suffrage_spelling_enacts_same_constitutional_choice();
-        std::cout<<"P2 law, amendment and elected-term scenarios: 7 PASS\n";
+        pending_tax_respects_effective_ceiling(200'000,250'000,false);
+        pending_tax_respects_effective_ceiling(200'000,250'000,true);
+        pending_tax_respects_effective_ceiling(250'000,250'000,true);
+        pending_tax_respects_effective_ceiling(200'000,200'000,true,250'000);
+        std::cout<<"P2 law, amendment, elected-term and tax scenarios: 11 PASS\n";
         return 0;
     }catch(const std::exception& e) {
         std::cerr<<"P2 GOVERNANCE FAILED: "<<e.what()<<"\n";

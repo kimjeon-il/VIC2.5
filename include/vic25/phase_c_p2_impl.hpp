@@ -1154,9 +1154,13 @@ inline void IntegratedWorld::phase_time_apply_p2(std::int64_t today) {
                                  P2ClauseKind::income_tax_max_ppm).value_or(1'000'000);
         ensure(lowest<=highest,
                "P2 incompatible legal national income-tax bounds");
-        // Legal limits do not create revenues: tax is collected only by C.
-        ensure(income_tax_ppm(bill.country)>=lowest&&
-               income_tax_ppm(bill.country)<=highest,
+        // Only a lawful order due at this opening can replace an existing
+        // rate that would otherwise make the new law incompatible.
+        const auto pending=pending_country_tax(bill.country);
+        const bool lawful_due_order=pending&&pending->first==month()&&
+                                    pending->second>=lowest&&pending->second<=highest;
+        const int current=income_tax_ppm(bill.country);
+        ensure(lawful_due_order||(current>=lowest&&current<=highest),
                "P2 new tax ceiling requires explicit lawful rate adjustment");
         bill.status=P2BillStatus::effective;
         p2_history_.push_back({id,bill.country,law_id,amendment_id,
