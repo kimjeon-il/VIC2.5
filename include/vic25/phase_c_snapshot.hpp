@@ -465,6 +465,10 @@ struct SnapshotCodec {
             ar(w.scheduled_country_income_tax_);
             ar(w.country_treasuries_);
         }
+        if(!w.country_wage_tax_levels_.empty()) {
+            ar(std::string("VIC25_PHASEC_COUNTRY_WAGE_TAX_LEVELS_1"));
+            ar(w.country_wage_tax_levels_);
+        }
         if(!w.civilian_spending_cap_grants_.empty()) {
             ar(std::string("VIC25_PHASEC_CIVILIAN_SPENDING_CAP_1"));
             ar(w.civilian_spending_cap_grants_);
@@ -704,7 +708,7 @@ struct SnapshotCodec {
         IntegratedWorld w;
         all(ar,w);
         bool seen_elections=false,seen_fiscal=false,seen_interest=false,
-             seen_civilian_spending=false,
+             seen_civilian_spending=false,seen_wage_tax_levels=false,
              seen_birth_days=false,seen_wages=false,seen_wage_tax=false,seen_bonds=false,
              seen_armies=false,seen_estates=false,seen_p1=false,
              seen_p1_capacities=false,seen_p1_bureaucracy=false,
@@ -738,6 +742,12 @@ struct SnapshotCodec {
                    w.scheduled_country_income_tax_.size()>1'000'000 ||
                    w.country_treasuries_.size()>100'000)
                     throw std::runtime_error("oversized country fiscal extension");
+            } else if(extension=="VIC25_PHASEC_COUNTRY_WAGE_TAX_LEVELS_1"&&
+                      !seen_wage_tax_levels) {
+                seen_wage_tax_levels=true;
+                ar(w.country_wage_tax_levels_);
+                if(w.country_wage_tax_levels_.empty()||w.country_wage_tax_levels_.size()>100'000)
+                    throw std::runtime_error("invalid country wage tax levels extension");
             } else if(extension=="VIC25_PHASEC_CIVILIAN_SPENDING_CAP_1"&&
                       !seen_civilian_spending) {
                 seen_civilian_spending=true;

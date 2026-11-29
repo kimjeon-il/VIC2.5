@@ -230,6 +230,24 @@ executive-start AAA SAMPLE-HEAD SAMPLE-MINISTER 50 10
 표시됩니다. 기존 저장 형식에 현재 세율, 예약, 국고를 함께 보존합니다.
 정부를 넣지 않은 기존 파일은 같은 방식으로 작동합니다.
 
+시작 소득세율 대신 과세법과 세금 단계를 지정할 수도 있습니다.
+
+```text
+executive-start AAA SAMPLE-HEAD SAMPLE-MINISTER 50 law:proportional_taxation medium
+```
+
+단계는 `very_low`, `low`, `medium`, `high`, `very_high` 중 하나입니다.
+인두세 중심(`per_capita_based_taxation`), 비례과세(`proportional_taxation`),
+누진과세(`graduated_taxation`), 소비세 중심(`consumption_based_taxation`),
+토지세 중심(`land_based_taxation`)을 지원합니다. 현재 연결된 것은
+급여 원천징수뿐입니다. 소비세·토지세 중심 법은 임금세율이 0%이며,
+그렇다고 다른 세목까지 징수하는 것은 아닙니다.
+
+저장에는 계산된 퍼센트 대신 선택한 단계가 남습니다. 따라서 단계가 같아도
+새 과세법이 발효되면 그 법에 해당하는 임금세율을 씁니다. 시험용 퍼센트
+직접 변경은 종전과 같이 예약되며, 실제로 시행될 때부터 그 값을 씁니다.
+게임 화면에서 단계를 바꾸는 조작은 아직 이 형식에 포함되지 않습니다.
+
 ## 선택: 도로로 원료 곡물 조달
 
 서로 변을 공유하는 두 육지 프로빈스에 공급지와 작업장이

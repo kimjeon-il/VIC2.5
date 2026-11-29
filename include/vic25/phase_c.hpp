@@ -33,6 +33,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -57,6 +58,35 @@ struct GovernmentState {
     People chamber_seats{}, quorum{};
     std::uint64_t revision{1};
 };
+enum class WageTaxLevel : std::uint8_t {
+    very_low, low, medium, high, very_high
+};
+
+inline constexpr std::array<std::string_view,5> wage_tax_level_names{
+    "very_low","low","medium","high","very_high"};
+
+inline std::optional<WageTaxLevel> parse_wage_tax_level(std::string_view name) {
+    const auto it=std::find(wage_tax_level_names.begin(),wage_tax_level_names.end(),name);
+    if(it==wage_tax_level_names.end())return std::nullopt;
+    return static_cast<WageTaxLevel>(it-wage_tax_level_names.begin());
+}
+
+// Wage component only. The other bases do not flow through payroll.
+// Victoria 3 1.15.2: common/laws/01_taxation.txt, very low to very high.
+inline std::optional<int> canonical_wage_tax_ppm(std::string_view law,WageTaxLevel level) {
+    const auto i=static_cast<std::size_t>(level);
+    if(i>=wage_tax_level_names.size())return std::nullopt;
+    if(law.starts_with("law_"))law.remove_prefix(4);
+    if(law=="consumption_based_taxation"||law=="land_based_taxation")return 0;
+    if(law=="per_capita_based_taxation")
+        return std::array{50'000,75'000,100'000,125'000,150'000}[i];
+    if(law=="proportional_taxation")
+        return std::array{100'000,150'000,200'000,250'000,300'000}[i];
+    if(law=="graduated_taxation")
+        return std::array{100'000,125'000,150'000,175'000,200'000}[i];
+    return std::nullopt;
+}
+
 // A query projection over C's existing financial accounts; not another ledger.
 struct CountryFiscalView {
     std::string country, treasury;
@@ -4051,9 +4081,25 @@ public:
     }
     void seed_country_income_tax(const std::string& country,int ppm) {
         ensure(stage_==-1&&commit_id_==0&&has_country_treasury(country)&&
-               !country_income_tax_.contains(country)&&ppm>=0&&ppm<=1'000'000,
+               !country_income_tax_.contains(country)&&!country_wage_tax_levels_.contains(country)&&
+               ppm>=0&&ppm<=1'000'000,
                "invalid country income tax seed");
         country_income_tax_.emplace(country,ppm);
+    }
+    void seed_country_wage_tax_level(const std::string& country,WageTaxLevel level) {
+        ensure(stage_==-1&&commit_id_==0&&has_country_treasury(country)&&
+               !country_income_tax_.contains(country)&&!country_wage_tax_levels_.contains(country),
+               "invalid country wage tax level seed");
+        const auto law=p2_selected_law(country,"taxation");
+        ensure(law&&canonical_wage_tax_ppm(*law,level).has_value(),
+               "wage tax level requires a recognized active taxation law");
+        country_wage_tax_levels_.emplace(country,level);
+    }
+    [[nodiscard]] std::optional<WageTaxLevel> country_wage_tax_level(
+            const std::string& country)const {
+        const auto it=country_wage_tax_levels_.find(country);
+        if(it==country_wage_tax_levels_.end())return std::nullopt;
+        return it->second;
     }
     [[nodiscard]] int income_tax_ppm() const { return income_tax_ppm_; } // legacy only
     [[nodiscard]] int income_tax_ppm(const std::string& country)const {
@@ -4064,12 +4110,10 @@ public:
         // older scenario has not supplied an explicit custom rate. This
         // does not enable the separate land, poll, dividend or goods taxes.
         // Source: Victoria 3 1.15.2, common/laws/01_taxation.txt.
-        if(const auto law=p2_selected_law(country,"taxation")) {
-            if(*law=="consumption_based_taxation"||*law=="land_based_taxation")return 0;
-            if(*law=="per_capita_based_taxation")return 100'000;
-            if(*law=="proportional_taxation")return 200'000;
-            if(*law=="graduated_taxation")return 150'000;
-        }
+        if(const auto law=p2_selected_law(country,"taxation"))
+            if(const auto wage=canonical_wage_tax_ppm(*law,
+                    country_wage_tax_level(country).value_or(WageTaxLevel::medium)))
+                return *wage;
         return income_tax_ppm_;
     }
     void enact_conscription(bool enabled) {
@@ -5660,6 +5704,10 @@ public:
         for(const auto& [country,ppm]:country_income_tax_)
             ensure(governments_.contains(country)&&ppm>=0&&ppm<=1'000'000,
                    "invalid country tax state");
+        for(const auto& [country,level]:country_wage_tax_levels_)
+            ensure(has_country_treasury(country)&&!country_income_tax_.contains(country)&&
+                   static_cast<std::size_t>(level)<wage_tax_level_names.size(),
+                   "invalid country wage tax level");
         for(const auto& [effective,policies]:scheduled_country_income_tax_) {
             ensure(effective>0,"invalid scheduled country tax date");
             for(const auto& [country,ppm]:policies)
@@ -6109,6 +6157,7 @@ private:
     // Country-scoped tax policies and treasury identities only; country cash,
     // loans and spending remain authoritative in the C financial ledger.
     std::map<std::string,int> country_income_tax_;
+    std::map<std::string,WageTaxLevel> country_wage_tax_levels_;
     std::set<std::string> civilian_spending_cap_grants_;
     std::map<std::string,Money> civilian_spending_caps_;
     std::map<std::string,std::pair<std::int64_t,Money>> pending_civilian_spending_caps_;
@@ -6312,9 +6361,10 @@ private:
         for(const auto& [country,ppm]:orders->second) {
             ensure(governments_.contains(country),
                    "country tax effective without government");
-            if(national_income_tax_rate_permitted(country,ppm))
+            if(national_income_tax_rate_permitted(country,ppm)) {
                 country_income_tax_[country]=ppm;
-            else
+                country_wage_tax_levels_.erase(country);
+            } else
                 events_.push_back("country-tax-order-invalidated:"+country);
         }
         scheduled_country_income_tax_.erase(orders);

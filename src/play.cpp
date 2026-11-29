@@ -2232,6 +2232,11 @@ std::string history_panel_status(const p0::DailyGame& game,const std::string& se
         const auto fiscal=core.country_fiscal(selected);
         fiscal_status(out,fiscal);
         if(history_direct_tax(core,selected)) {
+            if(const auto level=core.country_wage_tax_level(selected)) {
+                out<<",\"income_tax_level\":"<<json_string(std::string(
+                    phasec::wage_tax_level_names.at(static_cast<std::size_t>(*level))))
+                   <<",\"taxation_law\":"<<json_string(core.p2_taxation_choice(selected));
+            }
             const auto pending=core.pending_country_tax(selected);
             out<<",\"income_tax_ppm\":"<<fiscal.income_tax_ppm
                <<",\"pending_income_tax_ppm\":"<<(pending?std::to_string(pending->second):"null")

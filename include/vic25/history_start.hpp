@@ -144,16 +144,33 @@ struct ExecutiveStart {
     std::string head, minister;
     phasec::Money treasury{};
     int income_tax_ppm{};
+    std::string taxation_law;
+    std::optional<phasec::WageTaxLevel> wage_tax_level;
 };
 
 inline ExecutiveStart parse_executive_start(std::istringstream& row) {
     std::string head,minister,treasury,percent,extra;
-    if(!(row>>head>>minister>>treasury>>percent)||row>>extra||
-       !identifier(head)||!identifier(minister))
+    if(!(row>>head>>minister>>treasury>>percent)||!identifier(head)||!identifier(minister))
         throw std::invalid_argument("malformed executive-start record");
-    return {std::move(head),std::move(minister),
-            start_value(treasury,0,1'000'000'000,"invalid executive-start treasury"),
-            static_cast<int>(start_value(percent,0,100,"invalid executive-start income tax"))*10'000};
+    ExecutiveStart result;
+    result.head=std::move(head);
+    result.minister=std::move(minister);
+    result.treasury=start_value(treasury,0,1'000'000'000,"invalid executive-start treasury");
+    if(percent.starts_with("law:")) {
+        std::string level;
+        if(!(row>>level))throw std::invalid_argument("missing executive-start taxation level");
+        if(row>>extra)throw std::invalid_argument("malformed executive-start record");
+        result.wage_tax_level=phasec::parse_wage_tax_level(level);
+        if(!result.wage_tax_level)throw std::invalid_argument("invalid executive-start taxation level");
+        result.taxation_law=percent.substr(4);
+        if(!phasec::canonical_wage_tax_ppm(result.taxation_law,*result.wage_tax_level))
+            throw std::invalid_argument("invalid executive-start taxation law");
+    } else {
+        if(row>>extra)throw std::invalid_argument("malformed executive-start record");
+        result.income_tax_ppm=static_cast<int>(
+            start_value(percent,0,100,"invalid executive-start income tax"))*10'000;
+    }
+    return result;
 }
 
 inline void seed_executives(phasec::IntegratedWorld& core,const std::map<std::string,ExecutiveStart>& starts) {
@@ -167,7 +184,11 @@ inline void seed_executives(phasec::IntegratedWorld& core,const std::map<std::st
         core.seed_p1_constitution(country,{P1GovernancePrinciple::monarchy,
             P1PowerDistribution::autocracy,P1LegislatureKind::none,"history:executive-start"});
         core.seed_country_treasury(country,treasury);
-        core.seed_country_income_tax(country,seed.income_tax_ppm);
+        if(seed.wage_tax_level) {
+            core.p2_seed_base({"history-taxation:"+country,country,"taxation","national",
+                              seed.taxation_law,"history:executive-start",P2NormTier::statute,{}});
+            core.seed_country_wage_tax_level(country,*seed.wage_tax_level);
+        } else core.seed_country_income_tax(country,seed.income_tax_ppm);
     }
 }
 
