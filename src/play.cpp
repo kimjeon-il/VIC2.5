@@ -1390,6 +1390,9 @@ daily::World law_world(LegislativeTrial trial) {
         pop.hire(shop_worker,1,campaign_tool_buyer,"worker",31,{});
     }
     if(education) {
+        // Compare schooling access with identical take-home payroll. The
+        // education trial's control differs in incorporation, not wage tax.
+        c.seed_country_income_tax("A",0);
         c.p1_set_incorporation(education_home,true);
         c.p1_set_incorporation(education_compare,false);
         c.p2_seed_base({"EDU-OPENING-LAW","A","education_system","national",
