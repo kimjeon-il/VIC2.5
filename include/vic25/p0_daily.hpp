@@ -2077,15 +2077,7 @@ public:
         });
         if(date.day==1&&!decisions.registered_dividend_reserves.empty())
             plan[5].push_back([firms=decisions.registered_dividend_reserves](phasegh::Stage& gh) {
-                auto& c=gh.phase_c();
-                std::set<std::string> living_wallets;
-                for(const auto& [id,pop]:c.people().slices()) {
-                    (void)id;
-                    if(pop.count>0)
-                        living_wallets.insert("HH:"+std::to_string(pop.key.household));
-                }
-                for(const auto& [firm,reserve]:firms)
-                    c.phase_time_share_private_goods_surplus(firm,reserve,living_wallets);
+                gh.phase_c().phase_time_share_private_goods_surplus(firms);
             });
         if(date.day==1 && decisions.autonomous_tax_step_ppm>0)
             plan[9].push_back(
