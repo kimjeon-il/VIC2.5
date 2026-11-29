@@ -491,6 +491,12 @@ def executive_tax_levels(work):
     assert changed["status"]["treasury"] == 70
     assert paid_level["status"]["treasury"] == 95
     assert paid_level["status"]["revenue"] == 45
+    assert base["status"]["wage_tax_rates_ppm"] == {
+        "very_low": 100_000, "low": 150_000, "medium": 200_000,
+        "high": 250_000, "very_high": 300_000}
+    assert other["status"]["wage_tax_rates_ppm"] == {
+        "very_low": 100_000, "low": 125_000, "medium": 150_000,
+        "high": 175_000, "very_high": 200_000}
     assert other["status"]["income_tax_level"] == "very_high"
     assert other["status"]["treasury"] == 25
     after_load, after_wage = panel(f"history-load {button_save}", "step 1")
