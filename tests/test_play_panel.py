@@ -116,6 +116,7 @@ def run(exe):
             run_history(root, panel, Path(directory))
             run_copper_trial(root, panel)
             run_history_tax(root, panel, Path(directory))
+            run_history_tax_level(root, panel, Path(directory))
             run_bundled_trial(root, panel, Path(directory))
             run_public_freight_works(root, panel)
             run_variable_food_prices(root, panel, Path(directory))
@@ -1001,6 +1002,43 @@ def run_history_tax(root, panel, directory):
     assert panel.current["date"] == "1836-02-02" and panel.tax_button.instate(["!disabled"])
     assert "소득세율: 12.5%" in panel.policy.get()
     assert "누적 세입:" in panel.budget.get() and panel.current["treasury"] > 50
+
+
+
+def run_history_tax_level(root, panel, directory):
+    start = directory / "가상 세금 단계.txt"
+    start.write_text(
+        "VIC25-HISTORY-2 POLICY_LEVEL_WINDOW 1836 1\n"
+        "land 7 WEST AAA\nland 9 EAST BBB\n"
+        "food-start 7 2 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 5 0 10000\n"
+        "food-mill 7 1 3100 31 100 1\n"
+        "executive-start AAA SAMPLE-HEAD SAMPLE-MINISTER 50 law:proportional_taxation medium\n",
+        encoding="ascii")
+    panel.country.set(panel.HISTORY)
+    with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(start)):
+        panel.new_button.invoke()
+        wait(root, panel)
+    panel.history_choice.current(0)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert panel.tax_level_choice.winfo_ismapped() and not panel.tax_entry.winfo_ismapped()
+    assert panel.tax_level_choice.instate(["readonly", "!disabled"])
+    assert panel.tax_level_choice.get() == "보통"
+    assert tuple(panel.tax_level_choice["values"]) == ("매우 낮음", "낮음", "보통", "높음", "매우 높음")
+    assert "과세법: 비례과세" in panel.policy.get() and "임금세율: 20%" in panel.policy.get()
+    panel.tax_level_choice.current(3)
+    panel.tax_button.invoke()
+    wait(root, panel)
+    assert panel.current["income_tax_level"] == "high"
+    assert panel.current["treasury"] == 70
+    assert "임금세율: 25%" in panel.policy.get()
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert panel.current["treasury"] == 95
+    panel.history_choice.current(1)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert not panel.tax_level_choice.winfo_ismapped() and not panel.tax_button.winfo_ismapped()
 
 
 def run_bundled_trial(root, panel, directory):

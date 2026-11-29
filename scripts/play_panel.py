@@ -58,6 +58,16 @@ class PlayPanel:
     STAPLES = "A 가계 소비 시범판"
     STEEL = "A 철강·건설 시범판"
     HISTORY = "역사 지리 미리보기"
+    TAX_LEVELS = {"매우 낮음": "very_low", "낮음": "low", "보통": "medium",
+                  "높음": "high", "매우 높음": "very_high"}
+
+    TAX_LAWS = {
+        "law_consumption_based_taxation": "소비세 중심",
+        "law_land_based_taxation": "토지세 중심",
+        "law_per_capita_based_taxation": "인두세 중심",
+        "law_proportional_taxation": "비례과세",
+        "law_graduated_taxation": "누진과세",
+    }
 
     @classmethod
     def _protocol_tag(cls, choice):
@@ -86,6 +96,7 @@ class PlayPanel:
         self.country = tk.StringVar(root, "A")
         self.tariff = tk.StringVar(root, "0")
         self.tax = tk.StringVar(root, "0")
+        self.tax_level = tk.StringVar(root, "")
         self.spending = tk.StringVar(root, "0")
         self.law_party = tk.StringVar(root, "")
         self.heading = tk.StringVar(root, "열린 시범 시나리오 없음")
@@ -162,6 +173,11 @@ class PlayPanel:
         self.tax_label.grid(row=1, column=1, pady=(4, 0))
         self.tax_entry = ttk.Entry(actions, textvariable=self.tax, width=9)
         self.tax_entry.grid(row=1, column=2, padx=5, pady=(4, 0))
+        self.tax_level_choice = ttk.Combobox(actions, textvariable=self.tax_level,
+            values=tuple(self.TAX_LEVELS), state="readonly", width=9)
+        self.tax_level_choice.grid(row=1, column=2, padx=5, pady=(4, 0))
+        self.tax_level_choice.grid_remove()
+        self.tax_level_choice.bind("<Return>", lambda event: self.set_income_tax())
         self.tax_button = ttk.Button(actions, text="소득세 제출 후 하루 진행", command=self.set_income_tax)
         self.tax_button.grid(row=1, column=3, pady=(4, 0))
         self.tax_entry.bind("<Return>", lambda event: self.set_income_tax())
@@ -240,13 +256,21 @@ class PlayPanel:
         history_tax = history and "income_tax_ppm" in self.current
         direct_tax = (ready and self.current and (direct_actions or history_tax)
                       and self.current["pending_income_tax_ppm"] is None)
-        self.tax_button.configure(text="소득세 표결 후 하루 진행" if campaign
-                                  else "소득세 제출 후 하루 진행")
+        level_mode = bool(history_tax and self.current.get("taxation_law"))
+        self.tax_label.configure(text="임금세 단계:" if level_mode else "소득세율(%):")
+        self.tax_button.configure(text="임금세 단계 제출 후 하루 진행" if level_mode else
+                                  "소득세 표결 후 하루 진행" if campaign else "소득세 제출 후 하루 진행")
+        self.tax_level_choice.state(["!disabled"] if direct_tax and level_mode else ["disabled"])
+        if level_mode:
+            self.tax_level_choice.grid()
+        else:
+            self.tax_level_choice.grid_remove()
         for widget in (self.tax_label, self.tax_entry, self.tax_button):
             can_edit = (campaign_tax and ready and (campaign_party or widget is not self.tax_button)
                         if campaign else direct_tax)
             widget.state(["!disabled"] if can_edit else ["disabled"])
-            if direct_actions or can_campaign_act or history_tax:
+            if (direct_actions or can_campaign_act or history_tax) and not (
+                    level_mode and widget is self.tax_entry):
                 widget.grid()
             else:
                 widget.grid_remove()
@@ -503,7 +527,15 @@ class PlayPanel:
             self.budget.set(budget)
         if can_edit_tax:
             pending = status["pending_income_tax_ppm"]
-            policy += f"\n소득세율: {self._percent(status['income_tax_ppm'])}%"
+            if law := status.get("taxation_law"):
+                label = next((name for name, key in self.TAX_LEVELS.items()
+                              if key == status.get("income_tax_level")), "")
+                self.tax_level.set(label)
+                policy += (f"\n과세법: {self.TAX_LAWS.get(law, law)}"
+                           f"\n임금세 단계: {label or '직접 지정'} · "
+                           f"임금세율: {self._percent(status['income_tax_ppm'])}%")
+            else:
+                policy += f"\n소득세율: {self._percent(status['income_tax_ppm'])}%"
             if pending is not None:
                 policy += (f"\n소득세 예약: {self._percent(pending)}% "
                            f"({status['pending_income_tax_date']} 시행)")
@@ -843,6 +875,11 @@ class PlayPanel:
                 or self._expansion(self.current) or self._staples(self.current)
                 or "pending_income_tax_ppm" not in self.current
                 or self.current["pending_income_tax_ppm"] is not None):
+            return
+        if self._history(self.current) and self.current.get("taxation_law"):
+            level = self.TAX_LEVELS.get(self.tax_level.get())
+            if level and level != self.current.get("income_tax_level"):
+                self._send("tax-level " + level)
             return
         value = self.tax.get().strip()
         if not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,4})?", value):
