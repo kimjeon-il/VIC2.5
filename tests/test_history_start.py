@@ -742,6 +742,69 @@ def grain_import_contract_margin(work):
     assert replayed.read_bytes() == continued.read_bytes()
 
 
+def groceries_return_trade(work):
+    bundled = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-grain-groceries-return.txt"
+    source = bundled.read_text(encoding="ascii")
+    start = work / "groceries-return.txt"
+    inflight = work / "groceries-inflight.sav"
+    continued = work / "groceries-continued.sav"
+    replayed = work / "groceries-replayed.sav"
+    return_road = "groceries-road 11 22 31 1 2 SAMPLE-RETURN-ROAD\n"
+
+    def panel(*commands):
+        result = run("--panel-stdio", script="\n".join((*commands, "quit", "")))
+        success(result)
+        rows = list(map(json.loads, result.stdout.splitlines()))[:-1]
+        assert all(x["ok"] for x in rows), rows
+        return [x["status"] for x in rows]
+
+    def food(status):
+        return status["history"]["economy"]
+
+    start.write_text(source, encoding="ascii")
+    prefix = (f"history-open {start}", "choose-country FIELD-LAND")
+    _, opened, departed, mill_at_departure, _, _, still_in_flight, arrived, both_ways, _, mill = panel(
+        *prefix, "step 1", "choose-country MILL-LAND", "choose-country FIELD-LAND",
+        f"save {inflight}", "step 1", "step 1", "step 8", f"save {continued}",
+        "choose-country MILL-LAND")
+    assert food(opened)["grain_farm"]["cash"] == 50
+    # On dispatch the farm pays eight to the mill plus one in freight.
+    # It cannot resell the unopened cargo while it is still on the road.
+    assert (food(departed)["grain_farm"]["cash"], food(departed)["household_cash"]) == (40, 26)
+    assert food(mill_at_departure)["seller_cash"] == 812
+    assert (food(still_in_flight)["grain_farm"]["cash"],
+            food(still_in_flight)["household_cash"]) == (39, 27)
+    # The day-of-arrival grocery sale debits the household by ten, after
+    # one unit of actual wages, and credits the farm.
+    assert (food(arrived)["grain_farm"]["cash"], food(arrived)["household_cash"]) == (48, 18)
+    assert both_ways["date"] == "1840-01-12"
+    assert (food(both_ways)["grain_farm"]["cash"], food(both_ways)["household_cash"]) == (53, 16)
+    assert mill["grain_trade"]["duties_paid"] == 6
+
+    # Loading does not reread the scenario. Both named roads, a real
+    # outstanding cargo and all paid balances survive the existing codec.
+    start.unlink()
+    loaded, _, resumed, _ = panel(f"history-load {inflight}", "step 1", "step 9",
+                                  f"save {replayed}")
+    assert loaded == departed and resumed == both_ways
+    assert replayed.read_bytes() == continued.read_bytes()
+
+    start.write_text(source.replace(return_road, ""), encoding="ascii")
+    _, _, no_return = panel(*prefix, "step 11")
+    assert food(no_return)["household_cash"] == 36  # wages, but no food resale
+    assert food(no_return)["grain_farm"]["cash"] == 51
+
+    for invalid, reason in (
+        (source + return_road, "duplicate groceries-road"),
+        (source.replace("food-alternate 22 10 0\n", ""),
+         "groceries-road requires a mill, a farm food-alternate and a reverse grain-road"),
+        (source.replace("groceries-road 11 22", "groceries-road 22 11"),
+         "groceries-road requires a mill, a farm food-alternate and a reverse grain-road"),
+    ):
+        start.write_text(invalid, encoding="ascii")
+        rejected(run("--history", start), reason)
+
+
 def history_public_works(work):
     sample = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-grain-freight-works.txt"
     start = work / "public-works.txt"
@@ -992,6 +1055,7 @@ def main():
         cross_border_grain(work)
         bundled_border_trade()
         grain_import_contract_margin(work)
+        groceries_return_trade(work)
         history_public_works(work)
         copper_telephone_trial(work)
         victoria3_telephone_input_mix(work)
