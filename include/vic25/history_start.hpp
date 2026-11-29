@@ -185,6 +185,8 @@ inline void seed_executives(phasec::IntegratedWorld& core,const std::map<std::st
             P1PowerDistribution::autocracy,P1LegislatureKind::none,"history:executive-start"});
         core.seed_country_treasury(country,treasury);
         if(seed.wage_tax_level) {
+            core.p2_seed_base({"history-power:"+country,country,"distribution_of_power","national",
+                "law_autocracy","history:executive-start",P2NormTier::statute,{}});
             core.p2_seed_base({"history-taxation:"+country,country,"taxation","national",
                               seed.taxation_law,"history:executive-start",P2NormTier::statute,{}});
             core.seed_country_wage_tax_level(country,*seed.wage_tax_level);

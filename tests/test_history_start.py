@@ -469,6 +469,51 @@ def executive_tax(work):
 
 
 
+def consumption_tax_panel(work):
+    start = work / "historical-consumption-tax.txt"
+    save = work / "historical-consumption-tax.vic25"
+    start.write_text(
+        "VIC25-HISTORY-2 CONSUMPTION_TAX 1836 1\n"
+        "land 7 WEST AAA\nland 9 EAST BBB\n"
+        "food-start 7 2 240 F SAMPLE-CULTURE SAMPLE-FAITH 100 10 100 100 10 11\n"
+        "food-mill 7 1 31 31 100 1\n"
+        "executive-start AAA SAMPLE-HEAD SAMPLE-MINISTER 50 law:consumption_based_taxation medium\n",
+        encoding="ascii")
+
+    def panel(*cmds):
+        result = run("--panel-stdio", script="\n".join((*cmds, "quit", "")))
+        success(result)
+        return [json.loads(line) for line in result.stdout.splitlines()[:-1]]
+
+    _, before, denied, after_failure, adopted, paid, _, repealed, after, peer = panel(
+        f"history-open {start}", "choose-country AAA", "consumption-tax add steel", "status",
+        "consumption-tax add groceries", "step 1", f"save {save}",
+        "consumption-tax remove groceries", "step 1", "choose-country BBB")
+    assert before["status"]["consumption_tax"]["goods"] == [
+        {"good": "groceries", "cost": 150, "active": False, "can_add": True}]
+    assert before["status"]["consumption_tax"]["rate_ppm"] == 250_000
+    assert not denied["ok"] and after_failure["status"] == before["status"]
+    assert adopted["ok"] and adopted["status"]["consumption_tax"]["goods"][0]["active"]
+    assert adopted["status"]["treasury"] == 50
+    assert paid["status"]["treasury"] == 55
+    assert repealed["ok"] and not repealed["status"]["consumption_tax"]["goods"][0]["active"]
+    assert repealed["status"]["treasury"] == after["status"]["treasury"] == 60
+    assert "consumption_tax" not in peer["status"]
+    loaded, replay = panel(f"history-load {save}", "consumption-tax remove groceries")
+    assert loaded["status"] == paid["status"] and replay["status"] == repealed["status"]
+
+    fixture = start.read_text(encoding="ascii")
+    start.write_text(fixture.replace("100 10 100 100 10 11", "0 10 100 100 10 11"), encoding="ascii")
+    _, insolvent, failed, unchanged = panel(
+        f"history-open {start}", "choose-country AAA", "consumption-tax add groceries", "status")
+    assert not failed["ok"] and "actual buy orders" in failed["error"]
+    assert unchanged["status"] == insolvent["status"]
+
+    start.write_text(fixture.replace("100 10 100 100 10 11", "100 10 100 100"), encoding="ascii")
+    _, fixed, failed = panel(f"history-open {start}", "choose-country AAA", "consumption-tax add groceries")
+    assert "consumption_tax" not in fixed["status"] and not failed["ok"]
+
+
 def executive_tax_levels(work):
     start = work / "historical-tax-levels.txt"
     save = work / "historical-tax-levels.sav"
@@ -1234,6 +1279,7 @@ def main():
         local_food_mill(work)
         executive_tax(work)
         executive_tax_levels(work)
+        consumption_tax_panel(work)
         grain_freight(work)
         bundled_trial(work)
         staple_price_shock(work)

@@ -16,6 +16,10 @@ struct P1PoliticalMandate {
     std::int64_t started_day{-1};
     bool active{true};
 };
+struct P1ConsumptionTaxOption {
+    std::int32_t cost{};
+    bool active{},can_add{};
+};
 struct P1AuthorityBudget {
     std::string country;
     std::int32_t supply{},reserved{},available{};

@@ -2439,12 +2439,10 @@ private:
             (void)id;
             if(!m.active||m.kind!=P1PoliticalMandateKind::consumption_tax||
                m.country!=country||m.target!=good)continue;
-            const auto law=p2_selected_law(country,"taxation");
-            if(!law||!has_country_treasury(country))return {};
+            const int rate=p1_consumption_tax_rate(country);
+            if(!rate)return {};
             const auto& treasury=country_treasury(country);
-            if(treasury==buyer)return {};
-            return {canonical_consumption_tax_ppm(*law,
-                country_wage_tax_level(country).value_or(WageTaxLevel::medium)),&treasury};
+            return treasury==buyer?ConsumptionTaxQuote{}:ConsumptionTaxQuote{rate,&treasury};
         }
         return {};
     }
@@ -2749,6 +2747,11 @@ public:
     [[nodiscard]] P1AuthorityBudget p1_authority_budget(const std::string&)const;
     [[nodiscard]] int p1_consumption_tax_authority_cost(
         const std::string& country,const std::string& good)const;
+    [[nodiscard]] int p1_consumption_tax_rate(const std::string& country)const;
+    [[nodiscard]] std::map<std::string,P1ConsumptionTaxOption>
+        p1_consumption_tax_choices(const std::string& country)const;
+    void set_executive_consumption_tax(const std::string& country,
+        const std::string& proposer,const std::string& good,bool active,std::int64_t today);
     void p1_activate_mandate(P1PoliticalMandate,std::int64_t);
     [[nodiscard]] std::int32_t p1_region_decree_bonus_ppm(
         const std::string&,const std::string&,P1DecreeKind)const;
