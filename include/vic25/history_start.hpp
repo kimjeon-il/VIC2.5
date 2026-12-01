@@ -559,6 +559,7 @@ inline daily::World open(const std::filesystem::path& path,
     std::map<Id,CopperTelephoneStart> copper_telephones;
     std::map<Id,MillStart> mills;
     std::map<std::string,ExecutiveStart> executives;
+    std::map<std::string,phasec::Money> base_minting;
     std::map<std::string,int> grain_tariffs;
     std::map<Id,GrainSupply> supplies;
     std::map<Id,FarmStart> farms;
@@ -575,6 +576,15 @@ inline daily::World open(const std::filesystem::path& path,
             if(!identifier(id_text))throw std::invalid_argument("invalid executive-start country");
             if(!executives.emplace(id_text,parse_executive_start(row)).second)
                 throw std::invalid_argument("duplicate executive-start country");
+            continue;
+        }
+        if(type=="base-minting") {
+            if(!economy_allowed)throw std::invalid_argument("base-minting requires VIC25-HISTORY-2");
+            if(!identifier(id_text)||!(row>>a)||row>>extra)
+                throw std::invalid_argument("malformed base-minting record");
+            const auto amount=start_value(a,1,1'000'000'000,"invalid base-minting weekly amount");
+            if(!base_minting.emplace(id_text,amount).second)
+                throw std::invalid_argument("duplicate base-minting country");
             continue;
         }
         if(type=="grain-tariff") {
@@ -844,6 +854,11 @@ inline daily::World open(const std::filesystem::path& path,
         if(contact.a.kind==geo::Kind::ocean&&contact.b.kind==geo::Kind::ocean)
             world.seed_ocean_border(contact.a.id,contact.b.id);
     if(!executives.empty())seed_executives(world.seed_core().seed_core(),executives);
+    for(const auto& [country,amount]:base_minting) {
+        if(!executives.contains(country))
+            throw std::invalid_argument("base-minting requires a modeled government");
+        world.seed_core().seed_core().seed_country_base_minting(country,amount);
+    }
     for(const auto& [id,incorporated]:state_status)
         world.seed_core().seed_core().p1_set_incorporation(world.province(id).region,incorporated);
     for(const auto& [pair,road]:roads) {

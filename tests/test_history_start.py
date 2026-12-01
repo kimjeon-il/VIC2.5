@@ -37,6 +37,46 @@ def rejected(result, message):
     assert result.returncode != 0 and message in result.stderr, result
 
 
+def base_minting_reaches_the_real_treasury_and_replays(work):
+    start = work / "minting.txt"
+    save = work / "minting.sav"
+    start.write_text("""VIC25-HISTORY-2 FICTIONAL_MINT 1836 1
+land 7 WEST AAA
+land 19 EAST BBB
+food-start 7 1 240 F SAMPLE-CULTURE SAMPLE-FAITH 20 20 2 4
+executive-start AAA AAA-HEAD AAA-PM 50 0
+executive-start BBB BBB-HEAD BBB-PM 80 0
+base-minting AAA 500
+""", encoding="ascii")
+
+    def panel(*commands):
+        result = run("--panel-stdio", script="\n".join((*commands, "quit", "")))
+        success(result)
+        out = list(map(json.loads, result.stdout.splitlines()))[:-1]
+        assert all(row["ok"] for row in out), out
+        return [row["status"] for row in out]
+
+    _, opening, after, _, peer, selected, uninterrupted = panel(
+        f"history-open {start}", "choose-country AAA", "step 7", f"save {save}",
+        "choose-country BBB", "choose-country AAA", "step 7")
+    assert opening["treasury"] == 50 and "minting_revenue" not in opening
+    assert after["treasury"] == 550 and after["revenue"] == after["minting_revenue"] == 500
+    assert peer["treasury"] == 80 and peer["revenue"] == 0 and "minting_revenue" not in peer
+    assert selected == after
+    assert uninterrupted["treasury"] == 1050 and uninterrupted["minting_revenue"] == 1000
+    restored, replay = panel(f"history-load {save}", "step 7")
+    assert restored == after and replay == uninterrupted
+    original = start.read_text(encoding="ascii")
+    for new, message in (
+        ("base-minting ZZZ 500", "base-minting requires a modeled government"),
+        ("base-minting AAA -1", "invalid base-minting weekly amount"),
+        ("base-minting AAA 500\nbase-minting AAA 501", "duplicate base-minting country"),
+        ("base-minting AAA 500 extra", "malformed base-minting record"),
+    ):
+        start.write_text(original.replace("base-minting AAA 500", new), encoding="ascii")
+        rejected(run("--history", start), message)
+
+
 def history_panel(start, work, tutorial, legacy):
     start.write_text(FIXTURE.replace("1836 1", "1835 12")
                      .replace("land 19 EAST BBB", "land 19 EAST BBB\nland 23 INLAND CCC"),
@@ -1293,6 +1333,7 @@ def main():
         local_food_mill(work)
         executive_tax(work)
         executive_tax_levels(work)
+        base_minting_reaches_the_real_treasury_and_replays(work)
         consumption_tax_panel(work)
         grain_freight(work)
         bundled_trial(work)

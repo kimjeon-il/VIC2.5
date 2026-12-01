@@ -366,6 +366,7 @@ private:
            !engine_.base().core().core().phase_time_known_birthday_labor_due(current.day)&&
            engine_.base().core().core().annual_bank_interest_ppm()==0&&
            !engine_.base().core().core().has_active_sovereign_bonds()&&
+           !engine_.base().core().core().has_daily_base_minting()&&
            !engine_.has_autonomous_daily_trade()&&
            !engine_.has_daily_infamy_decay_work()&&
            !engine_.base().core().has_due_renewable_growth(
@@ -612,6 +613,7 @@ private:
         // Sovereign security obligations accrue and settle on their actual
         // calendar day even when no P0 AI/controller was explicitly attached.
         real_actions[5].push_back([today=day_](phasegh::Stage& gh) {
+            gh.phase_c().phase_time_post_base_minting(today);
             gh.phase_c().phase_time_service_sovereign_bonds(today);
         });
         // The autonomous population hazard is calendar-day resolved, even
