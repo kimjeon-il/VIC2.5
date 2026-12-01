@@ -120,7 +120,7 @@ struct CountryFiscalView {
     Money cash{}, bank_debt{};
     int income_tax_ppm{};
     Money bond_principal{},unpaid_coupons{};
-    Money realized_revenue{},realized_expenditure{},consumption_tax_revenue{},dividend_tax_revenue{};
+    Money realized_revenue{},realized_expenditure{},consumption_tax_revenue{},dividend_tax_revenue{},minting_revenue{};
 };
 struct WageArrearsClaim {
     std::string id,employer,worker,treasury,country;
@@ -3238,6 +3238,35 @@ public:
         ensure(actors_.contains(country),"customs country wallet missing");
         return country;
     }
+    void seed_country_base_minting(const std::string& country,Money weekly) {
+        ensure(stage_==-1&&commit_id_==0&&country_treasuries_.contains(country)&&
+               weekly>0&&weekly<=1'000'000'000&&!country_base_minting_.contains(country),
+               "invalid base minting seed");
+        country_base_minting_.emplace(country,weekly);
+    }
+    [[nodiscard]] bool has_daily_base_minting() const {
+        return !country_base_minting_.empty();
+    }
+    void phase_time_post_base_minting(std::int64_t today) {
+        require_stage({5});
+        ensure(today>=0,"invalid base minting day");
+        const auto weekday=today%7;
+        for(const auto& [country,weekly]:country_base_minting_) {
+            // Differences of cumulative rounded shares give exactly the
+            // weekly amount over any seven consecutive days and need no carry.
+            const Money amount=weekly*(weekday+1)/7-weekly*weekday/7;
+            if(amount==0)continue;
+            const auto& treasury=country_treasury(country);
+            const auto revenue=account(treasury,"minting_revenue");
+            if(!money_.has_account(revenue))
+                money_.add_account(revenue,treasury,AccountType::revenue);
+            // Settlement credits the treasury deposit against new monetary
+            // reserves, not a firm, bank loan, tax or pre-existing transfer.
+            money_.post({unique("base-minting"),"weekly base monetary issuance apportioned daily",{
+                {account(treasury,"cash"),amount,0},{revenue,0,amount},
+                {"BANK:reserves",amount,0},{"BANK:deposit",0,amount}}});
+        }
+    }
     [[nodiscard]] CountryFiscalView country_fiscal(
             const std::string& country)const {
         const auto& treasury=country_treasury(country);
@@ -3251,12 +3280,14 @@ public:
         };
         const Money consumption=receipts("consumption_tax_revenue");
         const Money dividend_tax=receipts("dividend_tax_revenue");
-        const auto realized=phaseb::add_checked(receipts("revenue"),
-                                      phaseb::add_checked(consumption,dividend_tax));
+        const Money minting=receipts("minting_revenue");
+        const auto realized=phaseb::add_checked(
+            phaseb::add_checked(receipts("revenue"),minting),
+            phaseb::add_checked(consumption,dividend_tax));
         return {country,treasury,cash(treasury),
                 outstanding_loan(treasury),income_tax_ppm(country),
                 sovereign_bond_principal(country),due,
-                realized,money_.balance(account(treasury,"expense")),consumption,dividend_tax};
+                realized,money_.balance(account(treasury,"expense")),consumption,dividend_tax,minting};
     }
     // Scenario-defined civilian funding authority, not a universal
     // appropriation power or a substitute for parliamentary approval.
@@ -5951,6 +5982,9 @@ public:
                    cap.first>=month()&&cap.first-month()<=1,
                    "invalid dated civilian spending cap");
         std::set<std::string> assigned_treasuries;
+        for(const auto& [country,weekly]:country_base_minting_)
+            ensure(country_treasuries_.contains(country)&&weekly>0&&weekly<=1'000'000'000,
+                   "invalid persistent base minting");
         for(const auto& [country,wallet]:country_treasuries_)
             ensure(governments_.contains(country)&&actors_.contains(wallet)&&
                    assigned_treasuries.insert(wallet).second,
@@ -6389,6 +6423,7 @@ private:
     std::map<std::string,std::pair<std::int64_t,Money>> pending_civilian_spending_caps_;
     std::map<std::int64_t,std::map<std::string,int>> scheduled_country_income_tax_;
     std::map<std::string,std::string> country_treasuries_;
+    std::map<std::string,Money> country_base_minting_;
     bool conscription_enabled_{true};
     std::map<std::int64_t, int> scheduled_voting_age_;
     ElectionResult last_election_;

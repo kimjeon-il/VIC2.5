@@ -1964,6 +1964,8 @@ void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fisc
         out<<",\"consumption_tax_revenue\":"<<fiscal.consumption_tax_revenue;
     if(fiscal.dividend_tax_revenue>0)
         out<<",\"dividend_tax_revenue\":"<<fiscal.dividend_tax_revenue;
+    if(fiscal.minting_revenue>0)
+        out<<",\"minting_revenue\":"<<fiscal.minting_revenue;
 }
 
 std::string panel_status(const p0::DailyGame& game,const std::string& tag) {

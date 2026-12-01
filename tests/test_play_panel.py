@@ -119,6 +119,7 @@ def run(exe):
             run_history_tax_level(root, panel, Path(directory))
             run_history_consumption_tax(root, panel, Path(directory))
             run_history_dividend_tax_receipts(root, panel, Path(directory))
+            run_history_minting(root, panel, Path(directory))
             run_bundled_trial(root, panel, Path(directory))
             run_public_freight_works(root, panel)
             run_variable_food_prices(root, panel, Path(directory))
@@ -1123,6 +1124,33 @@ def run_history_dividend_tax_receipts(root, panel, directory):
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
     assert panel.current["treasury"] == 80 and "기록된 배당세" not in panel.budget.get()
+
+
+def run_history_minting(root, panel, directory):
+    start = directory / "가상 주화 발행.txt"
+    start.write_text(
+        "VIC25-HISTORY-2 MINTING_WINDOW 1836 1\n"
+        "land 7 WEST AAA\nland 19 EAST BBB\n"
+        "food-start 7 1 240 F SAMPLE-CULTURE SAMPLE-FAITH 20 20 2 4\n"
+        "executive-start AAA AAA-HEAD AAA-PM 50 0\n"
+        "executive-start BBB BBB-HEAD BBB-PM 80 0\n"
+        "base-minting AAA 500\n", encoding="ascii")
+    panel.country.set(panel.HISTORY)
+    with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(start)):
+        panel.new_button.invoke()
+        wait(root, panel)
+    panel.history_choice.current(0)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert "주화 발행 수입" not in panel.budget.get()
+    panel._send("step 7")
+    wait(root, panel)
+    assert panel.current["treasury"] == 550
+    assert "기록된 주화 발행 수입: 500 (세입에 포함)" in panel.budget.get()
+    panel.history_choice.current(1)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert panel.current["treasury"] == 80 and "주화 발행 수입" not in panel.budget.get()
 
 
 def run_bundled_trial(root, panel, directory):

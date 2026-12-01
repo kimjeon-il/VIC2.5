@@ -548,7 +548,8 @@ class PlayPanel:
             budget = (self.budget.get() + f"\n국고: {status['treasury']} · 국가 부채: {status['debt']}"
                       f"\n누적 세입: {status['revenue']} · 누적 경상 지출: {status['expenditure']}")
             for key, label in (("consumption_tax_revenue", "소비세"),
-                               ("dividend_tax_revenue", "배당세")):
+                               ("dividend_tax_revenue", "배당세"),
+                               ("minting_revenue", "주화 발행 수입")):
                 if key in status:
                     budget += f"\n기록된 {label}: {status[key]} (세입에 포함)"
             if works := status.get("public_works"):
