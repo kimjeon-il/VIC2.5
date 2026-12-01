@@ -236,6 +236,8 @@ def private_dividend_tax_uses_the_owner_and_tax_level(work):
         before, after, other = (replies[i]["status"] for i in (-6, -4, -2))
         assert (before["date"], before["treasury"], before["revenue"]) == ("1840-02-01", 50, 0), before
         assert (after["date"], after["treasury"], after["revenue"]) == ("1840-02-02", 50 + tax, tax), after
+        assert "dividend_tax_revenue" not in before and "dividend_tax_revenue" not in other
+        assert after.get("dividend_tax_revenue") == (tax or None), after
         eco = after["history"]["economy"]
         # At tax zero the owner's full payout finances one extra purchase.
         assert (eco["food_stock"], eco["household_cash"], eco["seller_cash"]) == (
