@@ -37,6 +37,13 @@ inline void require(bool p, const char* message) {
 inline constexpr const char* g_version = "phase-g-cpp-bounded/0.1";
 inline constexpr const char* h_version = "phase-h-cpp-bounded/0.1";
 
+// Victoria 3 1.15.2 marks gold as non-tradeable. This restriction
+// is on international commercial orders, not domestic stock or freight.
+inline bool commercial_good_trade_allowed(const std::string& seller_country,
+        const std::string& buyer_country,const std::string& good) {
+    return seller_country==buyer_country||good!="gold";
+}
+
 struct Route {
     std::string id, seller, buyer, good;
     Id origin{}, destination{};
@@ -2140,9 +2147,12 @@ inline void Stage::execute_autonomous_trade() {
     at(7);
     auto& core=phase_c();
     for(const auto& order:trade_.pending) {
-        require(commercial_trade_allowed(core.sovereignty(order.origin_region),
-                                         core.sovereignty(order.destination_region)),
+        const auto& seller_country=core.sovereignty(order.origin_region);
+        const auto& buyer_country=core.sovereignty(order.destination_region);
+        require(commercial_trade_allowed(seller_country,buyer_country),
                 "G_ERR_TRADE_PROHIBITED_BY_ISOLATIONISM");
+        require(commercial_good_trade_allowed(seller_country,buyer_country,order.good),
+                "G_ERR_GOOD_NOT_INTERNATIONALLY_TRADEABLE");
         require(trade_.executed.insert(order.execution_id).second,
                 "G_ERR_DUPLICATE_EXECUTION");
         if(order.total_cost>0)

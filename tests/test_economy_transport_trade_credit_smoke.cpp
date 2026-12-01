@@ -10,26 +10,27 @@ static void verify(bool ok,const char* why) {
 static phasegh::World commerce_fixture(bool future=false,int future_start=24001,
         bool fixed_quotes=false,bool producer=false,
         phasec::Money freight=2,phasec::Money cash=1000,
-        bool costly_remote_payroll=false) {
+        bool costly_remote_payroll=false, const std::string& good="ore",
+        bool domestic=false) {
     phasegh::World gh(24000);
     auto& e=gh.seed_geography();
     e.seed_province(1,"SOURCE","A");
-    e.seed_province(2,"PORT","B");
+    e.seed_province(2,"PORT",domestic?"A":"B");
     e.seed_border(1,2);
     e.seed_unit(11,"A","A-admin");
-    e.seed_unit(22,"B","B-admin");
+    e.seed_unit(22,domestic?"A":"B","PORT-admin");
     e.seed_assignment(1,11);
     e.seed_assignment(2,22);
     auto& c=e.seed_core().seed_core();
     for(const auto& actor:{"A","B","SELLER","TRADER","CARRIER"})
         c.seed_actor(actor,std::string(actor)=="TRADER"?cash:0);
     c.seed_government("A","HEAD_A","PM_A",5,3);
-    c.seed_government("B","HEAD_B","PM_B",5,3);
-    c.seed_market("SOURCE","ore",10,fixed_quotes?10:1,fixed_quotes?10:100,0);
+    if(!domestic)c.seed_government("B","HEAD_B","PM_B",5,3);
+    c.seed_market("SOURCE",good,10,fixed_quotes?10:1,fixed_quotes?10:100,0);
     const phasec::Money port_ore=producer?9:30;
-    c.seed_market("PORT","ore",port_ore,fixed_quotes?port_ore:1,
+    c.seed_market("PORT",good,port_ore,fixed_quotes?port_ore:1,
                   fixed_quotes?port_ore:100,producer?0:8);
-    c.seed_stock("SELLER","SOURCE","ore",20);
+    c.seed_stock("SELLER","SOURCE",good,20);
     gh.seed_verified_geographic_link("test-rail-link",1,2,"rail");
     phasegh::TransportEdge edge;
     edge.id="documented-freight";edge.carrier="CARRIER";
@@ -116,6 +117,31 @@ static void merchant_discovers_seller_goods_and_path() {
            "merchant shipments did not survive deterministic save/replay");
     verify(game.world().engine().base().core().core().stock(
         "TRADER","PORT","ore")>=2,"real cargo never reached buyer");
+}
+static void gold_international_orders_do_not_settle(bool standing) {
+    for(const bool domestic:{true,false}) {
+        auto fixture=commerce_fixture(false,24001,false,false,2,1000,
+                                      false,"gold",domestic);
+        if(standing)fixture.seed_route(
+            {"standing-gold","SELLER","TRADER","gold",1,2,31,1,0});
+        p0::DailyGame game(daily::World::adopt(std::move(fixture),6),
+                           standing?p0::Policies{}:merchant_policy());
+        game.advance_day();
+        const auto& gh=game.world().engine();
+        const auto& c=gh.base().core().core();
+        const auto& fills=gh.commerce().fills;
+        if(domestic) {
+            verify(fills.size()==1 && c.stock("SELLER","SOURCE","gold")<20,
+                   "domestic gold commerce must still dispatch physical goods");
+        } else {
+            verify(fills.empty() && gh.commerce().daily_shipments.empty() &&
+                   c.stock("SELLER","SOURCE","gold")==20 &&
+                   c.cash("TRADER")==1000 && c.cash("SELLER")==0 &&
+                   c.cash("CARRIER")==0,standing?
+                   "standing order settled international gold trade":
+                   "merchant discovery settled international gold trade");
+        }
+    }
 }
 static void no_historical_service_no_trade() {
     p0::DailyGame game(daily::World::adopt(commerce_fixture(true),5),
@@ -807,6 +833,8 @@ static void construction_buys_only_funded_local_steel() {
 }
 
 int main() {
+    gold_international_orders_do_not_settle(false);
+    gold_international_orders_do_not_settle(true);
     construction_buys_only_funded_local_steel();
     repeated_extraction_inputs_use_one_real_stock(false);
     repeated_extraction_inputs_use_one_real_stock(true);
