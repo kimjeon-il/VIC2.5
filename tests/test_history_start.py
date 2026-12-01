@@ -895,14 +895,17 @@ def cross_border_grain(work):
         opening, departure, raised, arrived, stalled, exporter))
     assert opening["grain_trade"] == {"tariff_ppm": 500_000, "duties_paid": 0}
     assert departure["grain_trade"]["duties_paid"] == 3
-    assert departure["treasury"] == 53 and departure["revenue"] == 3
+    assert "tariff_revenue" not in opening
+    assert departure["treasury"] == 53 and departure["revenue"] == departure["tariff_revenue"] == 3
     assert food(departure)["grain_in_transit"] == 1
     assert raised["grain_trade"] == {"tariff_ppm": 1_000_000, "duties_paid": 3}
+    assert raised["tariff_revenue"] == 3
     assert food(raised)["grain_in_transit"] == 1
     assert food(arrived)["food_stock"] == 1 and arrived["grain_trade"]["duties_paid"] == 3
     assert food(stalled)["food_stock"] == 0 and food(stalled).get("grain_in_transit", 0) == 0
     assert stalled["grain_trade"]["duties_paid"] == 3
     assert exporter["treasury"] == 20 and "grain_trade" not in exporter
+    assert "tariff_revenue" not in exporter
     assert not forbidden["ok"] and forbidden["status"] == exporter
     start.unlink()
     reloaded, same, same_arrival = map(state, panel(f"history-load {save}", "tariff 100", "step 2"))
@@ -912,6 +915,7 @@ def cross_border_grain(work):
     *_, blocked = panel(*prefix, "step 6")
     blocked = state(blocked)
     assert blocked["grain_trade"]["duties_paid"] == 0 and blocked["treasury"] == 50
+    assert "tariff_revenue" not in blocked
     assert food(blocked)["food_stock"] == 0 and food(blocked).get("grain_in_transit", 0) == 0
     start.write_text(base, encoding="ascii")  # Open trade without an editable duty rule.
     *_, no_duty, open_trade = panel(*prefix, "step 3", "step 3")
@@ -919,7 +923,7 @@ def cross_border_grain(work):
     assert food(no_duty)["seller_cash"] - food(departure)["seller_cash"] == 3
     assert food(no_duty)["household_cash"] == food(departure)["household_cash"]
     assert "grain_trade" not in open_trade and food(open_trade)["food_stock"] == 1
-    assert open_trade["treasury"] == 50
+    assert open_trade["treasury"] == 50 and "tariff_revenue" not in open_trade
 
     for text, error in (
         (assessed.replace("executive-start FIELD-LAND FIELD-HEAD FIELD-MINISTER 20 0\n", ""),

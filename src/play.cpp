@@ -1954,7 +1954,8 @@ void current_conflict_status(std::ostringstream& out,const phasegh::DiplomacySta
     out<<']';
 }
 
-void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fiscal) {
+void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fiscal,
+                   const phasegh::TradeState& trade) {
     out<<",\"treasury\":"<<fiscal.cash
        <<",\"revenue\":"<<fiscal.realized_revenue
        <<",\"expenditure\":"<<fiscal.realized_expenditure
@@ -1966,6 +1967,13 @@ void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fisc
         out<<",\"dividend_tax_revenue\":"<<fiscal.dividend_tax_revenue;
     if(fiscal.minting_revenue>0)
         out<<",\"minting_revenue\":"<<fiscal.minting_revenue;
+    // Customs already credits C's ordinary revenue account. The existing
+    // paid receipts only break out that total; they never add to it.
+    phasec::Money tariff_revenue=0;
+    for(const auto& receipt:trade.customs)
+        if(receipt.importer==fiscal.country&&receipt.treasury==fiscal.treasury)
+            tariff_revenue=phaseb::add_checked(tariff_revenue,receipt.paid);
+    if(tariff_revenue>0)out<<",\"tariff_revenue\":"<<tariff_revenue;
 }
 
 std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
@@ -1979,7 +1987,7 @@ std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
        <<std::setfill('0')<<std::setw(4)<<date.year<<'-'<<std::setw(2)<<date.month
        <<'-'<<std::setw(2)<<date.day<<"\""
        <<",\"commit\":"<<engine.commit_id();
-    fiscal_status(out,fiscal);
+    fiscal_status(out,fiscal,engine.commerce());
     if(is_staples_world(world)) {
         staples_status(out,world);
         return out.str();
@@ -2239,7 +2247,7 @@ std::string history_panel_status(const p0::DailyGame& game,const std::string& se
     const auto& core=world.engine().base().core().core();
     if(core.has_country_treasury(selected)) {
         const auto fiscal=core.country_fiscal(selected);
-        fiscal_status(out,fiscal);
+        fiscal_status(out,fiscal,world.engine().commerce());
         if(history_direct_tax(core,selected)) {
             const auto law=core.p2_taxation_choice(selected);
             if(!law.empty()) {

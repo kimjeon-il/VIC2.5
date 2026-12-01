@@ -552,6 +552,7 @@ class PlayPanel:
                                ("minting_revenue", "주화 발행 수입")):
                 if key in status:
                     budget += f"\n기록된 {label}: {status[key]} (세입에 포함)"
+            budget += self._tariff_budget_line(status)
             if works := status.get("public_works"):
                 budget += f"\n누적 공사 지급액: {works['invoice_paid']}"
             self.budget.set(budget)
@@ -629,6 +630,11 @@ class PlayPanel:
             card.configure(text=title)
         self.current = status
 
+    @staticmethod
+    def _tariff_budget_line(status):
+        return (f"\n누적 관세 수입: {status['tariff_revenue']} (수입에 포함)"
+                if "tariff_revenue" in status else "")
+
     def _show(self, status):
         if self._history(status):
             self._show_history(status)
@@ -661,6 +667,7 @@ class PlayPanel:
                   f"누적 수입: {status['revenue']}\n"
                   f"{cost_label}: {status['expenditure']}\n"
                   f"부채: {status['debt']}")
+        budget += self._tariff_budget_line(status)
         elected_spending = self._campaign_spending_scope(status)
         if self._budget(status) or elected_spending:
             cap = status["civilian_spending_cap"]

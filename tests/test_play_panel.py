@@ -451,10 +451,13 @@ def run_shared_tariff(root, panel, save):
     panel.step_button.invoke()
     wait(root, panel)
     settled = panel.current
-    assert settled["paid_duty"] == 2 and "누적 관세 징수: 2" in panel.market.get()
+    assert settled["paid_duty"] == settled["tariff_revenue"] == 2
+    assert "누적 관세 징수: 2" in panel.market.get()
+    assert "누적 관세 수입: 2 (수입에 포함)" in panel.budget.get()
     panel._send("inspect B")
     wait(root, panel)
     assert panel.current["country"] == "B" and not panel.tariff_button.winfo_ismapped()
+    assert "tariff_revenue" not in panel.current and "누적 관세 수입:" not in panel.budget.get()
     with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(save)):
         panel.load_button.invoke()
         wait(root, panel)
@@ -1337,6 +1340,17 @@ def run_grain_tariff(root, panel, directory):
     panel._send("step 3")
     wait(root, panel)
     assert "누적 관세 수입: 3" in panel.policy.get() and "국고: 53" in panel.budget.get()
+    assert panel.current["tariff_revenue"] == panel.current["revenue"] == 3
+    assert "누적 관세 수입: 3 (수입에 포함)" in panel.budget.get()
+    panel.history_choice.current(1)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert panel.current["country"] == "FIELD-LAND"
+    assert "tariff_revenue" not in panel.current and "누적 관세 수입:" not in panel.budget.get()
+    panel.history_choice.current(2)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert "누적 관세 수입: 3 (수입에 포함)" in panel.budget.get()
     assert "이번 달 가공식품 생산: 3" in panel.market.get()
     panel.tariff.set("100")
     panel.tariff_button.invoke()
