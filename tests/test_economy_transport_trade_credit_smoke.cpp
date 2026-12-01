@@ -143,6 +143,45 @@ static void gold_international_orders_do_not_settle(bool standing) {
         }
     }
 }
+static void enacted_import_tariff_uses_vanilla_ceiling() {
+    using namespace phasec;
+    for(const auto* law:{"law_mercantilism","law_protectionism",
+                        "law_canton_system","law_sakoku"}) {
+        auto gh=commerce_fixture();
+        auto& core=gh.seed_geography().seed_core().seed_core();
+        core.seed_p1_constitution("B",{P1GovernancePrinciple::monarchy,
+            P1PowerDistribution::autocracy,P1LegislatureKind::none,
+            "test:tariff constitution"});
+        core.p2_seed_base({"B-TRADE","B","trade_policy","national",law,
+                           "test:enacted trade law"});
+        p0::DailyGame game(daily::World::adopt(std::move(gh),6),
+                           merchant_policy());
+        const auto apply=[&](std::int64_t ppm) {
+            phasegh::World::Plan plan;
+            plan[0].push_back([ppm](phasegh::Stage& stage) {
+                stage.adopt_tariff_daily("B-IMPORT-DUTY","B","ore",ppm,"PM_B");
+            });
+            game.advance_day(plan);
+        };
+        const auto saved=daily::SnapshotCodec::encode(game.world());
+        bool rejected=false;
+        try {apply(510'000);}
+        catch(const std::exception& e) {
+            rejected=std::string(e.what()).find(
+                "P2 current tariff law forbids excessive import duties")!=std::string::npos;
+        }
+        if(!rejected||daily::SnapshotCodec::encode(game.world())!=saved)
+            throw std::runtime_error(std::string(law)+
+                " accepted a tariff above the 50 percent ceiling or changed the save");
+        apply(500'000);
+        const auto& engine=game.world().engine();
+        verify(engine.diplomacy().tariffs.at({"B","ore"}).ppm==500'000 &&
+               engine.commerce().customs.size()==1 &&
+               engine.commerce().customs.front().paid==10 &&
+               engine.base().core().core().cash("B")==10,
+               "lawful maximum duty did not reach the importer treasury");
+    }
+}
 static void no_historical_service_no_trade() {
     p0::DailyGame game(daily::World::adopt(commerce_fixture(true),5),
                        merchant_policy());
@@ -833,6 +872,7 @@ static void construction_buys_only_funded_local_steel() {
 }
 
 int main() {
+    enacted_import_tariff_uses_vanilla_ceiling();
     gold_international_orders_do_not_settle(false);
     gold_international_orders_do_not_settle(true);
     construction_buys_only_funded_local_steel();

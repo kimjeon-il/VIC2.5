@@ -328,11 +328,11 @@ inline std::optional<std::int64_t> law_clause(
         if(l=="graduated_taxation")return 850'000;
     }
     if(kind==K::maximum_import_tariff_ppm&&g=="trade_policy") {
-        if(l=="free_trade")return 0;
-        if(l=="isolationism")return 0; // no import tariff if trade prohibited
-        if(l=="protectionism")return 1'000'000;
-        if(l=="mercantilism")return 750'000;
-        if(l=="sakoku"||l=="canton_system")return 1'000'000;
+        // The 1.15.2 maximum tier applies 100% of the law's import
+        // modifier. Keep VIC2.5's continuous rate control and let an
+        // explicit P2 provision take precedence as before.
+        return catalogue().modifier(l,"state_tariff_import_add")
+                          .value_or(LawModifier{}).value_ppm;
     }
     return std::nullopt;
 }
