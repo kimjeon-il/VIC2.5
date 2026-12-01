@@ -99,10 +99,12 @@ inline void Stage::create_trade_contract(TradeContract c) {
             "G_ERR_INVALID_CONTRACT");
     const auto& geo=spatial_.spatial();
     auto& core=phase_c();
-    require(commercial_trade_allowed(
-                core.sovereignty(geo.provinces.at(c.origin).region),
-                core.sovereignty(geo.provinces.at(c.destination).region)),
+    const auto& seller_country=core.sovereignty(geo.provinces.at(c.origin).region);
+    const auto& buyer_country=core.sovereignty(geo.provinces.at(c.destination).region);
+    require(commercial_trade_allowed(seller_country,buyer_country),
             "G_ERR_TRADE_PROHIBITED_BY_ISOLATIONISM");
+    require(commercial_good_trade_allowed(seller_country,buyer_country,c.good),
+            "G_ERR_GOOD_NOT_INTERNATIONALLY_TRADEABLE");
     // Both legal counterparties must own real C financial identities.
     (void)phase_c().cash(c.seller);
     (void)phase_c().cash(c.buyer);

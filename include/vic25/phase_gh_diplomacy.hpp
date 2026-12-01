@@ -158,7 +158,8 @@ inline Quantity Stage::lawful_trade_quantity(
             const std::string& buyer_country,
             const std::string& good,Quantity requested) {
     require(requested>=0,"G_ERR_NEGATIVE_QUANTITY");
-    if(!commercial_trade_allowed(seller_country,buyer_country))return 0;
+    if(!commercial_trade_allowed(seller_country,buyer_country)||
+       !commercial_good_trade_allowed(seller_country,buyer_country,good))return 0;
     Quantity allowed=requested;
     for(const auto& [treaty_id,t]:diplomacy_.treaties) {
         if(!t.active)continue;
