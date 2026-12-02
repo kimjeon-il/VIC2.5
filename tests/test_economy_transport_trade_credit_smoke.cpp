@@ -11,7 +11,7 @@ static phasegh::World commerce_fixture(bool future=false,int future_start=24001,
         bool fixed_quotes=false,bool producer=false,
         phasec::Money freight=2,phasec::Money cash=1000,
         bool costly_remote_payroll=false, const std::string& good="ore",
-        bool domestic=false) {
+        bool domestic=false, bool separate_treasury=false) {
     phasegh::World gh(24000);
     auto& e=gh.seed_geography();
     e.seed_province(1,"SOURCE","A");
@@ -22,10 +22,11 @@ static phasegh::World commerce_fixture(bool future=false,int future_start=24001,
     e.seed_assignment(1,11);
     e.seed_assignment(2,22);
     auto& c=e.seed_core().seed_core();
-    for(const auto& actor:{"A","B","SELLER","TRADER","CARRIER"})
+    for(const auto& actor:{"A",separate_treasury?"TB":"B","SELLER","TRADER","CARRIER"})
         c.seed_actor(actor,std::string(actor)=="TRADER"?cash:0);
     c.seed_government("A","HEAD_A","PM_A",5,3);
     if(!domestic)c.seed_government("B","HEAD_B","PM_B",5,3);
+    if(separate_treasury)c.seed_country_treasury("B","TB");
     c.seed_market("SOURCE",good,10,fixed_quotes?10:1,fixed_quotes?10:100,0);
     const phasec::Money port_ore=producer?9:30;
     c.seed_market("PORT",good,port_ore,fixed_quotes?port_ore:1,
@@ -47,7 +48,7 @@ static phasegh::World commerce_fixture(bool future=false,int future_start=24001,
     fictional.from=1;fictional.to=2;fictional.mode="legacy";
     fictional.monthly_capacity=100;fictional.freight_per_unit=0;
     fictional.transit_days=1;
-    gh.seed_transport_edge(fictional);
+    if(!separate_treasury)gh.seed_transport_edge(fictional);
     if(producer) {
         auto& d=e.seed_core();
         c.seed_market("PORT","fuel",6,1,100,0);
@@ -181,6 +182,45 @@ static void enacted_import_tariff_uses_vanilla_ceiling() {
                engine.base().core().core().cash("B")==10,
                "lawful maximum duty did not reach the importer treasury");
     }
+}
+static void standing_import_pays_bound_treasury() {
+    using namespace phasec;
+    auto gh=commerce_fixture(false,24001,true,false,2,1000,
+                             false,"ore",false,true);
+    auto& core=gh.seed_geography().seed_core().seed_core();
+    core.seed_p1_constitution("B",{P1GovernancePrinciple::monarchy,
+        P1PowerDistribution::autocracy,P1LegislatureKind::none,
+        "test:tariff constitution"});
+    core.p2_seed_base({"B-TRADE","B","trade_policy","national","law_protectionism",
+                       "test:enacted trade law"});
+    gh.seed_route({"standing-ore","SELLER","TRADER","ore",1,2,31,1,0});
+    p0::DailyGame game(daily::World::adopt(std::move(gh),6),p0::Policies{});
+    phasegh::World::Plan plan;
+    plan[0].push_back([](phasegh::Stage& stage) {
+        stage.adopt_tariff_daily("B-IMPORT-DUTY","B","ore",500'000,"PM_B");
+    });
+    game.advance_day(plan);
+    const auto& engine=game.world().engine();
+    const auto& c=engine.base().core().core();
+    const auto& trade=engine.commerce();
+    if(trade.fills.size()!=1 || trade.customs.size()!=1 ||
+       c.cash("TRADER")!=983 || c.cash("SELLER")!=10 ||
+       c.cash("CARRIER")!=2 || c.cash("TB")!=5)
+        throw std::runtime_error("standing import settlement: fills="+
+            std::to_string(trade.fills.size())+", receipts="+
+            std::to_string(trade.customs.size())+", buyer="+
+            std::to_string(c.cash("TRADER"))+", seller="+
+            std::to_string(c.cash("SELLER"))+", carrier="+
+            std::to_string(c.cash("CARRIER"))+", treasury="+
+            std::to_string(c.cash("TB")));
+    verify(trade.fills.front().physical_path==
+               std::vector<std::string>{"documented-freight"},
+           "standing import did not use the documented rail route");
+    const auto& duty=trade.customs.front();
+    verify(duty.importer=="B" && duty.treasury=="TB" && duty.good=="ore" &&
+           duty.taxable_value==10 && duty.assessed==5 && duty.paid==5 &&
+           duty.cleared_quantity==1,
+           "standing import receipt has wrong importer, treasury, or amounts");
 }
 static void no_historical_service_no_trade() {
     p0::DailyGame game(daily::World::adopt(commerce_fixture(true),5),
@@ -872,6 +912,7 @@ static void construction_buys_only_funded_local_steel() {
 }
 
 int main() {
+    standing_import_pays_bound_treasury();
     enacted_import_tariff_uses_vanilla_ceiling();
     gold_international_orders_do_not_settle(false);
     gold_international_orders_do_not_settle(true);
