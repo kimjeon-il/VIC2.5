@@ -182,7 +182,8 @@ inline std::optional<PathQuote> quote_daily_freight_path(
             effective_capacity=nullptr,
         bool documented_services_only=false,
         Quantity minimum_due_capacity=1,
-        const std::function<bool(const TransportEdge&)>* edge_available=nullptr) {
+        const std::function<bool(const TransportEdge&)>* edge_available=nullptr,
+        const std::string* departure_payer=nullptr) {
     if(from==to)return PathQuote{0,0,std::numeric_limits<Quantity>::max(),{}};
     if(trade.transport_edges.empty())return std::nullopt;
     using Item=std::tuple<Money,Month,Id>;
@@ -239,6 +240,10 @@ inline std::optional<PathQuote> quote_daily_freight_path(
             // physically reaches their hub, not months prematurely. A
             // stranded lot may require more than one available unit now.
             const bool due_now=day_of_month<=0 || node==from;
+            // A paid hop settled at booking cannot bill its own buyer.
+            // Native later hops settle separately at their actual hub.
+            if(due_now&&departure_payer&&edge.carrier==*departure_payer&&
+               edge.freight_per_unit>0)continue;
             if(!edge.enabled||(due_now&&used>=ceiling))continue;
             require(edge.from==node && used>=0,
                     "G_ERR_LOGISTICS_INDEX_CORRUPT");
@@ -574,7 +579,7 @@ class Stage {
     [[nodiscard]] Money military_procurement_price(
         const std::string&,const std::string&,const std::string&,Money)const;
     [[nodiscard]] std::optional<PathQuote> quote_path(
-        Id from, Id to, Month month) const;
+        Id from, Id to, Month month, const std::string& buyer) const;
     void plan_contracts();
     [[nodiscard]] bool commercial_trade_allowed(
         const std::string& seller_country,const std::string& buyer_country);
@@ -1984,7 +1989,7 @@ inline void Stage::plan_contracts() {
         const auto& country_to=core.sovereignty(dest);
         if(!commercial_trade_allowed(country_from,country_to))continue;
         const auto duty_ppm=duty_rate(country_from,country_to,agreement.good);
-        const auto path=quote_path(agreement.origin,agreement.destination,month);
+        const auto path=quote_path(agreement.origin,agreement.destination,month,agreement.buyer);
         if(agreement.origin!=agreement.destination&&
            !trade_.transport_edges.empty()&&!path)continue;
         if(day_of_month_>0 && agreement.origin!=agreement.destination &&
@@ -2097,7 +2102,7 @@ inline void Stage::plan_autonomous_trade() {
             to,route.buyer,route.good,source_quote.price);
         require(price>0&&ppm>=0&&ppm<=1'000'000,
                 "G_ERR_INVALID_MARKET_QUOTE");
-        const auto path=quote_path(route.origin,route.destination,core.month());
+        const auto path=quote_path(route.origin,route.destination,core.month(),route.buyer);
         if(route.origin!=route.destination&&
            !trade_.transport_edges.empty()&&!path)continue;
         if(day_of_month_>0 && route.origin!=route.destination &&

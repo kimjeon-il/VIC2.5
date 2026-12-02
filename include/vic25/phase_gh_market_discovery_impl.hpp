@@ -112,7 +112,7 @@ inline void Stage::plan_market_discovery() {
                     offer.region,quote_daily_freight_path(
                         trade_,geo.regions.at(offer.region),destination,c.month(),
                         day_of_month_,days_in_month_,nullptr,true,nullptr,&capacity,true,
-                        1,&available))
+                        1,&available,&merchant.trader))
                     .first;
             const auto& candidate=cached_path->second;
             if(!candidate||candidate->edges.empty()||
@@ -128,9 +128,6 @@ inline void Stage::plan_market_discovery() {
                 }
             }
             if(!documented)continue;
-            const auto& first=trade_.transport_edges.at(candidate->edges.front());
-            if(first.carrier==merchant.trader&&first.freight_per_unit>0)
-                continue; // no self-billed freight on existing G settlement
             const Money rate=duty_rate(from,to,offer.good);
             const Money tax_per_unit=phaseb::add_checked(
                 phaseb::mul_checked(source_price.price/1'000'000,rate),

@@ -73,7 +73,7 @@ inline Money Stage::military_procurement_price(
         phaseb::mul_checked(quoted%1'000'000,ppm)/1'000'000);
 }
 inline std::optional<PathQuote> Stage::quote_path(
-        Id from,Id to,Month month) const {
+        Id from,Id to,Month month,const std::string& buyer) const {
     const std::function<Quantity(const TransportEdge&)> cap=
         [this](const TransportEdge& e) {
             return effective_edge_capacity(e);
@@ -85,7 +85,7 @@ inline std::optional<PathQuote> Stage::quote_path(
     return quote_daily_freight_path(
         trade_,from,to,month,day_of_month_,days_in_month_,
         nullptr,day_of_month_>0,nullptr,&cap,false,1,
-        day_of_month_>0?&available:nullptr);
+        day_of_month_>0?&available:nullptr,&buyer);
 }
 inline void Stage::create_trade_contract(TradeContract c) {
     at(9);
