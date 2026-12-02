@@ -2126,7 +2126,7 @@ inline void Stage::plan_autonomous_trade() {
         const std::string eid="G:"+route.id+":"+std::to_string(core.month())+
             (day_of_month_>0?":D"+std::to_string(day_index_):"");
         require(!trade_.executed.contains(eid),"G_ERR_DUPLICATE_EXECUTION");
-        if(duty>0)(void)core.cash(to);
+        if(duty>0)(void)core.country_financial_wallet(to);
         core.phase_d_reserve_cash(route.buyer,eid,total);
         core.phase_d_reserve_material(route.seller,origin,route.good,eid,qty);
         reserve_trade_quota(from,to,route.good,qty);
