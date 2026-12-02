@@ -244,6 +244,95 @@ static void endogenous_hiring_production_and_payroll() {
           "real wage and goods sale failed to balance");
 }
 
+static void migrant_household_can_be_hired_and_buy_food(bool existing_wallet) {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"SOURCE","A");
+    geo.seed_province(2,"TARGET","A");
+    geo.seed_unit(11,"A","ROOT");
+    geo.seed_assignment(1,11);geo.seed_assignment(2,11);
+    geo.seed_border(1,2);
+    auto& industry=geo.seed_core();
+    auto& c=industry.seed_core();
+    c.seed_actor("A",1);
+    c.seed_actor("GROWER",200);
+    c.seed_government("A","HEAD","PRIME",5,3);
+    c.seed_market("TARGET","food",1,1,1,0);
+    c.seed_market("TARGET","ore",1,1,1,0);
+    c.seed_production_facility("FARM","GROWER","TARGET",31);
+    c.seed_stock("GROWER","TARGET","ore",31);
+    phased::IndustryRecipe recipe;
+    recipe.id="GRAIN";recipe.site="FARM";
+    recipe.inputs={{"ore",1}};recipe.outputs={{"food",3}};
+    recipe.workers_per_batch=recipe.capacity_per_batch=1;
+    industry.seed_recipe(recipe);
+    auto& pop=c.seed_population();
+    const auto origin=pop.household_profile({"SOURCE","mixed","migrant",1});
+    const auto target=pop.household_profile({"TARGET","mixed","migrant",0});
+    const auto origin_wallet="HH:"+std::to_string(origin);
+    const auto target_wallet="HH:"+std::to_string(target);
+    c.seed_actor(origin_wallet,17);
+    if(existing_wallet)c.seed_actor(target_wallet,0);
+    const auto econ=pop.economic_profile({"SOURCE","worker","wage","employee",
+                                         pop.default_education()});
+    const auto demo=pop.demographic_profile({"SOURCE",23700,phaseb::Sex::female,
+        "culture","faith","citizen","free",pop.default_health(),
+        phaseb::Service::civilian});
+    pop.seed_population(demo,econ,origin,100);
+    const auto settled_home=pop.household_profile({"TARGET","mixed","settled",1});
+    auto settled_demo=pop.demographic(demo);settled_demo.region="TARGET";
+    auto settled_econ=pop.economic(econ);settled_econ.region="TARGET";
+    const auto settled=pop.seed_population(pop.demographic_profile(settled_demo),
+        pop.economic_profile(settled_econ),settled_home,1);
+    phaseb::DemographyRules rates;
+    rates.fertility_ppm=rates.infant_death_ppm=rates.child_death_ppm=0;
+    rates.adult_death_ppm=rates.senior_death_ppm=rates.very_old_death_ppm=0;
+    rates.illness_incidence_ppm=rates.accident_ppm=rates.training_ppm=0;
+    rates.primary_access_ppm=rates.secondary_access_ppm=0;
+    rates.tertiary_access_ppm=rates.adult_literacy_access_ppm=0;
+    rates.migration_ppm=310'000;
+    rates.destination_by_region["SOURCE"]="TARGET";
+    c.enable_demography(rates);
+    p0::Policies policy;
+    policy.monthly_clothing_units_per_person=0;
+    p0::DailyGame game(daily::World::adopt(std::move(gh),8),policy);
+    p0::DailyGame replay(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(game.world())),policy);
+    const auto& core=game.world().engine().base().core().core();
+    game.advance_day();replay.advance_day();
+    phaseb::Id arrival=0;
+    for(const auto& [id,row]:core.people().slices())
+        if(row.key.household==target)arrival=id;
+    check(arrival&&core.people().slice(arrival).count==1 &&
+          core.people().population()==101 && core.cash(origin_wallet)==17,
+          "one worker should arrive without creating people or moving savings");
+    check(core.has_actor(target_wallet)==existing_wallet,
+          "an arrival with no paid work must not create a wallet");
+    check(!core.people().job(settled)&&
+          !core.has_actor("HH:"+std::to_string(settled_home)),
+          "an unseeded local worker is not a migrant payroll exception");
+    auto reloaded=p0::DailyGame(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(game.world())),policy);
+    game.advance_day();replay.advance_day();
+    reloaded.advance_day();
+    const auto* job=core.people().job(arrival);
+    check(job&&job->employer=="GROWER"&&job->count==1,
+          existing_wallet?"existing-wallet control could not fill a funded vacancy":
+                          "a migrated worker without a seeded wallet could not fill a funded vacancy");
+    check(core.has_actor(target_wallet)&&core.cash(target_wallet)==0 &&
+          core.cash(origin_wallet)==17&&core.cash("GROWER")==200 &&
+          core.firm_finance("GROWER").expenses>0 &&
+          core.stock("GROWER","TARGET","food")==2 &&
+          core.financial().balanced(),
+          "migrant wage and food purchase must settle without seeding money");
+    check(daily::SnapshotCodec::encode(game.world())==
+          daily::SnapshotCodec::encode(replay.world()),
+          "migrant hiring and purchases must replay");
+    check(daily::SnapshotCodec::encode(game.world())==
+          daily::SnapshotCodec::encode(reloaded.world()),
+          "recorded arrival must still enable payroll after reload");
+}
+
 static void intermediate_goods_are_purchased_not_created() {
     phasegh::World gh(24000);
     auto& spatial=gh.seed_geography();
@@ -1275,6 +1364,8 @@ int main() {
     real_food_and_textile_sales(true,true);
     priority_and_class_demand();
     endogenous_hiring_production_and_payroll();
+    migrant_household_can_be_hired_and_buy_food(true);
+    migrant_household_can_be_hired_and_buy_food(false);
     intermediate_goods_are_purchased_not_created();
     greenfield_from_real_cash();
     greenfield_uses_yesterdays_solvent_demand(true,true);
