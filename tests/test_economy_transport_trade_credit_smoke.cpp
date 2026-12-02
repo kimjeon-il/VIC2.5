@@ -11,7 +11,8 @@ static phasegh::World commerce_fixture(bool future=false,int future_start=24001,
         bool fixed_quotes=false,bool producer=false,
         phasec::Money freight=2,phasec::Money cash=1000,
         bool costly_remote_payroll=false, const std::string& good="ore",
-        bool domestic=false, bool separate_treasury=false) {
+        bool domestic=false, bool separate_treasury=false,
+        std::optional<phasec::Money> buyer_freight={}, bool independent=true) {
     phasegh::World gh(24000);
     auto& e=gh.seed_geography();
     e.seed_province(1,"SOURCE","A");
@@ -40,7 +41,13 @@ static phasegh::World commerce_fixture(bool future=false,int future_start=24001,
     edge.transit_days=2;edge.evidence_id="fixture-rate-and-rail-document";
     edge.valid_from_month=future?future_start:23999;
     edge.valid_through_month=24012;
-    gh.seed_transport_edge(edge);
+    if(independent)gh.seed_transport_edge(edge);
+    if(buyer_freight) {
+        edge.id="buyer-operated-freight";
+        edge.carrier="TRADER";
+        edge.freight_per_unit=*buyer_freight;
+        gh.seed_transport_edge(edge);
+    }
     // This cheaper synthetic/legacy link is *not* historical service proof.
     // The merchant must find the dated sourced rail alternative instead.
     phasegh::TransportEdge fictional;
@@ -48,7 +55,7 @@ static phasegh::World commerce_fixture(bool future=false,int future_start=24001,
     fictional.from=1;fictional.to=2;fictional.mode="legacy";
     fictional.monthly_capacity=100;fictional.freight_per_unit=0;
     fictional.transit_days=1;
-    if(!separate_treasury)gh.seed_transport_edge(fictional);
+    if(!separate_treasury&&!buyer_freight)gh.seed_transport_edge(fictional);
     if(producer) {
         auto& d=e.seed_core();
         c.seed_market("PORT","fuel",6,1,100,0);
@@ -221,6 +228,39 @@ static void standing_import_pays_bound_treasury() {
            duty.taxable_value==10 && duty.assessed==5 && duty.paid==5 &&
            duty.cleared_quantity==1,
            "standing import receipt has wrong importer, treasury, or amounts");
+}
+static void buy_without_unsupported_origin_freight(
+        bool standing, bool independent, phasec::Money buyer_freight) {
+    auto gh=commerce_fixture(false,24001,true,false,2,1000,
+                             false,"ore",false,false,buyer_freight,independent);
+    if(standing)gh.seed_route({"standing-ore","SELLER","TRADER","ore",1,2,31,1,0});
+    p0::DailyGame game(daily::World::adopt(std::move(gh),6),
+                       standing?p0::Policies{}:merchant_policy());
+    game.advance_day();
+    const auto& engine=game.world().engine();
+    const auto& trade=engine.commerce();
+    const auto& c=engine.base().core().core();
+    if(!independent&&buyer_freight>0) {
+        verify(trade.fills.empty() && trade.daily_shipments.empty() &&
+               c.stock("SELLER","SOURCE","ore")==20 &&
+               c.cash("TRADER")==1000 && c.cash("SELLER")==0 &&
+               c.cash("CARRIER")==0,
+               "unsupported first hop must not reserve stock or spend cash");
+        return;
+    }
+    const bool external=buyer_freight>0;
+    const auto quantity=standing?1:2;
+    const auto charge=external?2*quantity:0;
+    verify(trade.fills.size()==1 && trade.daily_shipments.size()==1,
+           standing?"standing order missed eligible freight":
+                    "merchant discovery missed eligible freight");
+    const auto& fill=trade.fills.front();
+    verify(fill.physical_path==std::vector<std::string>{
+               external?"documented-freight":"buyer-operated-freight"} &&
+           fill.quantity==quantity && c.stock("SELLER","SOURCE","ore")==20-quantity &&
+           c.cash("TRADER")==1000-10*quantity-charge &&
+           c.cash("SELLER")==10*quantity && c.cash("CARRIER")==charge,
+           "route or first-hop settlement is wrong");
 }
 static void no_historical_service_no_trade() {
     p0::DailyGame game(daily::World::adopt(commerce_fixture(true),5),
@@ -912,6 +952,11 @@ static void construction_buys_only_funded_local_steel() {
 }
 
 int main() {
+    for(bool standing:{true,false}) {
+        buy_without_unsupported_origin_freight(standing,true,1);
+        buy_without_unsupported_origin_freight(standing,false,1);
+        buy_without_unsupported_origin_freight(standing,true,0);
+    }
     standing_import_pays_bound_treasury();
     enacted_import_tariff_uses_vanilla_ceiling();
     gold_international_orders_do_not_settle(false);
