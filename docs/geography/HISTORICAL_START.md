@@ -409,3 +409,21 @@ grain-farm 12 1 31 50 31 2 31
 50%일 때 운임을 포함한 새 곡물 주문이 이익을 남기지 못합니다.
 25%에서는 실제 수입이 다시 발생합니다. 낮은 관세가 항상 세입을 늘리거나,
 이 가상 경제가 장기적으로 유지된다는 뜻은 아닙니다.
+
+### Optional factory-job migration pilot
+
+`data/scenarios/fictional-job-migration.txt` is a fictional, opt-in native
+example. `VIC25-HISTORY-3` accepts `job-market <land-province-id> <market-id>
+<workers|residents>` on existing provinces with a `food-start`.
+`workers` explicitly seeds a recruitable labor profile; `residents` keeps the
+original profile. Equal market IDs allow consideration for ordinary migration.
+Sovereignty, geographic contact, price and freight links do not imply membership.
+No legacy scenario opts in automatically.
+
+On Mondays this pilot considers unemployed workers for funded, unfilled jobs
+at already operating factories in the same market, where same-day staple-food
+coverage is at least five percentage points better. Current border and labor
+eligibility still apply. This is not the full Victoria 3 standard-of-living
+calculation or mass migration; it does not move property, add new jobs or
+promise employment. `VIC25-HISTORY-PLAY-4` checkpoints keep the authored market
+assignments without needing the source scenario file. Older checkpoints still load.

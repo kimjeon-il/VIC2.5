@@ -398,7 +398,11 @@ struct Policies {
     // Opening reserve supplied by a scenario for each eligible private
     // company. Old scenarios remain unchanged without this native policy.
     std::map<std::string,Money> registered_dividend_reserves;
+    std::map<std::string,std::string> job_migration_markets;
     void validate() const {
+        for(const auto& [region,market]:job_migration_markets)
+            if(region.empty()||market.empty())
+                throw std::invalid_argument("invalid job migration market assignment");
         for(const auto& [firm,reserve]:registered_dividend_reserves)
             if(firm.empty()||reserve<0)
                 throw std::invalid_argument("invalid registered company dividend reserve");
@@ -1140,6 +1144,119 @@ inline Quantity profitable_operating_batches(const phasec::IntegratedWorld& c,
     return low;
 }
 
+inline int staple_coverage_bp(const daily::StapleFoodCoverage& coverage) {
+    if(coverage.fulfilled>=coverage.required)return 10'000;
+    // Four exact decimal places without overflowing Quantity or float rounding.
+    Quantity remainder=coverage.fulfilled;
+    int score=0;
+    for(int digit=0;digit<4;++digit) {
+        score*=10;
+        Quantity r=0;
+        for(int i=0;i<10;++i) {
+            if(r>=coverage.required-remainder) {
+                r-=coverage.required-remainder;
+                ++score;
+            } else r+=remainder;
+        }
+        remainder=r;
+    }
+    return score;
+}
+
+struct OperatingMigrationFactory {
+    Manufacturer policy;
+    Money monthly_wage{};
+};
+inline std::map<std::string,People> project_operating_factory_slots(
+        phasegh::Stage& gh,const std::vector<OperatingMigrationFactory>& factories,
+        daily::Date next,Money payroll_reserve) {
+    auto& c=gh.phase_c();
+    auto& d=gh.phase_d();
+    const auto& domain=d.state();
+    const int dim=daily::days_in_month(next.year,next.month);
+    const auto today_month=d.month();
+    const auto ceiling_wage=[dim](Money monthly) {
+        return monthly/dim+(monthly%dim!=0?1:0);
+    };
+    using FirmRegion=std::pair<std::string,std::string>;
+    std::map<FirmRegion,std::pair<People,Money>> desired;
+    std::map<std::string,Money> payroll;
+    std::map<std::tuple<std::string,std::string,std::string>,Quantity> input_assigned;
+    std::set<std::string> backed_sites;
+    for(const auto& factory:factories) {
+        const auto& r=domain.recipes.at(factory.policy.recipe);
+        const auto& f=c.facility(r.site);
+        if(backed_sites.contains(r.site)||c.firm_bankrupt(f.owner)||
+           f.capacity<=f.damaged||r.needs_retrofit||
+           r.requires_same_stage_nonstorable_energy||
+           f.owner==c.sovereignty(f.region))continue;
+        if(!r.tech_id.empty()) {
+            const auto existing=domain.active_site_tech.find(r.site);
+            if(existing==domain.active_site_tech.end()||existing->second!=r.tech_id)continue;
+        }
+        const auto& country=c.sovereignty(f.region);
+        if((c.has_government(country)&&(!c.has_country_treasury(country)||
+                                        f.owner==c.country_treasury(country)))||
+           (!c.has_government(country)&&(c.has_any_government()||!c.has_actor(country))))
+            continue;
+        const auto& output=r.outputs.front();
+        const auto shortfall=factory.policy.target_inventory-c.stock(f.owner,f.region,output.good);
+        const auto allowed=proportional(f.capacity-f.damaged,next.day,dim);
+        const auto used=daily::legacy_month(next)==today_month?
+                        used_site_capacity(domain,r.site,today_month):0;
+        if(shortfall<=0||allowed<=used)continue;
+        Quantity batches=std::min((allowed-used)/r.capacity_per_batch,
+            shortfall/output.per_unit+(shortfall%output.per_unit!=0?1:0));
+        if(batches<=0)continue;
+        const auto inputs=phased::recipe_input_totals(r);
+        Money unit_input_cost=0;
+        for(const auto& material:inputs) {
+            auto& assigned=input_assigned[{f.owner,f.region,material.good}];
+            const auto present=c.phase_d_material_available(f.owner,f.region,material.good)-assigned;
+            batches=std::min(batches,present/material.per_unit);
+            unit_input_cost=phaseb::add_checked(unit_input_cost,times(
+                c.market(f.region,material.good).price,material.per_unit));
+        }
+        const Money wage=ceiling_wage(factory.monthly_wage);
+        if(wage<=0||batches<=0)continue;
+        batches=profitable_operating_batches(c,f,r,daily::to_day_index(next),
+            batches,unit_input_cost,wage,0,dim);
+        if(batches<=0)continue;
+        backed_sites.insert(r.site);
+        for(const auto& material:inputs)
+            input_assigned[{f.owner,f.region,material.good}]+=
+                times(batches,material.per_unit);
+        auto& [capacity,pay]=desired[{f.owner,f.region}];
+        capacity=phaseb::add_checked(capacity,times(batches,r.workers_per_batch));
+        pay=std::max(pay,wage);
+        const Money free=std::max<Money>(0,c.phase_d_cash_available(f.owner)-
+                                     c.outstanding_worker_wages(f.owner));
+        payroll.try_emplace(f.owner,std::max<Money>(0,free-payroll_reserve));
+    }
+    for(const auto& [id,job]:c.people().jobs()) {
+        const auto cash=payroll.find(job.employer);
+        if(cash==payroll.end())continue;
+        const auto& row=c.people().slice(id);
+        const auto& region=c.people().demographic(row.key.demographic).region;
+        if(auto vacancy=desired.find({job.employer,region});vacancy!=desired.end())
+            vacancy->second.first=std::max<People>(0,vacancy->second.first-job.count);
+        const Money wage=ceiling_wage(job.wage_per_month);
+        if(wage>0)cash->second-=job.count>cash->second/wage?
+                                  cash->second:times(job.count,wage);
+    }
+    std::map<std::string,People> slots;
+    for(const auto& [key,request]:desired) {
+        const auto& [owner,region]=key;
+        const auto& [count,wage]=request;
+        auto& room=payroll.at(owner);
+        const auto funded=std::min(count,room/wage);
+        if(funded<=0)continue;
+        room-=times(funded,wage);
+        slots[region]=phaseb::add_checked(slots[region],funded);
+    }
+    return slots;
+}
+
 inline Quantity available_production(const phased::Stage& d,
                                       const phasec::IntegratedWorld& c,
                                       const Manufacturer& policy,
@@ -1341,7 +1458,19 @@ class DailyGame {
     }
 public:
     DailyGame(daily::World world,Policies policies)
-      :world_(std::move(world)),policies_(std::move(policies)) {policies_.validate();}
+      :world_(std::move(world)),policies_(std::move(policies)) {
+        policies_.validate();
+        if(!policies_.job_migration_markets.empty()) {
+            std::set<std::string> land;
+            for(const auto& [id,p]:world_.engine().base().spatial().provinces) {
+                (void)id;
+                land.insert(p.region);
+            }
+            for(const auto& [region,market]:policies_.job_migration_markets)
+                if(!land.contains(region))
+                    throw std::invalid_argument("job migration requires a registered land region");
+        }
+    }
     explicit DailyGame(daily::World world)
       :DailyGame(std::move(world),Policies{}){}
     [[nodiscard]] const daily::World& world()const {return world_;}
@@ -2605,10 +2734,17 @@ public:
                 }
             });
         }
+        const bool migration_week=!decisions.job_migration_markets.empty()&&
+                                  world_.day_index()%7==0;
+        std::map<std::pair<std::string,std::string>,Money> migration_recruitment;
+        auto operating_migration_factories=migration_week?
+            std::make_shared<std::vector<OperatingMigrationFactory>>():nullptr;
         auto migrant_arrivals=std::make_shared<std::optional<std::set<Id>>>();
         std::size_t staffing_index=0;
         for(const auto& staffing:decisions.staffing) {
             const bool funded=funded_staffing.contains({staffing.employer,staffing.region});
+            if(migration_week&&funded&&decisions.job_migration_markets.contains(staffing.region))
+                migration_recruitment[{staffing.employer,staffing.region}]=staffing.monthly_wage;
             if(!funded) {
                 plan[2].push_back([staffing,migrant_arrivals,date,dim](phasegh::Stage& gh){
                     hire_available(gh.phase_c(),staffing,*migrant_arrivals,date.day,dim,nullptr);
@@ -2641,8 +2777,15 @@ public:
             std::optional<phasec::IntegratedWorld::P1PopulationTotals>>();
         for(const auto& firm:decisions.manufacturers) {
             auto workers=std::make_shared<People>(0);
+            Money migration_wage=0;
+            if(!migration_recruitment.empty()) {
+                const auto& f=game_c.facility(industry.recipes.at(firm.recipe).site);
+                if(const auto it=migration_recruitment.find({f.owner,f.region});
+                   it!=migration_recruitment.end())
+                    migration_wage=it->second;
+            }
             plan[4].push_back([firm,date,dim,workers,today=world_.day_index(),
-                               salary_shortfall](phasegh::Stage& gh) {
+                               salary_shortfall,operating_migration_factories,migration_wage](phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 const auto& recipe=gh.phase_d().state().recipes.at(firm.recipe);
                 if(salary_shortfall->contains(c.facility(recipe.site).owner))
@@ -2651,6 +2794,7 @@ public:
                 if(batches<=0)return;
                 const auto& r=gh.phase_d().state().recipes.at(firm.recipe);
                 gh.phase_d().manufacture_daily(firm.recipe,batches,date.day,dim);
+                if(migration_wage>0)operating_migration_factories->push_back({firm,migration_wage});
                 *workers=times(batches,r.workers_per_batch);
             });
             if(firm.wage_per_worker_per_day>0)
@@ -4726,6 +4870,29 @@ public:
                         assign(work,key,target);
                 }
             });
+        if(migration_week) {
+            const auto next=daily::from_day_index(world_.day_index()+1);
+            plan[10].push_back([markets=decisions.job_migration_markets,
+                               staple_coverage,operating_migration_factories,
+                               next,reserve=decisions.staffing_cash_reserve]
+                              (phasegh::Stage& gh) {
+                if(operating_migration_factories->empty())return;
+                const auto slots=project_operating_factory_slots(
+                    gh,*operating_migration_factories,next,reserve);
+                if(slots.empty())return;
+                std::map<std::string,phasec::IntegratedWorld::MarketJobMigrationRegion> observed;
+                for(const auto& [region,market]:markets) {
+                    auto& row=observed[region];
+                    row.market=market;
+                    if(const auto it=staple_coverage->find(region);
+                       it!=staple_coverage->end()&&it->second.required>0)
+                        row.staple_coverage_bp=staple_coverage_bp(it->second);
+                    if(const auto it=slots.find(region);it!=slots.end())row.open_jobs=it->second;
+                }
+                // Interim scenario signal, not the full vanilla living standard.
+                gh.phase_c().apply_market_job_migration(std::move(observed),500);
+            });
+        }
         const auto with_staple_coverage=[&](daily::DayReport report) {
             report.regional_staple_food=std::move(*staple_coverage);
             return report;

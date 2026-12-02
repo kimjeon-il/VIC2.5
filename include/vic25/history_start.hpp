@@ -43,6 +43,8 @@ inline constexpr const char* food_good="food";
 inline constexpr const char* processed_food_good="groceries";
 inline constexpr const char* grain_good="grain";
 using FoodOwnerReserves=std::map<phasee::Id,phasec::Money>;
+using JobMigrationMarkets=std::map<phasee::Id,std::string>;
+inline constexpr std::size_t max_job_migration_markets=4096;
 inline constexpr std::size_t max_food_owners=1024;
 inline constexpr phasec::Money max_food_owner_reserve=1'000'000'000;
 
@@ -414,7 +416,8 @@ inline void seed_food_starts(phasee::World& world,const std::map<phasee::Id,Food
         const std::set<phasee::Id>& grocery_importers,
         const FoodOwnerReserves& food_owners,
         const std::map<phasee::Id,CopperTelephoneStart>& copper_telephones,
-        bool government_mode,std::int64_t month,const std::optional<FreightWorks>& works) {
+        bool government_mode,std::int64_t month,const std::optional<FreightWorks>& works,
+        const std::set<phasee::Id>& job_workers) {
     auto& industry=world.seed_core();
     auto& core=industry.seed_core();
     auto& pop=core.seed_population();
@@ -434,9 +437,12 @@ inline void seed_food_starts(phasee::World& world,const std::map<phasee::Id,Food
         const auto copper=copper_telephones.find(id);
         const auto* household_class=copper==copper_telephones.end()?
                 "unassigned":copper_trial_household_class;
-        const auto economy=pop.economic_profile({region,"unassigned","unassigned",household_class,
+        const bool recruitable=job_workers.contains(id);
+        const auto economy=pop.economic_profile({region,recruitable?"worker":"unassigned",
+                                                recruitable?"wage":"unassigned",household_class,
                                                   pop.default_education()});
-        const auto home=pop.household_profile({region,"scenario-pool","shared",0});
+        const auto home=pop.household_profile({region,recruitable?
+            "job-market-workers-"+std::to_string(id):"scenario-pool","shared",0});
         const bool construction_crew=works&&works->source==id;
         const auto slice=pop.seed_population(demographic,economy,home,
                                              seed.people-(construction_crew?1:0));
@@ -520,7 +526,8 @@ inline void seed_food_starts(phasee::World& world,const std::map<phasee::Id,Food
 // bootstrap ports, markets or transport services, even across the same sea.
 inline daily::World open(const std::filesystem::path& path,
                          std::optional<FreightWorks>* opened_works=nullptr,
-                         FoodOwnerReserves* opened_food_owners=nullptr) {
+                         FoodOwnerReserves* opened_food_owners=nullptr,
+                         JobMigrationMarkets* opened_job_markets=nullptr) {
     namespace geo=phasee::geography_import;
     namespace fs=std::filesystem;
     using phasee::Id;
@@ -540,9 +547,10 @@ inline daily::World open(const std::filesystem::path& path,
     std::istringstream header(line);
     header.imbue(std::locale::classic());
     if(!(header>>magic>>dataset>>year_token>>month_token)||header>>extra||
-       (magic!="VIC25-HISTORY-1"&&magic!="VIC25-HISTORY-2")||!identifier(dataset))
+       (magic!="VIC25-HISTORY-1"&&magic!="VIC25-HISTORY-2"&&magic!="VIC25-HISTORY-3")||!identifier(dataset))
         throw std::invalid_argument("invalid historical start header");
-    const bool economy_allowed=magic=="VIC25-HISTORY-2";
+    const bool jobs_allowed=magic=="VIC25-HISTORY-3";
+    const bool economy_allowed=jobs_allowed||magic=="VIC25-HISTORY-2";
     const auto year=positive(year_token,"invalid start year");
     const auto month=positive(month_token,"invalid start month");
     if(year>9999)throw std::invalid_argument("invalid start year");
@@ -555,6 +563,8 @@ inline daily::World open(const std::filesystem::path& path,
     std::map<Id,FoodStart> food_starts;
     std::map<Id,FoodAlternate> alternates;
     FoodOwnerReserves food_owners;
+    JobMigrationMarkets job_markets;
+    std::set<Id> job_workers;
     std::map<Id,bool> state_status;
     std::map<Id,CopperTelephoneStart> copper_telephones;
     std::map<Id,MillStart> mills;
@@ -597,6 +607,17 @@ inline daily::World open(const std::filesystem::path& path,
             continue;
         }
         const Id id=positive(id_text,"invalid province ID");
+        if(type=="job-market") {
+            if(!jobs_allowed)throw std::invalid_argument("job-market requires VIC25-HISTORY-3");
+            if(!(row>>a>>b)||row>>extra||!identifier(a)||(b!="workers"&&b!="residents"))
+                throw std::invalid_argument("invalid job-market record");
+            if(!job_markets.emplace(id,a).second)
+                throw std::invalid_argument("duplicate job-market province");
+            if(job_markets.size()>max_job_migration_markets)
+                throw std::invalid_argument("too many job-market records");
+            if(b=="workers")job_workers.insert(id);
+            continue;
+        }
         if(type=="state-status") {
             if(!economy_allowed)throw std::invalid_argument("state-status requires VIC25-HISTORY-2");
             if(!(row>>a)||row>>extra||(a!="incorporated"&&a!="unincorporated"))
@@ -699,6 +720,11 @@ inline daily::World open(const std::filesystem::path& path,
             throw std::invalid_argument("duplicate province ID in historical start");
     }
     if(owners.empty())throw std::invalid_argument("historical start has no land provinces");
+    for(const auto& [id,market]:job_markets) {
+        (void)market;
+        if(!nodes.contains(id)||nodes.at(id).kind!=geo::Kind::land||!food_starts.contains(id))
+            throw std::invalid_argument("job-market requires an existing land food-start");
+    }
     for(const auto& [id,mill]:mills) {
         const auto start=food_starts.find(id);
         if(start==food_starts.end())
@@ -868,7 +894,7 @@ inline daily::World open(const std::filesystem::path& path,
     }
     if(!food_starts.empty())
         seed_food_starts(world,food_starts,mills,farms,alternates,grocery_importers,food_owners,
-                         copper_telephones,!executives.empty(),daily::legacy_month(date),works);
+                         copper_telephones,!executives.empty(),daily::legacy_month(date),works,job_workers);
     if(!supplies.empty())
         seed_grain_freight(engine,supplies,farms,roads,daily::legacy_month(date),works);
     for(const auto& [pair,road]:grocery_roads)
@@ -877,6 +903,7 @@ inline daily::World open(const std::filesystem::path& path,
         engine.seed_tariff(country,grain_good,ppm);
     if(opened_works)*opened_works=works;
     if(opened_food_owners)*opened_food_owners=std::move(food_owners);
+    if(opened_job_markets)*opened_job_markets=std::move(job_markets);
     return daily::World::adopt(std::move(engine),0,std::string(origin_prefix)+dataset);
 }
 

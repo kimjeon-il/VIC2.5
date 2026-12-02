@@ -437,7 +437,7 @@ void save_new(const daily::World& world,const fs::path& destination) {
 
 void save_history(const daily::World& world,std::string_view selected,const fs::path& destination,
                   const history_play::ScenarioSettings& works={}) {
-    if(selected.empty()&&!works.freight&&works.food_owners.empty()) {
+    if(selected.empty()&&!works.freight&&works.food_owners.empty()&&works.job_markets.empty()) {
         save_new(world,destination);
         return;
     }
@@ -2168,6 +2168,8 @@ p0::Policies history_policies(const daily::World& world,const history_play::Scen
         result.household_basket.push_back({"telephones",history_start::copper_trial_household_class,31,2});
     for(const auto& [id,reserve]:works.food_owners)
         result.registered_dividend_reserves.emplace(history_start::food_seller(id),reserve);
+    for(const auto& [id,market]:works.job_markets)
+        result.job_migration_markets.emplace(world.engine().base().province(id).region,market);
     if(works.freight) {
         const auto& f=*works.freight;
         const auto& geo=world.engine().base();

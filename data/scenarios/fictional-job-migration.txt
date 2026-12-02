@@ -1,0 +1,10 @@
+VIC25-HISTORY-3 FICTIONAL_JOB_MARKET 2000 1
+land 7 WEST AAA
+land 19 EAST BBB
+food-start 7 20000 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 6 0 0
+food-start 19 6 240 F SAMPLE-CULTURE SAMPLE-FAITH 300 6 0 100
+food-mill 19 1 31 62 100 1
+job-market 7 SHARED workers
+job-market 19 SHARED residents
+executive-start AAA AAA-HEAD AAA-PM 0 0
+executive-start BBB BBB-HEAD BBB-PM 0 0
