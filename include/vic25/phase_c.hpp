@@ -301,7 +301,7 @@ public:
     }
     void phase_d_reserve_cash(const std::string& owner,const std::string& purpose,
                               Money amount) {
-        require_stage({1});ensure(phase_d_reservation_mode_,"unbound resource phase");
+        require_stage({1,2});ensure(phase_d_reservation_mode_,"unbound resource phase");
         resources_.reserve_cash(owner,purpose,amount,cash(owner));
     }
     void phase_d_release_cash(const std::string& owner,const std::string& purpose,
@@ -4207,11 +4207,7 @@ public:
         bank_principal_by_borrower_[borrower]=old_principal-amount;
         events_.push_back("repay");
     }
-    void hire(Id slice, People count, const std::string& employer, Money wage) {
-        require_stage({2});
-        ensure(actors_.contains(employer)&&!firm_bankrupt(employer)&&
-               people_.has_slice(slice),
-               "unknown worker or insolvent employer");
+    [[nodiscard]] Money hire_contract_monthly_wage(Id slice,Money wage)const {
         const auto& dem=people_.demographic(
             people_.slice(slice).key.demographic);
         const auto country=sovereignty_.find(dem.region);
@@ -4238,6 +4234,14 @@ public:
                     wage,accepted->wage_ppm)/1'000'000);
             }
         }
+        return contracted;
+    }
+    void hire(Id slice, People count, const std::string& employer, Money wage) {
+        require_stage({2});
+        ensure(actors_.contains(employer)&&!firm_bankrupt(employer)&&
+               people_.has_slice(slice),
+               "unknown worker or insolvent employer");
+        const Money contracted=hire_contract_monthly_wage(slice,wage);
         people_.hire(slice,count,employer,"worker",contracted,
                      phaseb::JobRequirements{});
         events_.push_back("hire");

@@ -953,8 +953,41 @@ inline bool positive_projected_operating_margin(Money revenue,Money inputs,
         revenue,workers,explicit_daily_wage,monthly_contract_wage,days);
 }
 
+// Stage5 rounds the whole slice's monthly payroll, not each worker.
+inline std::pair<People,Money> funded_cohort_expansion(
+        People incumbents,People requested,Money monthly,int day,int days,Money room) {
+    if(monthly<=0||requested<=0)return {requested,0};
+    requested=std::min(requested,std::numeric_limits<Money>::max()/monthly-incumbents);
+    const Money before=daily_increment(times(incumbents,monthly),day,days);
+    const auto increase=[&](People extra) {
+        return daily_increment(times(incumbents+extra,monthly),day,days)-before;
+    };
+    if(const auto full=increase(requested);full<=room)
+        return {requested,std::max<Money>(0,full)};
+    if(monthly%days==0) {
+        const Money unit=monthly/days;
+        const People count=room/unit;
+        return {count,times(count,unit)};
+    }
+    // Rounded daily increments need not be monotonic by headcount. Adding
+    // a full calendar month's worth of workers always increases today's
+    // pay by exactly monthly, so solve each of at most 31 residue classes.
+    People count=0;
+    for(People first=1;first<=std::min<People>(requested,days);++first) {
+        const Money cost=increase(first);
+        if(cost>room)continue;
+        const People limit=(requested-first)/days;
+        People blocks=cost>=0?std::min(limit,(room-cost)/monthly):
+                              std::min(limit,room/monthly);
+        if(cost<0&&blocks<limit&&room%monthly>=monthly+cost)++blocks;
+        count=std::max(count,first+blocks*days);
+    }
+    return {count,std::max<Money>(0,increase(count))};
+}
+
 inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p,
-                           std::optional<std::set<Id>>& migrant_arrivals) {
+                           std::optional<std::set<Id>>& migrant_arrivals,
+                           int day,int days,Money* payroll_room) {
     if(c.firm_bankrupt(p.employer))return;
     // Count actual employment contracts in this region, NOT effective workers:
     // a strike is lost production for a day, not a vacant permanent job.
@@ -993,9 +1026,18 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p,
         const auto& econ=c.people().economic(s.key.economic);
         if(econ.profession!="worker"&&econ.profession!="unskilled_worker")continue;
         if(!c.people().eligible_for(id,phaseb::JobRequirements{}))continue;
-        const People n=std::min(s.count-c.people().employed(id),need);
+        const People existing=c.people().employed(id);
+        People n=std::min(s.count-existing,need);
+        if(n<=0)continue;
+        Money cost=0;
+        if(payroll_room) {
+            const Money monthly=c.hire_contract_monthly_wage(id,p.monthly_wage);
+            if(current_job&&monthly!=current_job->wage_per_month)continue;
+            std::tie(n,cost)=funded_cohort_expansion(existing,n,monthly,day,days,*payroll_room);
+        }
         if(n>0) {
             c.hire(id,n,p.employer,p.monthly_wage);
+            if(payroll_room)*payroll_room-=cost;
             need-=n;
         }
     }
@@ -1016,9 +1058,19 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p,
     }
     for(const auto id:inactive) {
         if(need<=0)break;
-        const auto [worker,count]=c.p3_activate_working_adults(id,need);
+        People wanted=need;
+        Money unit_cost=0;
+        if(payroll_room) {
+            // Activation creates a fresh slice; its final size can be
+            // smaller than requested. This ceiling is safe for any size.
+            const Money monthly=c.hire_contract_monthly_wage(id,p.monthly_wage);
+            unit_cost=monthly/days+(monthly%days!=0);
+            if(unit_cost>0)wanted=std::min<People>(wanted,*payroll_room/unit_cost);
+        }
+        const auto [worker,count]=c.p3_activate_working_adults(id,wanted);
         if(worker==0||count<=0)continue;
         c.hire(worker,count,p.employer,p.monthly_wage);
+        if(payroll_room)*payroll_room-=times(count,unit_cost);
         need-=count;
     }
 }
@@ -1512,6 +1564,7 @@ public:
         for(const auto& p:decisions.maintenance)
             if(p.wage_per_worker_per_day>0)
                 scenario_payroll.insert(game_c.facility(p.facility).owner);
+        std::set<std::pair<std::string,std::string>> funded_staffing;
         if(decisions.allow_endogenous_staffing) {
             // A commissioned site may recruit from the existing unemployed
             // POP pool. The monthly capacity is prorated to a day; no worker,
@@ -1674,9 +1727,16 @@ public:
                     game_c.phase_d_cash_available(owner)-
                     decisions.staffing_cash_reserve);
                 const People affordable=free/wage_day;
-                if(affordable>0)
-                    decisions.staffing.push_back(Staffing{
-                        owner,region,std::min(count,affordable),wage,true});
+                // Scenario payroll has its own settlement. Native hires
+                // share one live employer budget at Stage2, after old wages
+                // and other earlier commitments have reserved their cash.
+                const People target=scenario_payroll.contains(owner)?
+                                    std::min(count,affordable):count;
+                if(target>0) {
+                    if(!scenario_payroll.contains(owner))
+                        funded_staffing.emplace(owner,region);
+                    decisions.staffing.push_back(Staffing{owner,region,target,wage,true});
+                }
             }
         }
         for(const auto& [id,research]:industry.researches) {
@@ -2007,6 +2067,8 @@ public:
                         finance(national_day->by_country.at(country));
                 });
         auto salary_shortfall=std::make_shared<std::set<std::string>>();
+        auto new_wage_reservations=std::make_shared<
+            std::vector<std::tuple<std::string,std::string,Money>>>();
         std::set<Id> preplanned_payroll_slices;
         // A real Employment contract can pay a real household wallet each
         // calendar day. The C bank/tax ledger remains the sole authority.
@@ -2083,7 +2145,9 @@ public:
         // Earned wages are accrued by the preceding Stage5 employer
         // commands. Creditors are now paid before optional public transfers,
         // dividends or other discretionary local business expenditures.
-        plan[5].push_back([today=world_.day_index()](phasegh::Stage& gh) {
+        plan[5].push_back([new_wage_reservations,today=world_.day_index()](phasegh::Stage& gh) {
+            for(const auto& [owner,purpose,amount]:*new_wage_reservations)
+                gh.phase_c().phase_d_release_cash(owner,purpose,amount);
             gh.phase_c().phase_time_settle_wage_arrears(today);
             gh.phase_c().phase_time_settle_bankrupt_reparations();
         });
@@ -2542,10 +2606,34 @@ public:
             });
         }
         auto migrant_arrivals=std::make_shared<std::optional<std::set<Id>>>();
-        for(const auto& staffing:decisions.staffing)
-            plan[2].push_back([staffing,migrant_arrivals](phasegh::Stage& gh){
-                hire_available(gh.phase_c(),staffing,*migrant_arrivals);
+        std::size_t staffing_index=0;
+        for(const auto& staffing:decisions.staffing) {
+            const bool funded=funded_staffing.contains({staffing.employer,staffing.region});
+            if(!funded) {
+                plan[2].push_back([staffing,migrant_arrivals,date,dim](phasegh::Stage& gh){
+                    hire_available(gh.phase_c(),staffing,*migrant_arrivals,date.day,dim,nullptr);
+                });
+                continue;
+            }
+            const auto purpose="P0:NEW-CONTRACT-WAGE:"+std::to_string(world_.day_index())+
+                               ":"+std::to_string(staffing_index++);
+            plan[2].push_back([staffing,migrant_arrivals,date,dim,purpose,new_wage_reservations,
+                               reserve=decisions.staffing_cash_reserve](phasegh::Stage& gh) {
+                auto& c=gh.phase_c();
+                const auto& owner=staffing.employer;
+                if(!c.has_actor(owner)||c.firm_bankrupt(owner))return;
+                const Money spendable=std::max<Money>(0,c.phase_d_cash_available(owner)-
+                    c.outstanding_worker_wages(owner));
+                const Money opening=std::max<Money>(0,spendable-reserve);
+                if(opening<=0)return;
+                Money remaining=opening;
+                hire_available(c,staffing,*migrant_arrivals,date.day,dim,&remaining);
+                if(const Money committed=opening-remaining;committed>0) {
+                    c.phase_d_reserve_cash(owner,purpose,committed);
+                    new_wage_reservations->emplace_back(owner,purpose,committed);
+                }
             });
+        }
         // Stage5 automatic wage operations share headcounts with each
         // other, never the earlier Stage1 quote or supplemental commands.
         // Actual office funding, current tax rules and commitments stay live.
