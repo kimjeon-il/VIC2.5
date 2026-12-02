@@ -169,6 +169,8 @@ struct TradeState {
     std::uint64_t revision{};
 };
 
+enum class FreightDeparture { Booking, InTransitHub };
+
 // One F/G route oracle for both autonomous trade and autonomous physical
 // freight. It uses the authoritative G edge ledger (including already-used
 // throughput), not a second sidecar graph.
@@ -183,7 +185,8 @@ inline std::optional<PathQuote> quote_daily_freight_path(
         bool documented_services_only=false,
         Quantity minimum_due_capacity=1,
         const std::function<bool(const TransportEdge&)>* edge_available=nullptr,
-        const std::string* departure_payer=nullptr) {
+        const std::string* buyer=nullptr,
+        FreightDeparture departure=FreightDeparture::Booking) {
     if(from==to)return PathQuote{0,0,std::numeric_limits<Quantity>::max(),{}};
     if(trade.transport_edges.empty())return std::nullopt;
     using Item=std::tuple<Money,Month,Id>;
@@ -242,8 +245,9 @@ inline std::optional<PathQuote> quote_daily_freight_path(
             const bool due_now=day_of_month<=0 || node==from;
             // A paid hop settled at booking cannot bill its own buyer.
             // Native later hops settle separately at their actual hub.
-            const bool self_haul=departure_payer&&edge.carrier==*departure_payer;
-            if(due_now&&self_haul&&edge.freight_per_unit>0)continue;
+            const bool self_haul=buyer&&edge.carrier==*buyer;
+            if(departure==FreightDeparture::Booking&&due_now&&self_haul&&
+               edge.freight_per_unit>0)continue;
             if(!edge.enabled||(due_now&&used>=ceiling))continue;
             require(edge.from==node && used>=0,
                     "G_ERR_LOGISTICS_INDEX_CORRUPT");
@@ -1244,7 +1248,8 @@ public:
                     trade_,geo.regions.at(cargo.hub_region),
                     geo.regions.at(cargo.destination),c.month(),
                     day_of_month_,days_in_month_,nullptr,true,nullptr,&cap,
-                    false,cargo.quantity,&available);
+                    false,cargo.quantity,&available,&cargo.buyer,
+                    FreightDeparture::InTransitHub);
                 if(!alternate||alternate->edges.empty()||
                    alternate->capacity<cargo.quantity)continue;
                 cargo.path_edges.resize(cargo.hop_index+1);
