@@ -318,6 +318,77 @@ static void two_leg_freight_uses_payable_cash(
                daily::SnapshotCodec::encode(replay.world()),
            "hub arrival, cash conservation or replay was wrong");
 }
+static void expired_hub_leg_considers_payable_replacement(
+        bool self_service,bool external_service,phasec::Money cash,
+        const char* expected_service) {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    for(const auto& [id,region,country]:
+        std::vector<std::tuple<phaseb::Id,std::string,std::string>>{
+            {1,"SOURCE","A"},{2,"HUB","A"},{3,"PORT","B"}}) {
+        geo.seed_province(id,region,country);
+        geo.seed_unit(id,country,"DISTRICT-"+region);
+        geo.seed_assignment(id,id);
+    }
+    geo.seed_border(1,2);geo.seed_border(2,3);
+    auto& seed=geo.seed_core().seed_core();
+    for(const std::string actor:{"A","B","SELLER","TRADER","FIRST","SECOND"})
+        seed.seed_actor(actor,actor=="TRADER"?cash:0);
+    seed.seed_government("A","HEAD_A","PM_A",5,3);
+    seed.seed_government("B","HEAD_B","PM_B",5,3);
+    seed.seed_market("SOURCE","ore",10,10,10,0);
+    seed.seed_market("PORT","ore",30,30,30,1);
+    seed.seed_stock("SELLER","SOURCE","ore",1);
+    gh.seed_verified_geographic_link("source-hub",1,2,"rail");
+    gh.seed_verified_geographic_link("hub-port",2,3,"rail");
+    gh.seed_transport_edge({"FIRST","FIRST",1,2,31,2,0,true,31,"rail",
+                            "fixture:origin-service",24000,24000});
+    gh.seed_transport_edge({"OLD","SECOND",2,3,31,1,0,true,1,"rail",
+                            "fixture:expiring-service",24000,24000});
+    if(self_service)
+        gh.seed_transport_edge({"SELF","TRADER",2,3,31,7,0,true,1,"rail",
+                                "fixture:self-operated-service",24001,24001});
+    if(external_service)
+        gh.seed_transport_edge({"EXTERNAL","SECOND",2,3,31,4,0,true,1,"rail",
+                                "fixture:external-service",24001,24001});
+    gh.seed_route({"standing-ore","SELLER","TRADER","ore",1,3,31,1,0});
+    p0::DailyGame game(daily::World::adopt(std::move(gh),61),{});
+    const auto& engine=game.world().engine();
+    const auto& t=engine.commerce();
+    const auto& c=engine.base().core().core();
+    game.advance_day();
+    verify(t.fills.size()==1 && t.daily_shipments.size()==1 &&
+           t.fills.front().physical_path==std::vector<std::string>{"FIRST","OLD"} &&
+           c.cash("TRADER")==cash-12 && c.cash("FIRST")==2 && c.cash("SELLER")==10,
+           "original paid route did not depart before the hub service expires");
+    const auto id=t.fills.front().execution_id;
+    while(game.world().date()<daily::Date{2000,2,1})game.advance_day();
+    p0::DailyGame replay(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(game.world())),{});
+    game.advance_day();replay.advance_day();
+    if(expected_service) {
+        const auto& cargo=t.daily_shipments.at(id);
+        verify(!cargo.at_hub && cargo.path_edges==
+                   std::vector<std::string>{"FIRST",expected_service},
+               "stranded cargo did not choose its payable replacement service");
+    }
+    game.advance_day();replay.advance_day();
+    if(expected_service) {
+        const phasec::Money charge=std::string(expected_service)=="EXTERNAL"?4:0;
+        verify(t.daily_shipments.empty() && c.stock("TRADER","PORT","ore")==1 &&
+               c.cash("TRADER")==cash-12-charge && c.cash("SECOND")==charge,
+               "replacement must deliver and settle only the actual cash fare");
+    } else {
+        verify(t.daily_shipments.at(id).at_hub &&
+               c.stock("TRANSIT:HUB:"+id,"HUB","ore")==1 &&
+               c.stock("TRADER","PORT","ore")==0 &&
+               c.cash("TRADER")==cash-12 && c.cash("SECOND")==0,
+               "unaffordable replacement must preserve cash and the real hub lot");
+    }
+    verify(daily::SnapshotCodec::encode(game.world())==
+               daily::SnapshotCodec::encode(replay.world()),
+           "replacement choice and settlement must replay");
+}
 static void no_historical_service_no_trade() {
     p0::DailyGame game(daily::World::adopt(commerce_fixture(true),5),
                        merchant_policy());
@@ -1008,6 +1079,11 @@ static void construction_buys_only_funded_local_steel() {
 }
 
 int main() {
+    expired_hub_leg_considers_payable_replacement(false,true,16,"EXTERNAL");
+    expired_hub_leg_considers_payable_replacement(false,true,13,nullptr);
+    expired_hub_leg_considers_payable_replacement(true,false,13,"SELF");
+    expired_hub_leg_considers_payable_replacement(true,true,13,"SELF");
+    expired_hub_leg_considers_payable_replacement(true,true,16,"SELF");
     for(const bool standing:{true,false}) {
         const auto funded=standing?12:16;
         two_leg_freight_uses_payable_cash(standing,true,funded,true);
