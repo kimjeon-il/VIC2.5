@@ -195,22 +195,38 @@ inline Money draw_documented_credit(phasegh::Stage& gh,
                                    const std::string& borrower,Money requested,
                                    const std::string& spending_region="",
                                    const std::string& spending_good="",
-                                   Quantity required_spending_units=0) {
+                                   Quantity required_spending_units=0,
+                                   bool require_full_amount=false) {
     auto& c=gh.phase_c();
     if(requested<=0 || c.bank_insolvent() ||
        !c.has_actor(borrower) || c.firm_bankrupt(borrower))return 0;
     Money borrowed=0;
+    std::vector<std::pair<std::string,Money>> pending;
+    std::map<std::pair<std::string,std::string>,Quantity> new_pledges;
     for(const auto& [id,line]:gh.commerce().credit) {
         if(borrowed>=requested)break;
         if(!line.active||line.borrower!=borrower ||
            line.effective>c.month()||line.drawn>=line.limit)continue;
         const auto keep_free=line.pledge_region==spending_region&&
             line.pledge_good==spending_good?required_spending_units:0;
-        if(!gh.trade_credit_collateral_available(id,keep_free))continue;
+        const auto key=std::pair{line.pledge_region,line.pledge_good};
+        const Quantity pending_pledge=require_full_amount?new_pledges[key]:0;
+        if(keep_free<0||pending_pledge>std::numeric_limits<Quantity>::max()-keep_free||
+           !gh.trade_credit_collateral_available(id,keep_free+pending_pledge))continue;
         const Money draw=std::min(requested-borrowed,line.limit-line.drawn);
         if(draw<=0)continue;
-        gh.draw_trade_credit(id,draw);
+        if(require_full_amount) {
+            pending.emplace_back(id,draw);
+            if(line.drawn==0)
+                new_pledges[key]=phaseb::add_checked(pending_pledge,line.pledged_goods);
+        } else gh.draw_trade_credit(id,draw);
         borrowed=phaseb::add_checked(borrowed,draw);
+    }
+    // Construction cannot use a partial invoice. Preflight all first-draw
+    // pledges together before mutating either the collateral or cash ledger.
+    if(require_full_amount) {
+        if(borrowed<requested)return 0;
+        for(const auto& [id,amount]:pending)gh.draw_trade_credit(id,amount);
     }
     return borrowed;
 }

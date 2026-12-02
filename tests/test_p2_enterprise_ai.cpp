@@ -100,6 +100,64 @@ static void quote_requires_real_supply_and_verified_route() {
           routed.margin_per_batch<local.margin_per_batch,
           "actual route tariff/freight failed to affect enterprise margin");
 }
+static void construction_collateral_must_cover_the_complete_first_invoice() {
+    for(int mode=0;mode<4;++mode){
+        const bool split=mode==3;
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.seed_province(1,"R","STATE");geo.seed_unit(11,"STATE","STATE-ROOT");
+        geo.seed_assignment(1,11);
+        auto& d=geo.seed_core();
+        auto& c=d.seed_core();
+        c.seed_actor("STATE",0);c.seed_actor("OWNER",8);c.seed_actor("BUILDER",100);
+        c.seed_government("STATE","HEAD","PM",5,3);
+        c.seed_market("R","tools",10,1,30);c.seed_market("R","steel",5,1,20);
+        c.seed_stock("OWNER","R","tools",split?10:5);c.seed_stock("BUILDER","R","steel",1);
+        (void)worker(gh,"R","BUILDER");
+        phased::ConstructionProject p;
+        p.id="PROJECT";p.client="OWNER";p.contractor="BUILDER";p.region="R";
+        p.target_site="MILL";p.material_good="steel";
+        p.work_required=p.material_per_work=p.workers_per_work=p.target_capacity=1;
+        p.cash_price_per_work=10;
+        d.seed_construction(p);
+        phasegh::World::Plan offer;
+        offer[9].push_back([mode,split](phasegh::Stage& stage){
+            phasegh::CreditFacility line;
+            line.id="LINE";line.borrower="OWNER";line.pledge_region="R";
+            line.pledge_good="tools";line.pledged_goods=5;line.limit=mode==0||split?1:2;
+            stage.offer_trade_credit(line);
+            if(split) {
+                line.id="SECOND-LINE";
+                stage.offer_trade_credit(line);
+            }
+        });
+        gh.advance(offer);
+        p0::Policies rules;
+        rules.allow_endogenous_staffing=false;
+        rules.allow_endogenous_investment_credit=false;
+        rules.allow_collateralized_enterprise_credit=mode!=2;
+        rules.daily_food_units_per_person=0;rules.monthly_clothing_units_per_person=0;
+        rules.investments={{"PROJECT","tools",0,1,1}};
+        p0::DailyGame game(daily::World::adopt(std::move(gh),25),rules);
+        const auto saved=daily::SnapshotCodec::encode(game.world());
+        p0::DailyGame replay(daily::SnapshotCodec::decode(saved),rules);
+        game.advance_day();replay.advance_day();
+        const auto& h=game.world().engine();
+        const auto& w=h.base().core();
+        const auto funded=mode==1||split;
+        const auto expected_draw=funded?2:0;
+        check(h.commerce().credit.at("LINE").drawn==(split?1:expected_draw) &&
+              (!split||h.commerce().credit.at("SECOND-LINE").drawn==1) &&
+              w.core().outstanding_loan("OWNER")==expected_draw &&
+              w.construction("PROJECT").paid_work==(funded?1:0) &&
+              w.core().stock("BUILDER","R","steel")== (funded?0:1) &&
+              w.core().financial().balanced() &&
+              daily::SnapshotCodec::encode(game.world())==
+                  daily::SnapshotCodec::encode(replay.world()),
+              "optional collateral must not draw without a complete work unit");
+    }
+}
+
 static void collateralized_autonomous_new_factory(bool scenario_credit) {
     phasegh::World gh{24000};
     auto& e=gh.seed_geography();
@@ -1047,6 +1105,7 @@ int main() {
         inactive_producer_leaves_scarce_input_for_real_work(true);
         inactive_producer_leaves_scarce_input_for_real_work(false);
         quote_requires_real_supply_and_verified_route();
+        construction_collateral_must_cover_the_complete_first_invoice();
         collateralized_autonomous_new_factory(false);
         collateralized_autonomous_new_factory(true);
         selected_recipe_drives_production_hiring_and_restock(false);

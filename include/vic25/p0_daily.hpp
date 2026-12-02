@@ -2547,7 +2547,8 @@ public:
                         investment.reserve_cash,p.cash_price_per_work)-free;
                     (void)enterprise_ai::draw_documented_credit(
                         gh,p.client,request,p.region,p.material_good,
-                        p.client==p.contractor?p.material_per_work:0);
+                        p.client==p.contractor?p.material_per_work:0,
+                        /*require_full_amount=*/true);
                     free=c.phase_d_cash_available(p.client);
                 }
                 // Quote unsecured credit only for an active, materially backed
