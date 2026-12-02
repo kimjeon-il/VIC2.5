@@ -1206,6 +1206,57 @@ static void autonomous_staffing_shares_an_employers_cash() {
     run(false,1,0,true,true);
 }
 
+static void autonomous_staffing_funds_the_exact_expanded_cohort_wage() {
+    const auto run=[](int cash) {
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.set_dataset("wage-rounding");
+        geo.seed_province(1,"R","A");geo.seed_unit(10,"A","ROOT");geo.seed_assignment(1,10);
+        auto& d=geo.seed_core();
+        auto& c=d.seed_core();
+        c.seed_actor("A",0);c.seed_government("A","HEAD","PRIME",5,3);
+        c.seed_actor("WORKS",cash);
+        c.seed_market("R","ore",1,1,1,0);
+        c.seed_market("R","widget",20,20,20,1);
+        c.seed_production_facility("PLANT","WORKS","R",93);
+        c.seed_stock("WORKS","R","ore",10);
+        phased::IndustryRecipe recipe;
+        recipe.id="RCP";recipe.site="PLANT";recipe.inputs={{"ore",1}};recipe.outputs={{"widget",2}};
+        recipe.workers_per_batch=recipe.capacity_per_batch=1;
+        d.seed_recipe(recipe);
+        auto& pop=c.seed_population();
+        const auto home=pop.household_profile({"R","mixed","shared",3});
+        const std::string wallet="HH:"+std::to_string(home);
+        c.seed_actor(wallet,0);
+        const auto eco=pop.economic_profile({"R","worker","wage","employee",pop.default_education()});
+        const auto demo=pop.demographic_profile({"R",23700,phaseb::Sex::female,
+            "culture","faith","citizen","free",pop.default_health(),phaseb::Service::civilian});
+        const auto workers=pop.seed_population(demo,eco,home,3);
+        pop.hire(workers,2,"WORKS","worker",56,{});
+        auto clock=daily::World::adopt(std::move(gh),8);
+        clock.advance_day({});clock.advance_day({});
+        require_test(clock.date().day==3,"expected third payroll day");
+        p0::Policies policy;
+        policy.daily_food_units_per_person=0;
+        policy.monthly_clothing_units_per_person=0;
+        p0::DailyGame game(std::move(clock),policy);
+        p0::DailyGame replay(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),policy);
+        game.advance_day();replay.advance_day();
+        const auto& now=game.world().engine().base().core().core();
+        const auto hired=now.people().employed(workers);
+        const auto paid=now.cash(wallet),arrears=now.outstanding_worker_wages("WORKS");
+
+        require_test(cash==5?hired==2&&paid==3&&arrears==0:hired==3&&paid==6&&arrears==0,
+            "new contract headcount must fit the exact calendar-rounded wage increase");
+        require_test(now.financial().balanced() &&
+                     daily::SnapshotCodec::encode(game.world())==
+                     daily::SnapshotCodec::encode(replay.world()),
+            "expanded cohort payroll must balance and replay");
+    };
+    run(6);
+    run(5);
+}
+
 static void native_autonomous_extraction_physical_flow() {
     auto w=fixture();
     auto& d=w.seed_geography().seed_core();
@@ -4222,6 +4273,7 @@ int main(){
         multiple_households_do_not_inflate_one_sellers_stock();
         a_strike_is_not_a_permanent_hiring_vacancy();
         autonomous_staffing_shares_an_employers_cash();
+        autonomous_staffing_funds_the_exact_expanded_cohort_wage();
         native_autonomous_extraction_physical_flow();
         domestic_quarry_hires_and_supplies_paid_glassworks();
         native_autonomous_funded_research_and_day_lab_limit(true);
