@@ -1257,6 +1257,65 @@ static void autonomous_staffing_funds_the_exact_expanded_cohort_wage() {
     run(5);
 }
 
+static void actual_daily_staple_coverage_uses_household_settlement() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_unit(11,"A","ROOT");
+    int province=1;
+    for(const std::string region:{"SMALL","LARGE","NO_NEED","EXPLICIT"}) {
+        geo.seed_province(province,region,"A");geo.seed_assignment(province++,11);
+    }
+    auto& c=geo.seed_core().seed_core();
+    c.seed_actor("A",0);c.seed_actor("SELLER",0);
+    c.seed_government("A","HEAD","PM",5,3);
+    for(const std::string region:{"SMALL","LARGE","NO_NEED","EXPLICIT"}) {
+        c.seed_market(region,"food",1,1,1);
+        c.seed_market(region,"groceries",2,2,2);
+    }
+    auto& pop=c.seed_population();
+    auto seed=[&](const std::string& region,const std::string& name,phaseb::People n,
+                  phasec::Money cash) {
+        auto h=pop.household_profile({region,"mixed",name,n});
+        auto d=pop.demographic_profile({region,23700,phaseb::Sex::female,"culture",
+            "faith","citizen","free",pop.default_health(),phaseb::Service::civilian});
+        auto e=pop.economic_profile({region,"worker","wage","employee",pop.default_education()});
+        const auto slice=pop.seed_population(d,e,h,n);
+        c.seed_actor("HH:"+std::to_string(h),cash);
+        return std::pair{h,slice};
+    };
+    const auto stock_holder=seed("SMALL","cash_and_kind",80,80).first;
+    seed("SMALL","insolvent",20,0);
+    seed("LARGE","large_household",1000,2000);
+    c.seed_stock("HH:"+std::to_string(stock_holder),"SMALL","food",40);
+    c.seed_stock("SELLER","SMALL","groceries",40);
+    c.seed_stock("SELLER","LARGE","food",900);
+    const auto [managed,managed_slice]=seed("EXPLICIT","explicit_buyer",10,6);
+    const auto buyer="HH:"+std::to_string(managed);
+    c.seed_stock("SELLER","EXPLICIT","food",20);
+    p0::Policies policy;
+    policy.buyers.push_back({managed_slice,buyer,"SELLER","EXPLICIT","food",1});
+    policy.monthly_clothing_units_per_person=0;
+    p0::DailyGame game(daily::World::adopt(std::move(gh),17),policy);
+
+    p0::DailyGame replay(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),policy);
+    const auto day=game.advance_day();
+    const auto repeated=replay.advance_day();
+    const auto& staple=day.regional_staple_food;
+    require_test(staple.contains("SMALL")&&staple.at("SMALL")==daily::StapleFoodCoverage{100,80},
+        "daily staple coverage must count 40 in-kind and 40 substitutes, not just solvent orders");
+    require_test(staple.contains("LARGE")&&staple.at("LARGE")==daily::StapleFoodCoverage{1000,900},
+        "regional daily staple coverage must retain its actual need denominator");
+    require_test(staple.contains("EXPLICIT")&&staple.at("EXPLICIT")==daily::StapleFoodCoverage{10,6},
+        "explicit buyer should replace, not duplicate, default staple needs");
+    require_test(!staple.contains("NO_NEED")&&staple==repeated.regional_staple_food,
+        "unknown coverage should be absent, and same day should replay exactly");
+    require_test(daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(replay.world()),
+        "observing staple coverage must not change replay");
+    const auto tomorrow=game.advance_day();
+    require_test(tomorrow.regional_staple_food.at("SMALL")==daily::StapleFoodCoverage{100,0},
+        "next-day observation must not include prior days, even with persistent deprivation");
+}
+
 static void native_autonomous_extraction_physical_flow() {
     auto w=fixture();
     auto& d=w.seed_geography().seed_core();
@@ -4274,6 +4333,7 @@ int main(){
         a_strike_is_not_a_permanent_hiring_vacancy();
         autonomous_staffing_shares_an_employers_cash();
         autonomous_staffing_funds_the_exact_expanded_cohort_wage();
+        actual_daily_staple_coverage_uses_household_settlement();
         native_autonomous_extraction_physical_flow();
         domestic_quarry_hires_and_supplies_paid_glassworks();
         native_autonomous_funded_research_and_day_lab_limit(true);

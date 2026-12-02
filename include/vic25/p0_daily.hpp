@@ -2929,8 +2929,18 @@ public:
                 }
                 if(remaining>0)c.repay(credit.borrower,remaining);
             });
+        // Observe the settled day's actual needs, not quoted solvent
+        // demand or persistent food grievance carried from earlier days.
+        auto staple_coverage=std::make_shared<
+            std::map<std::string,daily::StapleFoodCoverage>>();
+        const auto observe_staple=[staple_coverage](const std::string& region,
+                                                  Quantity due,Quantity fulfilled) {
+            auto& view=(*staple_coverage)[region];
+            view.required=phaseb::add_checked(view.required,due);
+            view.fulfilled=phaseb::add_checked(view.fulfilled,fulfilled);
+        };
         for(const auto& b:decisions.buyers) {
-            plan[7].push_back([b](phasegh::Stage& gh){
+            plan[7].push_back([b,observe_staple](phasegh::Stage& gh){
                 auto& c=gh.phase_c();
                 if(!c.people().has_slice(b.population_slice))return;
                 const auto& row=c.people().slice(b.population_slice);
@@ -2943,8 +2953,11 @@ public:
                     if(purchased>0)c.consume(b.household_actor,b.region,b.good,purchased);
                     // Household deprivation is NOT the same as solvent unmet
                     // demand: cash-poor POP also generate a real food grievance.
-                    if(staple_food(b.good)&&purchased<demand)
-                        c.phase_time_record_food_need_gap(b.region,demand-purchased);
+                    if(staple_food(b.good)) {
+                        observe_staple(b.region,demand,purchased);
+                        if(purchased<demand)
+                            c.phase_time_record_food_need_gap(b.region,demand-purchased);
+                    }
                 }
             });
         }
@@ -2956,7 +2969,7 @@ public:
         for(const auto& buyer:decisions.buyers)
             explicitly_managed_demand.insert({buyer.population_slice,buyer.good});
         plan[7].push_back(
-            [explicitly_managed_demand,date,dim,
+            [explicitly_managed_demand,date,dim,observe_staple,
              food_units=decisions.daily_food_units_per_person,
              clothing_monthly=decisions.monthly_clothing_units_per_person,
              basket=decisions.household_basket]
@@ -3043,8 +3056,10 @@ public:
                         }
                         missing+=remaining;
                     }
-                    if(staple_food(good) && missing>0)
-                        c.phase_time_record_food_need_gap(region,missing);
+                    if(staple_food(good)) {
+                        observe_staple(region,need.quantity,need.quantity-missing);
+                        if(missing>0)c.phase_time_record_food_need_gap(region,missing);
+                    }
                 }
             });
         // Goods purchased on this Stage7 stay in the buyer's C inventory,
@@ -4711,12 +4726,16 @@ public:
                         assign(work,key,target);
                 }
             });
-        if(jobs.empty())return world_.advance_day(plan);
+        const auto with_staple_coverage=[&](daily::DayReport report) {
+            report.regional_staple_food=std::move(*staple_coverage);
+            return report;
+        };
+        if(jobs.empty())return with_staple_coverage(world_.advance_day(plan));
         daily::World staged=world_;
         for(auto& cargo:jobs)staged.enqueue(date,std::move(cargo));
-        const auto report=staged.advance_with_army_cargo(plan,automatic_army_cargo);
+        auto report=staged.advance_with_army_cargo(plan,automatic_army_cargo);
         world_=std::move(staged);
-        return report;
+        return with_staple_coverage(std::move(report));
     }
 };
 } // namespace vic25::p0
