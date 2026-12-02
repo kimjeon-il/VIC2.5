@@ -152,6 +152,11 @@ struct Entry {
     Kind kind{};
     std::uint64_t c_commit_id{};
 };
+struct StapleFoodCoverage {
+    Quantity required{};
+    Quantity fulfilled{};
+    auto operator<=>(const StapleFoodCoverage&)const=default;
+};
 struct DayReport {
     Date executed{};
     Date next{};
@@ -159,6 +164,9 @@ struct DayReport {
     std::uint64_t authoritative_commit{};
     std::size_t actions{};
     bool monthly_close{};
+    // Population-economy observation for this tick only; no requirement
+    // observed means no entry. Food coverage is not a living-standard score.
+    std::map<std::string,StapleFoodCoverage> regional_staple_food{};
 };
 inline std::int32_t stage_of(Kind kind) {
     switch(kind) {
