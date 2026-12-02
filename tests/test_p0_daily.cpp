@@ -24,7 +24,7 @@ static phaseb::Id people(phasegh::World& gh,const std::string& region,
 static const phasec::IntegratedWorld& c(const p0::DailyGame& game) {
     return game.world().engine().base().core().core();
 }
-static phasegh::World fixture() {
+static phasegh::World fixture(bool contractor_stock=true) {
     phasegh::World gh(24000);
     auto& e=gh.seed_geography();
     e.seed_province(1,"R","A");
@@ -44,7 +44,7 @@ static phasegh::World fixture() {
     core.seed_market("R","steel",10,1,30,0);
     core.seed_production_facility("FARM","FIRM","R",62);
     core.seed_stock("FIRM","R","ore",100);
-    core.seed_stock("BUILDER","R","steel",2);
+    if(contractor_stock)core.seed_stock("BUILDER","R","steel",2);
     core.seed_government("A","headA","PM_A",5,3);
     core.seed_interest_group("FOOD_MOVEMENT");
     auto workforce=people(gh,"R",4,"worker");
@@ -65,6 +65,85 @@ static phasegh::World fixture() {
     gh.validate();
     return gh;
 }
+static void construction_restocks_for_credit_eligible_client_without_advancing_debt() {
+    enum class Mode { cash, credit, disabled, supplied, no_supplier,
+                      price_blocked, small_quote, competing };
+    for(const auto mode:{Mode::cash,Mode::credit,Mode::disabled,Mode::supplied,
+                         Mode::no_supplier,Mode::price_blocked,Mode::small_quote,
+                         Mode::competing}) {
+        const bool cash_funded=mode==Mode::cash, presupplied=mode==Mode::supplied;
+        const bool competing=mode==Mode::competing;
+        auto gh=fixture(presupplied);
+        auto& d=gh.seed_geography().seed_core();
+        auto& core=d.seed_core();
+        core.seed_annual_bank_interest_ppm(1000);
+        core.seed_actor("CLIENT",0);core.seed_actor("SELLER",0);
+        core.seed_stock("CLIENT","R","ore",1);
+        if(mode!=Mode::no_supplier)core.seed_stock("SELLER","R","steel",competing?2:1);
+        auto& pop=core.seed_population();
+        pop.hire(std::next(pop.slices().begin())->first,2,"BUILDER","worker",10,{});
+        auto project=d.construction("NEW_FARM");
+        project.id="CREDIT_PROJECT";project.client="CLIENT";
+        project.target_site="CREDIT_FARM";project.work_required=1;
+        project.cash_price_per_work=120;
+        d.seed_construction(project);
+        if(competing) {
+            project.id="SECOND_CREDIT_PROJECT";project.target_site="OTHER_FARM";
+            d.seed_construction(project);
+        }
+        p0::Policies options;
+        options.daily_food_units_per_person=0;options.monthly_clothing_units_per_person=0;
+        options.allow_endogenous_staffing=false;
+        options.allow_endogenous_investment_credit=mode!=Mode::disabled;
+        options.allow_endogenous_input_procurement=!presupplied;
+        if(mode==Mode::small_quote)options.bank_credit_rule.max_daily_draw_to_revenue_ppm=100'000;
+        p0::DailyGame opening(daily::World::adopt(std::move(gh),7),options);
+        phasegh::World::Plan start;
+        start[7].push_back([cash_funded](phasegh::Stage& h){
+            auto& c=h.phase_c();
+            c.trade("CLIENT","A","R","ore",1,100);
+            if(cash_funded)c.pay("A","CLIENT",20);
+            c.pay("A","BUILDER",40);
+        });
+        opening.advance_day(start);
+        options.investments={{"CREDIT_PROJECT","food",0,
+                              mode==Mode::price_blocked?1000:1,1}};
+        if(competing)options.investments.push_back({"SECOND_CREDIT_PROJECT","food",0,1,1});
+        p0::DailyGame game(daily::SnapshotCodec::decode(
+            daily::SnapshotCodec::encode(opening.world())),options);
+        const auto paid=[](const p0::DailyGame& g) {
+            return g.world().engine().base().core().construction("CREDIT_PROJECT").paid_work;
+        };
+        const auto quote=c(game).assess_investment_credit("CLIENT",options.bank_credit_rule);
+        require_test((quote.firm_available>=20)==(mode!=Mode::small_quote),
+                     "the fixture must verify the real bank's loan limit");
+        const bool restocks=cash_funded||mode==Mode::credit||competing;
+        game.advance_day();
+        require_test(c(game).stock("BUILDER","R","steel")==
+                         (restocks||presupplied?1:0) &&
+                     c(game).cash("SELLER")== (restocks?10:0) &&
+                     c(game).outstanding_loan("CLIENT")== (presupplied?20:0) &&
+                     paid(game)==(presupplied?1:0),
+                     "restock must buy only real material without borrowing or building in advance");
+        p0::DailyGame replay(daily::SnapshotCodec::decode(
+            daily::SnapshotCodec::encode(game.world())),options);
+        game.advance_day();replay.advance_day();
+        require_test(paid(game)==(restocks||presupplied?1:0) &&
+                     c(game).outstanding_loan("CLIENT")==
+                         (mode==Mode::credit||competing||presupplied?20:0) &&
+                     c(game).financial().balanced() &&
+                     daily::SnapshotCodec::encode(game.world())==
+                         daily::SnapshotCodec::encode(replay.world()),
+                     "actual construction draws only its shortfall and replays");
+        if(competing)
+            require_test(game.world().engine().base().core().construction(
+                              "SECOND_CREDIT_PROJECT").paid_work==0 &&
+                         c(game).cash("SELLER")==10 &&
+                         c(game).stock("SELLER","R","steel")==1,
+                         "the same credit quote cannot support both contractor purchases");
+    }
+}
+
 static void fitting_purchase_requires_wages_and_consumes_real_stock() {
     const auto scenario=[](phasec::Money wage_per_day) {
         phasegh::World gh(24000);
@@ -4458,6 +4537,7 @@ int main(){
         autonomous_daily_bank_debt_service_and_liquidity_floor();
         native_cg_credit_service_keeps_trade_facility_in_sync();
         insolvent_bank_keeps_pop_deposits_and_stops_new_investment_credit();
+    construction_restocks_for_credit_eligible_client_without_advancing_debt();
         std::cout<<"P0 daily grand strategy: bounded integration scenarios PASS\n";
         return 0;
     }catch(const std::exception& e) {

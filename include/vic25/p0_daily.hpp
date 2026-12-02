@@ -4759,19 +4759,28 @@ public:
         // Refill at most one upcoming work unit per eligible ordinary project.
         // This runs after existing Stage7 shoppers and uses the same local
         // settlement. Today's construction already consumed its Stage1 holds.
-        if(decisions.allow_endogenous_input_procurement&&!decisions.investments.empty())
+        if(decisions.allow_endogenous_input_procurement&&!decisions.investments.empty()) {
+            std::set<std::string> public_projects;
+            for(const auto& [id,build]:active_public_builds) {
+                (void)build;
+                public_projects.insert(id);
+            }
             plan[7].push_back([orders=decisions.investments,autonomous_projects,
-                               ordinary_construction,active_construction]
+                               ordinary_construction,active_construction,
+                               public_projects=std::move(public_projects),
+                               bank_credit=decisions.allow_endogenous_investment_credit?
+                                   std::optional{decisions.bank_credit_rule}:std::nullopt]
                               (phasegh::Stage& gh){
                 auto& c=gh.phase_c();
                 const auto& projects=gh.phase_d().state().constructions;
                 struct NextWork {
                     const phased::ConstructionProject* project;
                     Money reserve;
-                    bool stocked{};
+                    bool assigned{};
                 };
                 std::vector<NextWork> eligible;
-                std::map<std::string,Money> invoices,keep_cash;
+                std::map<std::string,Money> invoices,keep_cash,credit_used;
+                Money bank_used=0;
                 std::map<std::string,People> staff;
                 using MaterialKey=std::tuple<std::string,std::string,std::string>;
                 std::map<MaterialKey,Quantity> assigned;
@@ -4792,13 +4801,16 @@ public:
                     if(trait<=-1'000'000)continue;
                     eligible.push_back({&p,order.reserve_cash});
                 }
+                const auto can_staff=[&](const NextWork& work) {
+                    const auto& p=*work.project;
+                    return c.phase_d_workforce(p.contractor)-staff[p.contractor]>=
+                           p.workers_per_work;
+                };
                 const auto can_fund=[&](const NextWork& work) {
                     const auto& p=*work.project;
                     const Money reserve=std::max(keep_cash[p.client],work.reserve);
                     const Money free=c.phase_d_cash_available(p.client)-invoices[p.client];
-                    return c.phase_d_workforce(p.contractor)-staff[p.contractor]>=
-                               p.workers_per_work &&
-                           free>=reserve && free-reserve>=p.cash_price_per_work;
+                    return free>=reserve && free-reserve>=p.cash_price_per_work;
                 };
                 const auto assign=[&](const NextWork& work,const MaterialKey& key,Quantity target) {
                     const auto& p=*work.project;
@@ -4812,35 +4824,39 @@ public:
                 // A missing, unfillable order cannot claim labor or cash.
                 for(auto& work:eligible) {
                     const auto& p=*work.project;
-                    if(!can_fund(work))continue;
+                    if(!can_staff(work)||!can_fund(work))continue;
                     const auto key=MaterialKey{p.contractor,p.region,p.material_good};
                     const auto target=phaseb::add_checked(assigned[key],p.material_per_work);
                     if(local_material_shortfall(c,p.contractor,p.region,p.material_good,target)>0)
                         continue;
                     assign(work,key,target);
-                    work.stocked=true;
+                    work.assigned=true;
                 }
                 std::optional<phasec::IntegratedWorld::MarketSellerIndex> sellers;
-                for(const auto& work:eligible) {
-                    if(work.stocked||!can_fund(work))continue;
+                const auto restock=[&](NextWork& work,bool quote_credit) {
+                    if(work.assigned||!can_staff(work)||
+                       can_fund(work)==quote_credit)return;
                     const auto& p=*work.project;
-                    if(!c.has_market(p.region,p.material_good))continue;
+                    if(!c.has_market(p.region,p.material_good))return;
                     const auto key=MaterialKey{p.contractor,p.region,p.material_good};
                     const auto target=phaseb::add_checked(assigned[key],p.material_per_work);
                     const auto shortage=local_material_shortfall(
                         c,p.contractor,p.region,p.material_good,target);
                     if(shortage==0) {
-                        assign(work,key,target);
-                        continue;
+                        if(!quote_credit) {
+                            assign(work,key,target);
+                            work.assigned=true;
+                        }
+                        return;
                     }
                     const Money free=c.phase_d_cash_available(p.contractor)-
                                      invoices[p.contractor];
                     const Money held=keep_cash[p.contractor];
                     const Money price=c.market(p.region,p.material_good).price;
-                    if(free<held||price<=0||shortage>(free-held)/price)continue;
+                    if(free<held||price<=0||shortage>(free-held)/price)return;
                     if(!sellers)sellers=c.market_seller_index();
                     const auto source=sellers->find({p.region,p.material_good});
-                    if(source==sellers->end())continue;
+                    if(source==sellers->end())return;
                     Quantity needed=shortage;
                     std::vector<std::string> suppliers;
                     for(const auto& seller:source->second) {
@@ -4856,12 +4872,46 @@ public:
                         needed-=std::min(needed,present);
                         suppliers.push_back(seller);
                     }
-                    if(needed>0)continue;
+                    if(needed>0)return;
+                    Money estimated=0,additional=0;
+                    if(quote_credit) {
+                        const auto& country=c.sovereignty(p.region);
+                        if(!bank_credit||public_projects.contains(p.id)||
+                           c.has_government(p.client)||
+                           (c.has_country_treasury(country)&&
+                            p.client==c.country_treasury(country))||
+                           std::any_of(gh.commerce().credit.begin(),gh.commerce().credit.end(),
+                               [&](const auto& row) {
+                                   const auto& line=row.second;
+                                   return line.active&&line.borrower==p.client&&line.drawn>0;
+                               }))return;
+                        const Money reserve=std::max(keep_cash[p.client],work.reserve);
+                        const Money limit=std::numeric_limits<Money>::max();
+                        if(limit-reserve<invoices[p.client]||
+                           limit-reserve-invoices[p.client]<p.cash_price_per_work)return;
+                        const Money need=reserve+invoices[p.client]+p.cash_price_per_work;
+                        estimated=need-c.phase_d_cash_available(p.client);
+                        additional=std::max<Money>(0,estimated-credit_used[p.client]);
+                        const auto quote=c.assess_investment_credit(p.client,*bank_credit);
+                        if(estimated>quote.firm_available||bank_used>quote.bank_available||
+                           additional>quote.bank_available-bank_used)return;
+                    }
                     if(c.clear_household_market(p.contractor,p.region,p.material_good,
-                                                shortage,suppliers)==shortage)
+                                                shortage,suppliers)==shortage) {
                         assign(work,key,target);
-                }
+                        work.assigned=true;
+                        if(quote_credit) {
+                            // A forecast only, not a reservation or loan in the bank.
+                            // Stage 1 still rechecks all conditions before issuing debt.
+                            credit_used[p.client]=std::max(credit_used[p.client],estimated);
+                            bank_used+=additional;
+                        }
+                    }
+                };
+                for(auto& work:eligible)restock(work,false);
+                if(bank_credit)for(auto& work:eligible)restock(work,true);
             });
+        }
         if(migration_week) {
             const auto next=daily::from_day_index(world_.day_index()+1);
             plan[10].push_back([markets=decisions.job_migration_markets,
