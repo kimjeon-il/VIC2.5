@@ -242,13 +242,15 @@ inline std::optional<PathQuote> quote_daily_freight_path(
             const bool due_now=day_of_month<=0 || node==from;
             // A paid hop settled at booking cannot bill its own buyer.
             // Native later hops settle separately at their actual hub.
-            if(due_now&&departure_payer&&edge.carrier==*departure_payer&&
-               edge.freight_per_unit>0)continue;
+            const bool self_haul=departure_payer&&edge.carrier==*departure_payer;
+            if(due_now&&self_haul&&edge.freight_per_unit>0)continue;
             if(!edge.enabled||(due_now&&used>=ceiling))continue;
             require(edge.from==node && used>=0,
                     "G_ERR_LOGISTICS_INDEX_CORRUPT");
             if(due_now&&ceiling-used<minimum_due_capacity)continue;
-            const Money next_cost=phaseb::add_checked(cost,edge.freight_per_unit);
+            // Native hub dispatch does not transfer cash from buyer to itself.
+            const Money payable_freight=self_haul?0:edge.freight_per_unit;
+            const Money next_cost=phaseb::add_checked(cost,payable_freight);
             const Month next_travel=phaseb::add_checked(travel,
                 day_of_month>0&&actual_days>0?
                     static_cast<Month>(actual_days):edge.transit_months);
