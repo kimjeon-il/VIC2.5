@@ -2395,43 +2395,7 @@ public:
             plan[1].push_back([office](phasegh::Stage& gh) {
                 gh.register_daily_merchant(office);
             });
-        // Only an existing unfinished construction plan creates demand
-        // for endogenous enterprise credit. C controls bank leverage, actual
-        // receipts/margins and debtor exposure with one canonical ledger.
-        if(decisions.allow_endogenous_investment_credit)
-            plan[1].push_back([rule=decisions.bank_credit_rule](
-                              phasegh::Stage& gh) {
-                auto& c=gh.phase_c();
-                std::map<std::string,Money> obligations;
-                for(const auto& [id,p]:gh.phase_d().state().constructions) {
-                    (void)id;
-                    if(p.ready||p.commissioned||
-                       p.paid_work>=p.work_required||
-                       !c.has_actor(p.client)||c.firm_bankrupt(p.client)||
-                       c.has_government(p.client))continue;
-                    const Money due=times(
-                        p.work_required-p.paid_work,p.cash_price_per_work);
-                    obligations[p.client]=phaseb::add_checked(
-                        obligations[p.client],due);
-                }
-                for(const auto& [firm,due]:obligations) {
-                    if(c.firm_bankrupt(firm)||due<=0)continue;
-                    // G trade-credit drawn shares C's actual loan principal;
-                    // do not offer a second unrelated unsecured facility.
-                    bool pledged=false;
-                    for(const auto& [id,line]:gh.commerce().credit) {
-                        (void)id;
-                        if(line.active&&line.borrower==firm&&line.drawn>0){
-                            pledged=true;break;
-                        }
-                    }
-                    if(pledged)continue;
-                    const auto finance=c.firm_finance(firm);
-                    if(finance.available_cash>=due)continue;
-                    (void)c.lend_investment_credit(
-                        firm,due-finance.available_cash,rule);
-                }
-            });
+        // Unsecured construction credit is quoted below only for work that can proceed.
         // Only private construction orders use household investment efficiency.
         // Share titles and effective regional laws are unchanged by planning
         // another order in this Stage1, so reuse the owner/jurisdiction quote.
@@ -2484,6 +2448,8 @@ public:
             plan[1].push_back([investment,work,generated,investment_rates,
                 construction_population,construction_staff,active_construction,ordinary,
                 invoice_work_limit,today=world_.day_index(),
+                bank_credit=decisions.allow_endogenous_investment_credit&&!public_funded?
+                    std::optional{decisions.bank_credit_rule}:std::nullopt,
                 collateral_credit=decisions.allow_collateralized_enterprise_credit&&!public_funded]
                 (phasegh::Stage& gh){
                 const auto& domain=gh.phase_d().state();
@@ -2584,8 +2550,28 @@ public:
                         p.client==p.contractor?p.material_per_work:0);
                     free=c.phase_d_cash_available(p.client);
                 }
-                if(free<=investment.reserve_cash)return;
-                const Quantity affordable=(free-investment.reserve_cash)/p.cash_price_per_work;
+                // Quote unsecured credit only for an active, materially backed
+                // work order. Do not draw against the rest of its blueprint.
+                Money credit=0;
+                if(bank_credit&&privately_funded&&!c.has_government(p.client)&&
+                   !c.firm_bankrupt(p.client)&&!c.firm_bankrupt(p.contractor)&&
+                   (!p.permit_required||p.permit_valid)&&
+                   std::none_of(gh.commerce().credit.begin(),gh.commerce().credit.end(),
+                       [&](const auto& row) {
+                           const auto& line=row.second;
+                           return line.active&&line.borrower==p.client&&line.drawn>0;
+                       })) {
+                    const Money without_credit=free>investment.reserve_cash?
+                        (free-investment.reserve_cash)/p.cash_price_per_work:0;
+                    if(without_credit<std::min({work_budget,
+                          p.work_required-p.accepted_work,materials,
+                          static_cast<Quantity>(staff/p.workers_per_work),
+                          invoice_work_limit}))
+                        credit=c.assess_investment_credit(p.client,*bank_credit).firm_available;
+                }
+                const Money funds=free+std::min(credit,std::numeric_limits<Money>::max()-free);
+                if(funds<=investment.reserve_cash)return;
+                const Quantity affordable=(funds-investment.reserve_cash)/p.cash_price_per_work;
                 Quantity n=std::min({work_budget,
                      p.work_required-p.accepted_work,materials,
                      static_cast<Quantity>(staff/p.workers_per_work),affordable});
@@ -2619,6 +2605,12 @@ public:
                 // paid invoice above the ceiling. Each treasury has one offer.
                 n=std::min(n,invoice_work_limit);
                 if(n<=0)return;
+                const Money outlay=investment.reserve_cash+times(n,p.cash_price_per_work);
+                if(outlay>free) {
+                    const Money needed=outlay-free;
+                    if(!bank_credit||c.lend_investment_credit(p.client,needed,*bank_credit)!=needed)
+                        throw std::logic_error("construction loan quote changed before work");
+                }
                 gh.phase_d().plan_work(investment.construction_project,n,ordinary);
                 if(ordinary)(*construction_staff)[p.contractor]+=times(n,p.workers_per_work);
                 *work=n;
