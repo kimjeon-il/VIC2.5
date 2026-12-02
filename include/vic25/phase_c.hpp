@@ -5127,23 +5127,9 @@ public:
             } else return base;
             return apply_rate_factor(base,factor);
         };
-        const auto report=phaseb::Engine{demographic_rules_}.advance_day(
+        (void)phaseb::Engine{demographic_rules_}.advance_day(
             people_,day,days_in_month,std::move(adjustment));
         sync_service_transitions(before);
-        if(report.migrants>0) {
-            // Arrival creates a local household profile. Make it eligible
-            // for normal payroll and purchases, but never copy old savings
-            // or modify an existing destination wallet.
-            const auto& log=people_.events();
-            for(std::size_t i=before;i<log.size();++i) {
-                const auto& move=log[i];
-                if(move.kind!=phaseb::EventKind::migration||
-                   !people_.has_slice(move.to))continue;
-                const auto wallet="HH:"+std::to_string(
-                    people_.slice(move.to).key.household);
-                if(!actors_.contains(wallet))register_financial_actor(wallet);
-            }
-        }
         events_.push_back("daily-auto-demography");
     }
     // Apply monthly policy expirations, inventories, tax/strike/clinic

@@ -301,6 +301,8 @@ static void migrant_household_can_be_hired_and_buy_food(bool existing_wallet) {
     check(arrival&&core.people().slice(arrival).count==1 &&
           core.people().population()==100 && core.cash(origin_wallet)==17,
           "one worker should arrive without creating people or moving savings");
+    check(core.has_actor(target_wallet)==existing_wallet,
+          "an arrival with no paid work must not create a wallet");
     game.advance_day();replay.advance_day();
     const auto* job=core.people().job(arrival);
     check(job&&job->employer=="GROWER"&&job->count==1,

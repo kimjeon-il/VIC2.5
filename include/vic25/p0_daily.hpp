@@ -71,7 +71,7 @@ struct Staffing {
     std::string employer,region;
     People wanted{};
     Money monthly_wage{};
-    bool require_payroll_wallet{}; // autonomous only; old explicit jobs unchanged
+    bool require_wallet_for_activation{}; // only for the working-adult-ratio trait
 };
 struct Manufacturer {
     std::string recipe;
@@ -968,6 +968,7 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p) {
     if(need<=0)return;
     // This is not population creation. Only an eligible, truly uncontracted
     // regional slice can be hired; no cross-firm job overwrite.
+    // An earned wage claim opens any missing household wallet in Stage 5.
     for(const auto& [id,s]:c.people().slices()) {
         if(need<=0)break;
         const auto& demo=c.people().demographic(s.key.demographic);
@@ -976,8 +977,6 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p) {
         if(current_job && (current_job->employer!=p.employer ||
            current_job->occupation!="worker" ||
            current_job->wage_per_month!=p.monthly_wage))continue;
-        if(p.require_payroll_wallet &&
-           !c.has_actor("HH:"+std::to_string(s.key.household)))continue;
         const auto& econ=c.people().economic(s.key.economic);
         if(econ.profession!="worker"&&econ.profession!="unskilled_worker")continue;
         if(!c.people().eligible_for(id,phaseb::JobRequirements{}))continue;
@@ -997,7 +996,7 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p) {
     for(const auto& [id,row]:c.people().slices()) {
         if(c.people().demographic(row.key.demographic).region!=p.region)
             continue;
-        if(p.require_payroll_wallet &&
+        if(p.require_wallet_for_activation &&
            !c.has_actor("HH:"+std::to_string(row.key.household)))continue;
         if(c.people().economic(row.key.economic).livelihood=="inactive")
             inactive.push_back(id);
