@@ -2628,6 +2628,86 @@ static void national_heritage_amendments_change_real_pop_wages() {
     }
 }
 
+static void opt_in_market_migration_uses_shared_free_slots() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    auto& seed=geo.seed_core().seed_core();
+    const std::array<std::string,7> regions{"HOME","OTHER","MID","TOP","CLOSED","OUT","SMALL"};
+    for(std::size_t i=0;i<regions.size();++i) {
+        const std::string nation=i==4?"B":"A";
+        geo.seed_province(i+1,regions[i],nation);
+        geo.seed_unit(i+1,nation,nation+"-"+regions[i]);
+        geo.seed_assignment(i+1,i+1);
+    }
+    seed.seed_actor("A",100);
+    seed.seed_actor("B",100);
+    seed.seed_actor("EMP",100);
+    seed.seed_government("B","HEAD_B","PM_B",5,3);
+    seed.seed_p1_constitution("B",{P1GovernancePrinciple::monarchy,
+        P1PowerDistribution::autocracy,P1LegislatureKind::none,"fixture"});
+    law(seed,"B","migration","closed_borders");
+    auto& p=seed.seed_population();
+    const auto add=[&](const std::string& region,const std::string& profession,People count) {
+        const auto h=p.household_profile({region,profession,"shared",123});
+        const auto e=p.economic_profile({region,profession,"wage","employee",p.default_education()});
+        const auto d=p.demographic_profile({region,23640,phaseb::Sex::male,
+            "culture","faith","citizen","free",p.default_health(),phaseb::Service::civilian});
+        seed.seed_actor("HH:"+std::to_string(h),17);
+        return p.seed_population(d,e,h,count);
+    };
+    const auto home=add("HOME","worker",7);
+    const auto other=add("OTHER","unskilled_worker",5);
+    const auto middle=add("MID","worker",1);
+    const auto below=add("SMALL","worker",19'999);
+    (void)add("HOME","clerk",19'993);
+    (void)add("OTHER","clerk",19'995);
+    (void)add("MID","clerk",19'999);
+    auto w=daily::World::adopt(std::move(gh),19);
+    auto copy=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(w));
+    phasegh::World::Plan ordinary;
+    ordinary[2].push_back([=](phasegh::Stage& stage) {
+        stage.phase_c().hire(home,6,"EMP",31);
+    });
+    w.advance_day(ordinary);
+    copy.advance_day(ordinary);
+    check(view(w).people().employed(home)==6,"fixture did not hire existing workers");
+    check(view(w).people().events().empty() ||
+          std::none_of(view(w).people().events().begin(),view(w).people().events().end(),
+            [](const auto& e){return e.kind==phaseb::EventKind::migration;}),
+          "ordinary campaigns must not enable pilot migration");
+    const auto initial=view(w).people().population();
+    phasegh::World::Plan plan;
+    plan[10].push_back([](phasegh::Stage& stage) {
+        stage.phase_c().apply_market_job_migration({
+            {"HOME",{"shared",2000,0}},{"OTHER",{"shared",2000,0}},
+            {"MID",{"shared",6000,10}},{"TOP",{"shared",8000,3}},
+            {"CLOSED",{"shared",9500,50}},{"OUT",{"elsewhere",9900,50}},
+            {"SMALL",{"shared",0,0}}
+        },500);
+    });
+    w.advance_day(plan); copy.advance_day(plan);
+    const auto& c=view(w);
+    std::map<Id,People> sent;
+    std::map<std::string,People> arrivals;
+    for(const auto& event:c.people().events()) {
+        if(event.kind!=phaseb::EventKind::migration)continue;
+        const auto& person=c.people().slice(event.to);
+        const auto& dest=c.people().demographic(person.key.demographic);
+        sent[event.from]+=event.count;
+        arrivals[dest.region]+=event.count;
+        check(!c.has_actor("HH:"+std::to_string(person.key.household)),
+              "arrival created money before a real wage claim");
+    }
+    check(arrivals==std::map<std::string,People>{{"MID",4},{"TOP",3}},
+          "shared receiving slots, legal fallback or separate markets are wrong");
+    check(sent==std::map<Id,People>{{home,1},{other,5},{middle,1}}&&!sent.contains(below),
+          "jobs, profession, origin threshold or cascading arrivals were not protected");
+    check(c.people().employed(home)==6&&c.people().population()==initial&&c.financial().balanced(),
+          "pilot did not conserve original contracts, population or money ledger");
+    check(daily::SnapshotCodec::encode(w)==daily::SnapshotCodec::encode(copy),
+          "market movement did not replay exactly with identical observations");
+}
+
 int main(){
     try{
         ordinary_police_do_not_receive_home_affairs_operating_discounts();
@@ -2644,6 +2724,7 @@ int main(){
         canonical_citizenship_homeland_allows_actual_border_movement();
         national_heritage_amendments_change_real_pop_wages();
         physical_migration_and_law_block();
+        opt_in_market_migration_uses_shared_free_slots();
         daily_migration_checks_receiving_law_without_an_origin_government();
         effective_receiving_law_opens_actual_daily_migration();
         land_reform_restricts_only_peasant_internal_migration();

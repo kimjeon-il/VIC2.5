@@ -4297,6 +4297,81 @@ static void blocked_automatic_army_rear_cargo_does_not_abort_a_day() {
 }
 
 
+static void weekly_market_migration_uses_observed_food_and_funded_local_jobs(bool enabled,bool other_market,bool incumbent_local,int cash,int ore) {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.set_dataset("migration-pilot-probe");
+    geo.seed_province(1,"HOME","A");geo.seed_province(2,"DEST","A");
+    geo.seed_unit(10,"A","ROOT");geo.seed_assignment(1,10);geo.seed_assignment(2,10);
+    auto& d=geo.seed_core(); auto& c=d.seed_core();
+    c.seed_actor("A",0);c.seed_government("A","HEAD","PRIME",5,3);
+    c.seed_actor("WORKS",cash);
+    auto& p=c.seed_population();
+    const auto add=[&](const char* region,const char* job,People n,int food) {
+        const auto h=p.household_profile({region,job,"shared",1});
+        const auto owner="HH:"+std::to_string(h);
+        c.seed_actor(owner,0);
+        if(food)c.seed_stock(owner,region,"food",food);
+        const auto e=p.economic_profile({region,job,"wage","employee",p.default_education()});
+        const auto dm=p.demographic_profile({region,23700,phaseb::Sex::female,
+            "culture","faith","citizen","free",p.default_health(),phaseb::Service::civilian});
+        return p.seed_population(dm,e,h,n);
+    };
+    const auto workers=add("HOME","worker",20'000,0);
+    (void)add("DEST","clerk",3,100);
+    const auto incumbent=incumbent_local?add("DEST","worker",1,100):workers;
+    p.hire(incumbent,1,"WORKS","worker",31,{});
+    c.seed_market("HOME","food",1,1,1,0);
+    c.seed_market("DEST","food",1,1,1,0);
+    c.seed_market("DEST","ore",1,1,1,0);
+    c.seed_market("DEST","fixture-widgets",99,99,99,10);
+    c.seed_production_facility("PLANT","WORKS","DEST",31);
+    phased::IndustryRecipe recipe;
+    recipe.id="RECIPE";recipe.site="PLANT";recipe.inputs={{"ore",1}};
+    recipe.outputs={{"fixture-widgets",2}};
+    recipe.workers_per_batch=recipe.capacity_per_batch=1;
+    d.seed_recipe(recipe);
+    c.seed_stock("WORKS","DEST","ore",ore);
+    p0::Policies options;
+    options.monthly_clothing_units_per_person=0;
+    options.daily_food_units_per_person=1;
+    if(enabled) options.job_migration_markets={{"HOME","M"},{"DEST",other_market?"OTHER":"M"}};
+    p0::DailyGame game(daily::World::adopt(std::move(gh),8),options);
+    const bool should_move=enabled&&!other_market&&!incumbent_local&&cash>=5&&ore>=4;
+    std::optional<p0::DailyGame> replay;
+    phaseb::Id arrived{};
+    for(int day=0;day<3;++day) {
+        if(day==2)replay.emplace(daily::SnapshotCodec::decode(
+            daily::SnapshotCodec::encode(game.world())),options);
+        const auto report=game.advance_day();
+        require_test(report.regional_staple_food.at("HOME").fulfilled==0,"origin must have observed shortfall");
+        const auto& live=game.world().engine().base().core().core();
+        People moved=0;
+        for(const auto& entry: live.people().events())
+            if(entry.kind==phaseb::EventKind::migration){
+                moved+=entry.count;
+                arrived=entry.to;
+            }
+        require_test(moved==(day==2&&should_move?1:0),"weekly job migration ignored actual economic conditions");
+        require_test(live.people().employed(incumbent)==1,"active job must not move");
+        if(replay)replay->advance_day();
+        if(day==2&&should_move)
+            require_test(live.stock("WORKS","DEST","fixture-widgets")==6,"factory must be producing before it is a destination");
+    }
+    if(should_move) {
+        const auto& before=game.world().engine().base().core().core();
+        const auto wallet="HH:"+std::to_string(before.people().slice(arrived).key.household);
+        require_test(!before.has_actor(wallet),"arrival must not mint a wallet");
+        game.advance_day();
+        replay->advance_day();
+        const auto& after=game.world().engine().base().core().core();
+        require_test(after.people().employed(arrived)==1&&after.has_actor(wallet)&&
+                     after.financial().balance(wallet+":wage_receivable")==0&&
+                     after.financial().balance(wallet+":revenue")==-1,"arrived worker must claim the real funded job and wage");
+    }
+    require_test(daily::SnapshotCodec::encode(game.world())==
+                 daily::SnapshotCodec::encode(replay->world()),"weekly market migration must replay");
+}
 int main(){
     try{
         fitting_purchase_requires_wages_and_consumes_real_stock();
@@ -4334,6 +4409,12 @@ int main(){
         autonomous_staffing_shares_an_employers_cash();
         autonomous_staffing_funds_the_exact_expanded_cohort_wage();
         actual_daily_staple_coverage_uses_household_settlement();
+        weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,false,false,10,8);
+        weekly_market_migration_uses_observed_food_and_funded_local_jobs(false,false,false,10,8);
+        weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,true,false,10,8);
+        weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,false,true,10,8);
+        weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,false,false,4,8);
+        weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,false,false,10,3);
         native_autonomous_extraction_physical_flow();
         domestic_quarry_hires_and_supplies_paid_glassworks();
         native_autonomous_funded_research_and_day_lab_limit(true);

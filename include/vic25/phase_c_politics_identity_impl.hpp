@@ -287,6 +287,80 @@ inline bool IntegratedWorld::p2_migration_permitted(
     }
     return true;
 }
+inline void IntegratedWorld::apply_market_job_migration(
+        std::map<std::string,MarketJobMigrationRegion> observations,
+        int min_staple_gain_bp) {
+    require_stage({10});
+    ensure(min_staple_gain_bp>0&&min_staple_gain_bp<=10'000,
+           "invalid migration staple coverage improvement");
+    // This is the ordinary job-and-food pilot, not mass migration or a
+    // replacement for the original game's living standard calculation.
+    std::map<std::string,std::vector<std::string>> destinations;
+    for(const auto& [region,row]:observations) {
+        ensure(!row.market.empty()&&sovereignty_.contains(region)&&row.open_jobs>=0&&
+               (!row.staple_coverage_bp||
+                (*row.staple_coverage_bp>=0&&*row.staple_coverage_bp<=10'000)),
+               "invalid observed market migration region");
+        if(row.staple_coverage_bp&&row.open_jobs>0)destinations[row.market].push_back(region);
+    }
+    if(destinations.empty())return;
+    for(auto& [market,regions]:destinations) {
+        (void)market;
+        // The incoming map is already in stable region order for ties.
+        std::stable_sort(regions.begin(),regions.end(),[&](const auto& a,const auto& b) {
+            return observations.at(a).staple_coverage_bp>observations.at(b).staple_coverage_bp;
+        });
+    }
+    std::map<std::string,People> outflow;
+    struct Candidate { Id slice; People unemployed; int coverage; };
+    std::vector<Candidate> starting_population;
+    for(const auto& [id,row]:people_.slices()) {
+        const auto& dem=people_.demographic(row.key.demographic);
+        const auto origin=observations.find(dem.region);
+        if(origin==observations.end()||!origin->second.staple_coverage_bp||
+           !destinations.contains(origin->second.market))continue;
+        auto& population=outflow[dem.region];
+        population=phaseb::add_checked(population,row.count);
+        const auto unemployed=row.count-people_.employed(id);
+        const auto& profession=people_.economic(row.key.economic).profession;
+        if(unemployed>0&&(profession=="worker"||profession=="unskilled_worker")&&
+           people_.household(row.key.household).region==dem.region&&
+           people_.eligible_for(id,phaseb::JobRequirements{}))
+            starting_population.push_back({id,unemployed,*origin->second.staple_coverage_bp});
+    }
+    for(auto& [region,total]:outflow) {
+        (void)region;
+        // Caller runs this settlement at most weekly. These two bounds
+        // alone are not the full vanilla migration formula.
+        total=total>=20'000?total/200:0;
+    }
+    // An arrival can merge into a pre-existing slice. Processing higher
+    // coverage first ensures arrivals never move again during this pass.
+    std::stable_sort(starting_population.begin(),starting_population.end(),
+        [](const auto& a,const auto& b) {return a.coverage>b.coverage;});
+    for(const auto& starting:starting_population) {
+        const auto& row=people_.slice(starting.slice);
+        const auto origin=people_.demographic(row.key.demographic).region;
+        auto& budget=outflow.at(origin);
+        People remaining=starting.unemployed;
+        for(const auto& target:destinations.at(observations.at(origin).market)) {
+            if(budget<=0||remaining<=0)break;
+            auto& receiving=observations.at(target);
+            if(*receiving.staple_coverage_bp-starting.coverage<min_staple_gain_bp)break;
+            if(receiving.open_jobs<=0||!p2_migration_permitted(starting.slice,target))continue;
+            const auto count=std::min({budget,remaining,receiving.open_jobs});
+            auto hh=people_.household(people_.slice(starting.slice).key.household);
+            hh.region=target;
+            hh.household_count_estimate=0;
+            const auto away=people_.household_profile(hh);
+            (void)people_.migrate(starting.slice,count,target,away,0);
+            budget-=count;
+            remaining-=count;
+            receiving.open_jobs-=count;
+        }
+    }
+}
+
 // Emancipation is an actual Phase B legal-status transition on a single
 // staged day, not an abstract POP bonus. Membership/personal identity
 // references follow the same people and money/asset ownership is unchanged.

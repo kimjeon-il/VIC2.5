@@ -185,6 +185,7 @@ struct ScenarioSettings {
     std::optional<history_start::FreightWorks> freight;
     phasec::Money daily_cap{};
     history_start::FoodOwnerReserves food_owners;
+    history_start::JobMigrationMarkets job_markets;
     bool operator==(const ScenarioSettings&) const = default;
 };
 struct Opened {
@@ -194,13 +195,15 @@ struct Opened {
 };
 inline Opened open(const std::filesystem::path& path) {
     ScenarioSettings works;
-    auto world=history_start::open(path,&works.freight,&works.food_owners);
+    auto world=history_start::open(path,&works.freight,&works.food_owners,&works.job_markets);
     return {std::move(world),{},std::move(works)};
 }
 
 inline constexpr std::string_view magic="VIC25-HISTORY-PLAY-1\n";
 inline constexpr std::string_view works_magic="VIC25-HISTORY-PLAY-2\n";
 inline constexpr std::string_view scenario_magic="VIC25-HISTORY-PLAY-3\n";
+inline constexpr std::string_view job_market_magic="VIC25-HISTORY-PLAY-4\n";
+inline constexpr std::size_t max_job_market_row_bytes=85;
 inline constexpr std::size_t max_owner_row_bytes=32;
 inline constexpr std::uint64_t max_snapshot=850'000'000;
 
@@ -214,6 +217,11 @@ inline void validate(const Opened& state) {
     }
     const auto& geo=state.world.engine().base();
     const auto& core=geo.core().core();
+    if(state.works.job_markets.size()>history_start::max_job_migration_markets)
+        throw std::invalid_argument("too many historical job markets");
+    for(const auto& [id,market]:state.works.job_markets)
+        if(!geo.spatial().provinces.contains(id)||!history_start::identifier(market))
+            throw std::invalid_argument("invalid historical job market binding");
     if(state.works.food_owners.size()>history_start::max_food_owners)
         throw std::invalid_argument("too many historical food owners");
     for(const auto& [id,reserve]:state.works.food_owners) {
@@ -242,9 +250,11 @@ inline std::string encode(const daily::World& world,std::string_view selected,
                           const ScenarioSettings& works={}) {
     auto snapshot=daily::SnapshotCodec::encode(world);
     if(snapshot.size()>max_snapshot)throw std::invalid_argument("historical checkpoint exceeds save limit");
-    const bool with_owners=!works.food_owners.empty();
+    const bool with_jobs=!works.job_markets.empty();
+    const bool with_owners=with_jobs||!works.food_owners.empty();
     if(selected.empty()&&!works.freight&&!with_owners)return snapshot;
-    std::string bytes(with_owners?scenario_magic:works.freight?works_magic:magic);
+    std::string bytes(with_jobs?job_market_magic:with_owners?scenario_magic:
+                      works.freight?works_magic:magic);
     bytes+=selected;
     bytes+='\n';
     if(with_owners)bytes+=works.freight?"1\n":"0\n";
@@ -260,6 +270,11 @@ inline std::string encode(const daily::World& world,std::string_view selected,
         for(const auto& [id,reserve]:works.food_owners)
             bytes+=std::to_string(id)+' '+std::to_string(reserve)+'\n';
     }
+    if(with_jobs) {
+        bytes+=std::to_string(works.job_markets.size())+'\n';
+        for(const auto& [id,market]:works.job_markets)
+            bytes+=std::to_string(id)+' '+market+'\n';
+    }
     bytes+=snapshot;
     std::ostringstream trailer(std::ios::binary|std::ios::out);
     phasec::persistence_detail::BinaryWriter writer{trailer};
@@ -274,7 +289,8 @@ inline Opened load(const std::filesystem::path& path) {
         throw std::invalid_argument("historical checkpoint must use a regular file");
     const auto size=fs::file_size(path);
     if(size>max_snapshot+scenario_magic.size()+64+1+2+257+17+5+8+
-            history_start::max_food_owners*(max_owner_row_bytes+1))
+            history_start::max_food_owners*(max_owner_row_bytes+1)+
+            5+history_start::max_job_migration_markets*(max_job_market_row_bytes+1))
         throw std::invalid_argument("historical checkpoint exceeds save limit");
     std::ifstream file(path,std::ios::binary);
     if(!file)throw std::invalid_argument("cannot open historical checkpoint");
@@ -285,9 +301,11 @@ inline Opened load(const std::filesystem::path& path) {
     std::string selected;
     ScenarioSettings works;
     bool with_works=bytes.starts_with(works_magic);
-    const bool with_owners=bytes.starts_with(scenario_magic);
+    const bool with_jobs=bytes.starts_with(job_market_magic);
+    const bool with_owners=with_jobs||bytes.starts_with(scenario_magic);
     if(with_owners||with_works||bytes.starts_with(magic)) {
-        const auto header_size=with_owners?scenario_magic.size():
+        const auto header_size=with_jobs?job_market_magic.size():
+                               with_owners?scenario_magic.size():
                                with_works?works_magic.size():magic.size();
         const auto eol=bytes.find('\n',header_size);
         if(eol==bytes.npos||eol-header_size>64||bytes.size()-eol<=9)
@@ -334,7 +352,7 @@ inline Opened load(const std::filesystem::path& path) {
             if(count_end==bytes.npos||count_end-payload>4)
                 throw std::invalid_argument("invalid historical food owner count");
             const auto count=history_start::start_value(bytes.substr(payload,count_end-payload),
-                1,history_start::max_food_owners,"invalid historical food owner count");
+                with_jobs?0:1,history_start::max_food_owners,"invalid historical food owner count");
             payload=count_end+1;
             for(std::int64_t i=0;i<count;++i) {
                 const auto end=bytes.find('\n',payload);
@@ -350,6 +368,28 @@ inline Opened load(const std::filesystem::path& path) {
                     history_start::max_food_owner_reserve,"invalid historical food owner reserve");
                 if(!works.food_owners.emplace(id,reserve).second)
                     throw std::invalid_argument("duplicate historical food owner");
+                payload=end+1;
+            }
+        }
+        if(with_jobs) {
+            const auto count_end=bytes.find('\n',payload);
+            if(count_end==bytes.npos||count_end-payload>4)
+                throw std::invalid_argument("invalid historical job market count");
+            const auto count=history_start::start_value(bytes.substr(payload,count_end-payload),
+                1,history_start::max_job_migration_markets,"invalid historical job market count");
+            payload=count_end+1;
+            for(std::int64_t i=0;i<count;++i) {
+                const auto end=bytes.find('\n',payload);
+                if(end==bytes.npos||end-payload>max_job_market_row_bytes)
+                    throw std::invalid_argument("invalid historical job market row");
+                std::istringstream row(bytes.substr(payload,end-payload));
+                row.imbue(std::locale::classic());
+                std::string id_text,market,extra;
+                if(!(row>>id_text>>market)||row>>extra||!history_start::identifier(market))
+                    throw std::invalid_argument("invalid historical job market row");
+                const auto id=history_start::positive(id_text,"invalid historical job market province");
+                if(!works.job_markets.emplace(id,market).second)
+                    throw std::invalid_argument("duplicate historical job market");
                 payload=end+1;
             }
         }

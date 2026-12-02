@@ -128,6 +128,56 @@ def history_panel(start, work, tutorial, legacy):
     assert not json.loads(corrupted.stdout.splitlines()[0])["ok"]
 
 
+def weekly_job_market_survives_a_fresh_process(work):
+    dataset = (Path(__file__).resolve().parents[1] / "data/scenarios/fictional-job-migration.txt")
+    original = dataset.read_text(encoding="ascii")
+    source = work / "job migration source.txt"
+    source.write_text(original, encoding="ascii")
+    before, after, replay = (work / name for name in
+                             ("before migration.sav", "after migration.sav", "replayed migration.sav"))
+    game = run("--panel-stdio", script=(
+        f"history-open {source}\nchoose-country BBB\nstep 2\nsave {before}\n"
+        f"step 1\nstep 1\nsave {after}\nchoose-country AAA\nquit\n"))
+    success(game)
+    opened, selected, monday, saved, received, employed, final, origin, _ = (
+        json.loads(line) for line in game.stdout.splitlines()
+    )
+    assert all(x["ok"] for x in (opened, selected, monday, saved, received, employed, final, origin))
+    def economy(reply):
+        return reply["status"]["history"]["economy"]
+    assert saved == monday and monday["status"]["date"] == "2000-01-03"
+    assert economy(monday)["people"] == 6 and economy(monday)["mill_output_this_month"] == 6
+    assert economy(received)["people"] == 7 and economy(received)["mill_output_this_month"] == 9
+    assert economy(employed)["people"] == 7 and economy(employed)["mill_output_this_month"] == 15
+    assert economy(employed)["grain_stock"] == 95 and economy(origin)["people"] == 19_999
+    assert before.read_bytes().startswith(b"VIC25-HISTORY-PLAY-4\nBBB\n")
+    source.unlink()
+    restored = run("--panel-stdio", script=f"history-load {before}\nstep 1\nstep 1\nquit\n")
+    success(restored)
+    assert list(map(json.loads, restored.stdout.splitlines()))[:3] == [monday, received, employed]
+    cli = run("--resume-history", before, script=f"step 2\nsave {replay}\nquit\n")
+    success(cli)
+    assert after.read_bytes() == replay.read_bytes()
+    for separate in (original.replace("19 SHARED", "19 SEPARATE"),
+                     original.replace("SHARED workers", "SHARED residents")):
+        source.write_text(separate, encoding="ascii")
+        closed = run("--panel-stdio", script=(
+            f"history-open {source}\nchoose-country BBB\nstep 4\nchoose-country AAA\nquit\n"))
+        success(closed)
+        replies = list(map(json.loads, closed.stdout.splitlines()))
+        assert economy(replies[2])["people"] == 6
+        assert economy(replies[2])["mill_output_this_month"] == 12
+        assert economy(replies[3])["people"] == 20_000
+    for broken, message in (
+        (original.replace("HISTORY-3", "HISTORY-2"), "job-market requires"),
+        (original + "job-market 7 SHARED workers\n", "duplicate job-market"),
+        (original.replace("job-market 7", "job-market 9"), "existing land food-start"),
+        (original.replace("SHARED residents", "SHARED peasant"), "invalid job-market record"),
+    ):
+        source.write_text(broken, encoding="ascii")
+        rejected(run("--history", source), message)
+
+
 def two_foods_share_one_need(work):
     start = work / "two foods.txt"
     scenario = (FIXTURE.replace("HISTORY-1", "HISTORY-2")
@@ -1329,6 +1379,7 @@ def main():
         success(run("--tutorial", "market-v1", script=f"save {tutorial}\nquit\n"))
         rejected(run("--resume-history", tutorial), "does not belong")
         history_panel(start, work, tutorial, saved)
+        weekly_job_market_survives_a_fresh_process(work)
         two_foods_share_one_need(work)
         owner_dividend_restores_household_purchase(work)
         private_dividend_tax_uses_the_owner_and_tax_level(work)

@@ -3140,6 +3140,16 @@ public:
         p2_acceptance_effect(const std::string& country,Id pop_slice)const;
     [[nodiscard]] bool p2_migration_permitted(
         Id pop_slice,const std::string& destination_region)const;
+    struct MarketJobMigrationRegion {
+        std::string market;
+        std::optional<int> staple_coverage_bp;
+        People open_jobs{};
+    };
+    // Observations are explicit: a shared owner, price, or trade route is
+    // not market membership. Slots represent funded, unclaimed worker jobs.
+    void apply_market_job_migration(
+        std::map<std::string,MarketJobMigrationRegion> observations,
+        int min_staple_gain_bp);
     [[nodiscard]] bool p2_citizenship_vote_allowed(
         const std::string& country,Id pop_slice)const;
     void phase_time_enforce_abolition();
