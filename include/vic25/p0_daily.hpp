@@ -71,7 +71,7 @@ struct Staffing {
     std::string employer,region;
     People wanted{};
     Money monthly_wage{};
-    bool require_wallet_for_activation{}; // only for the working-adult-ratio trait
+    bool require_payroll_wallet{}; // autonomous only; old explicit jobs unchanged
 };
 struct Manufacturer {
     std::string recipe;
@@ -953,7 +953,8 @@ inline bool positive_projected_operating_margin(Money revenue,Money inputs,
         revenue,workers,explicit_daily_wage,monthly_contract_wage,days);
 }
 
-inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p) {
+inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p,
+                           std::optional<std::set<Id>>& migrant_arrivals) {
     if(c.firm_bankrupt(p.employer))return;
     // Count actual employment contracts in this region, NOT effective workers:
     // a strike is lost production for a day, not a vacant permanent job.
@@ -968,7 +969,6 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p) {
     if(need<=0)return;
     // This is not population creation. Only an eligible, truly uncontracted
     // regional slice can be hired; no cross-firm job overwrite.
-    // An earned wage claim opens any missing household wallet in Stage 5.
     for(const auto& [id,s]:c.people().slices()) {
         if(need<=0)break;
         const auto& demo=c.people().demographic(s.key.demographic);
@@ -977,6 +977,19 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p) {
         if(current_job && (current_job->employer!=p.employer ||
            current_job->occupation!="worker" ||
            current_job->wage_per_month!=p.monthly_wage))continue;
+        if(p.require_payroll_wallet &&
+           !c.has_actor("HH:"+std::to_string(s.key.household))) {
+            // A recorded arrival may earn its first wage without a wallet.
+            // Stage 5 opens it for a real claim; unseeded local POPs still
+            // follow the normal rule. Use the persisted POP event journal.
+            if(!migrant_arrivals) {
+                migrant_arrivals.emplace();
+                for(const auto& move:c.people().events())
+                    if(move.kind==phaseb::EventKind::migration&&move.from!=move.to)
+                        migrant_arrivals->insert(move.to);
+            }
+            if(!migrant_arrivals->contains(id))continue;
+        }
         const auto& econ=c.people().economic(s.key.economic);
         if(econ.profession!="worker"&&econ.profession!="unskilled_worker")continue;
         if(!c.people().eligible_for(id,phaseb::JobRequirements{}))continue;
@@ -996,7 +1009,7 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p) {
     for(const auto& [id,row]:c.people().slices()) {
         if(c.people().demographic(row.key.demographic).region!=p.region)
             continue;
-        if(p.require_wallet_for_activation &&
+        if(p.require_payroll_wallet &&
            !c.has_actor("HH:"+std::to_string(row.key.household)))continue;
         if(c.people().economic(row.key.economic).livelihood=="inactive")
             inactive.push_back(id);
@@ -2528,9 +2541,10 @@ public:
                 }
             });
         }
+        auto migrant_arrivals=std::make_shared<std::optional<std::set<Id>>>();
         for(const auto& staffing:decisions.staffing)
-            plan[2].push_back([staffing](phasegh::Stage& gh){
-                hire_available(gh.phase_c(),staffing);
+            plan[2].push_back([staffing,migrant_arrivals](phasegh::Stage& gh){
+                hire_available(gh.phase_c(),staffing,*migrant_arrivals);
             });
         // Stage5 automatic wage operations share headcounts with each
         // other, never the earlier Stage1 quote or supplemental commands.

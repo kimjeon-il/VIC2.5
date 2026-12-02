@@ -279,6 +279,11 @@ static void migrant_household_can_be_hired_and_buy_food(bool existing_wallet) {
         "culture","faith","citizen","free",pop.default_health(),
         phaseb::Service::civilian});
     pop.seed_population(demo,econ,origin,100);
+    const auto settled_home=pop.household_profile({"TARGET","mixed","settled",1});
+    auto settled_demo=pop.demographic(demo);settled_demo.region="TARGET";
+    auto settled_econ=pop.economic(econ);settled_econ.region="TARGET";
+    const auto settled=pop.seed_population(pop.demographic_profile(settled_demo),
+        pop.economic_profile(settled_econ),settled_home,1);
     phaseb::DemographyRules rates;
     rates.fertility_ppm=rates.infant_death_ppm=rates.child_death_ppm=0;
     rates.adult_death_ppm=rates.senior_death_ppm=rates.very_old_death_ppm=0;
@@ -299,11 +304,17 @@ static void migrant_household_can_be_hired_and_buy_food(bool existing_wallet) {
     for(const auto& [id,row]:core.people().slices())
         if(row.key.household==target)arrival=id;
     check(arrival&&core.people().slice(arrival).count==1 &&
-          core.people().population()==100 && core.cash(origin_wallet)==17,
+          core.people().population()==101 && core.cash(origin_wallet)==17,
           "one worker should arrive without creating people or moving savings");
     check(core.has_actor(target_wallet)==existing_wallet,
           "an arrival with no paid work must not create a wallet");
+    check(!core.people().job(settled)&&
+          !core.has_actor("HH:"+std::to_string(settled_home)),
+          "an unseeded local worker is not a migrant payroll exception");
+    auto reloaded=p0::DailyGame(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(game.world())),policy);
     game.advance_day();replay.advance_day();
+    reloaded.advance_day();
     const auto* job=core.people().job(arrival);
     check(job&&job->employer=="GROWER"&&job->count==1,
           existing_wallet?"existing-wallet control could not fill a funded vacancy":
@@ -317,6 +328,9 @@ static void migrant_household_can_be_hired_and_buy_food(bool existing_wallet) {
     check(daily::SnapshotCodec::encode(game.world())==
           daily::SnapshotCodec::encode(replay.world()),
           "migrant hiring and purchases must replay");
+    check(daily::SnapshotCodec::encode(game.world())==
+          daily::SnapshotCodec::encode(reloaded.world()),
+          "recorded arrival must still enable payroll after reload");
 }
 
 static void intermediate_goods_are_purchased_not_created() {
