@@ -2878,7 +2878,7 @@ static void insolvent_bank_keeps_pop_deposits_and_stops_new_investment_credit() 
     pop.hire(builder,2,"BUILDER","worker",10,{});
     auto project=d.construction("NEW_FARM");
     project.id="CREDIT_PROJECT";project.client="CREDIT_PROJECT_FIRM";
-    project.target_site="CREDIT_FARM";project.work_required=1;
+    project.target_site="CREDIT_FARM";project.work_required=3;
     project.cash_price_per_work=120;
     d.seed_construction(project);
 
@@ -2907,6 +2907,21 @@ static void insolvent_bank_keeps_pop_deposits_and_stops_new_investment_credit() 
                  c(opening).outstanding_loan("FAILED")==0&&
                  c(opening).cash("HH")==1200&&c(healthy).cash("HH")==1200,
                  "recognizing a loan loss must not erase the POP deposit");
+    // The borrower has a genuine profitable sale, 100 cash and bank credit.
+    // An unused blueprint or a price-gated order must not incur debt.
+    auto parked_options=options;
+    p0::DailyGame idle(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(healthy.world())),parked_options);
+    idle.advance_day();
+    require_test(c(idle).outstanding_loan("CREDIT_PROJECT_FIRM")==0,
+                 "parked construction plans must not cause an unsecured draw");
+    parked_options.investments={{"CREDIT_PROJECT","food",0,1'000'000,1}};
+    p0::DailyGame price_blocked(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(healthy.world())),parked_options);
+    price_blocked.advance_day();
+    require_test(c(price_blocked).outstanding_loan("CREDIT_PROJECT_FIRM")==0 &&
+                 price_blocked.world().engine().base().core().construction("CREDIT_PROJECT").paid_work==0,
+                 "price-gated construction must not borrow or pay for work");
     const auto failed=daily::SnapshotCodec::encode(opening.world());
     options.investments={{"NEW_FARM","food",0,1,1},{"CREDIT_PROJECT","food",0,1,1}};
     options.buyers.push_back({household,"HH","FIRM","R","food",1});
