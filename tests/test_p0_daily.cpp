@@ -1133,6 +1133,79 @@ static void a_strike_is_not_a_permanent_hiring_vacancy() {
 }
 
 
+static void autonomous_staffing_shares_an_employers_cash() {
+    const auto run=[](bool independent,int cash,int reserve,bool first_has_applicant,bool first_already_employed) {
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.set_dataset("shared-funding-probe");
+        geo.seed_province(1,"FIRST","A");geo.seed_province(2,"SECOND","A");
+        geo.seed_unit(10,"A","ROOT");geo.seed_assignment(1,10);geo.seed_assignment(2,10);
+        auto& d=geo.seed_core();
+        auto& c=d.seed_core();
+        c.seed_actor("A",0);c.seed_government("A","HEAD","PRIME",5,3);
+        c.seed_actor("WORKS",cash);
+        if(independent)c.seed_actor("OTHER",cash);
+        auto& pop=c.seed_population();
+        std::array<phaseb::Id,2> workers{},homes{};
+        for(int i=0;i<2;i++) {
+            const std::string region=i?"SECOND":"FIRST";
+            const std::string owner=i&&independent?"OTHER":"WORKS";
+            c.seed_market(region,"food",1,1,1,0);
+            c.seed_market(region,"ore",1,1,1,0);
+            c.seed_market(region,"fixture-widgets",9,9,9,1);
+            c.seed_production_facility("PLANT"+region,owner,region,31);
+            c.seed_stock(owner,region,"ore",1);
+            phased::IndustryRecipe recipe;
+            recipe.id="RECIPE"+region;recipe.site="PLANT"+region;
+            recipe.inputs={{"ore",1}};recipe.outputs={{"fixture-widgets",2}};
+            recipe.workers_per_batch=recipe.capacity_per_batch=1;
+            d.seed_recipe(recipe);
+            homes[i]=pop.household_profile({region,"mixed","shared",1});
+            c.seed_actor("HH:"+std::to_string(homes[i]),0);
+            const auto eco=pop.economic_profile({region,i==0&&!first_has_applicant?"clerk":"worker","wage","employee",pop.default_education()});
+            const auto demo=pop.demographic_profile({region,23700,phaseb::Sex::female,
+                "culture","faith","citizen","free",pop.default_health(),phaseb::Service::civilian});
+            workers[i]=pop.seed_population(demo,eco,homes[i],1);
+            if(i==0&&first_already_employed)
+                pop.hire(workers[i],1,owner,"worker",31,{});
+        }
+        p0::Policies policy;
+        policy.staffing_cash_reserve=reserve;
+        policy.monthly_clothing_units_per_person=0;
+        p0::DailyGame game(daily::World::adopt(std::move(gh),8),policy);
+        p0::DailyGame replay(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),policy);
+        game.advance_day();replay.advance_day();
+        const auto& now=game.world().engine().base().core().core();
+        phaseb::People jobs=0,paid=0;
+        for(int i=0;i<2;i++){
+            const auto* job=now.people().job(workers[i]);
+            if(job){
+                require_test(job->wage_per_month==31,"unexpected fixture wage");
+                jobs+=job->count;
+            }
+            paid+=now.cash("HH:"+std::to_string(homes[i]));
+        }
+        const auto arrears=now.outstanding_worker_wages("WORKS")+
+            (independent?now.outstanding_worker_wages("OTHER"):0);
+        const int expected=first_has_applicant&&
+            (independent||cash-reserve>=2)?2:1;
+        require_test(jobs==expected && paid==expected && arrears==0,
+            "regional hires must share spendable payroll without creating unfunded contracts");
+        require_test(first_has_applicant||now.people().employed(workers[1])==1,
+            "an unfilled region must not consume another region's hiring budget");
+        require_test(now.financial().balanced() &&
+                     daily::SnapshotCodec::encode(game.world())==
+                     daily::SnapshotCodec::encode(replay.world()),
+            "shared payroll hiring must balance and replay across saves");
+    };
+    run(false,2,0,true,false);
+    run(true,1,0,true,false);
+    run(false,1,0,true,false);
+    run(false,2,1,true,false);
+    run(false,1,0,false,false);
+    run(false,1,0,true,true);
+}
+
 static void native_autonomous_extraction_physical_flow() {
     auto w=fixture();
     auto& d=w.seed_geography().seed_core();
@@ -4148,6 +4221,7 @@ int main(){
         duplicate_pop_demand_is_rejected();
         multiple_households_do_not_inflate_one_sellers_stock();
         a_strike_is_not_a_permanent_hiring_vacancy();
+        autonomous_staffing_shares_an_employers_cash();
         native_autonomous_extraction_physical_flow();
         domestic_quarry_hires_and_supplies_paid_glassworks();
         native_autonomous_funded_research_and_day_lab_limit(true);
