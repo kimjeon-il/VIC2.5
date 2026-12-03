@@ -427,3 +427,15 @@ eligibility still apply. This is not the full Victoria 3 standard-of-living
 calculation or mass migration; it does not move property, add new jobs or
 promise employment. `VIC25-HISTORY-PLAY-4` checkpoints keep the authored market
 assignments without needing the source scenario file. Older checkpoints still load.
+
+### 정부청사 가상 시나리오
+
+[가상 정부청사](../../data/scenarios/fictional-government-offices.txt)를 국가
+화면의 **역사 지리 미리보기**에서 열고 AAA를 선택한다. 한 국고가 두 지역의
+공무원 세 명에게 하루 3을 지급하고, 두 청사가 행정력 20을 공급한다.
+이웃 나라 BBB의 국고는 변하지 않는다.
+
+`government-office 7 2 31`은 7번 프로빈스에 기본 방식 청사 1곳을 두고
+현지 `food-start` 인구 가운데 두 사람을 1인당 월 31로 고용한다. 국고는
+그 나라의 `executive-start`를 쓴다. 이 가상 시나리오의 임금 및 인력은
+테스트용 수치이며, 바닐라의 임금 단계나 일반 캠페인 배치를 뜻하지 않는다.

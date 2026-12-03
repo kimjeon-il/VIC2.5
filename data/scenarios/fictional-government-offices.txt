@@ -1,0 +1,14 @@
+VIC25-HISTORY-2 FICTIONAL_GOVERNMENT_OFFICES 2000 1
+land 7 WEST AAA
+land 12 EAST AAA
+land 19 NEIGHBOR BBB
+contact 7 12 1
+contact 12 19 1
+food-start 7 2 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 1 0 1
+food-start 12 1 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 1 0 1
+state-status 7 incorporated
+state-status 12 incorporated
+executive-start AAA AAA-HEAD AAA-PM 500 0
+executive-start BBB BBB-HEAD BBB-PM 80 0
+government-office 7 2 31
+government-office 12 1 31

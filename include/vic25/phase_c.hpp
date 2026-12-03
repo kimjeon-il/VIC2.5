@@ -3021,6 +3021,11 @@ public:
         return found->second;
     }
     void p1_register_office(P1OfficeEvidence);
+    [[nodiscard]] bool p1_has_office(const std::string& country) const {
+        for(const auto& [id,office]:p1_offices_)
+            if(p1_institutions_.at(id).country==country)return true;
+        return false;
+    }
     void phase_time_consume_administration_inputs();
     void p1_register_national_building_level(const std::string&,std::uint32_t);
     void p1_register_commander(P1CommanderEvidence);
