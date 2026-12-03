@@ -1959,8 +1959,7 @@ void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fisc
     out<<",\"treasury\":"<<fiscal.cash
        <<",\"revenue\":"<<fiscal.realized_revenue
        <<",\"expenditure\":"<<fiscal.realized_expenditure
-       <<",\"debt\":"<<phaseb::add_checked(fiscal.bank_debt,
-            phaseb::add_checked(fiscal.bond_principal,fiscal.unpaid_coupons));
+       <<",\"debt\":"<<fiscal.total_debt();
     if(fiscal.consumption_tax_revenue>0)
         out<<",\"consumption_tax_revenue\":"<<fiscal.consumption_tax_revenue;
     if(fiscal.dividend_tax_revenue>0)
@@ -2027,8 +2026,7 @@ std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
            <<",\"peer_country\":"<<json_string(other)
            <<",\"peer_is_player\":"<<(core.p1_is_player_country(other)?"true":"false")
            <<",\"peer_treasury\":"<<sibling.cash<<",\"peer_revenue\":"<<sibling.realized_revenue
-           <<",\"peer_debt\":"<<phaseb::add_checked(sibling.bank_debt,
-               phaseb::add_checked(sibling.bond_principal,sibling.unpaid_coupons))
+           <<",\"peer_debt\":"<<sibling.total_debt()
            <<",\"peer_household_cash\":"<<household_cash(other)
            <<",\"peer_income_tax_ppm\":"<<sibling.income_tax_ppm
            <<",\"peer_pending_income_tax_ppm\":"

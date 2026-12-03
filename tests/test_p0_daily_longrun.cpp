@@ -132,6 +132,10 @@ static void sovereign_bank_interest_law_uses_real_principal() {
                                   finance.balance("BANK:interest_receivable"):0;
             check(receivable==(illiquid?elapsed*interest:0),
                   "interest claims were not conserved with actual available cash");
+            const auto fiscal=ledger.country_fiscal("A");
+            check(fiscal.bank_debt==principal&&fiscal.unpaid_bank_interest==receivable&&
+                  fiscal.total_debt()==principal+receivable,
+                  "country debt excluded unpaid bank interest or counted settled interest");
             if(elapsed==1) {
                 world.advance_day();
                 restored.advance_day();
@@ -139,6 +143,19 @@ static void sovereign_bank_interest_law_uses_real_principal() {
                       daily::SnapshotCodec::encode(restored),
                       "active interest outcome did not survive saved elapsed day");
             }
+        }
+        if(illiquid&&interest>0) {
+            phasegh::World::Plan funding;
+            funding[5].push_back([interest](phasegh::Stage& stage) {
+                stage.phase_c().pay("SINK","TREASURY",3*interest);
+            });
+            world.advance_day(funding);
+            restored.advance_day(funding);
+            const auto& ledger=world.engine().base().core().core();
+            const auto fiscal=ledger.country_fiscal("A");
+            check(fiscal.unpaid_bank_interest==0&&fiscal.total_debt()==principal&&
+                  daily::SnapshotCodec::encode(world)==daily::SnapshotCodec::encode(restored),
+                  "repaid bank-interest arrears must leave only principal after replay");
         }
     };
     run("","", "",100'000,100);
@@ -635,6 +652,8 @@ static void automatic_budget_retains_real_coupon_only_financing() {
           core().cash("TREASURY")==0&&core().cash("STANDING_BIDDER")==100&&
           core().sovereign_bond_principal("A")==365,
           "unfunded authentic coupon must be visible before automatic financing");
+    check(core().country_fiscal("A").total_debt()==366,
+          "country debt stopped including unpaid bond coupons");
     game.advance_day(); // Existing unpaid coupon is enough to derive an envelope.
     check(core().sovereign_bond_principal("A")==366&&
           core().country_fiscal("A").unpaid_coupons==1&&
