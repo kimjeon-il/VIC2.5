@@ -18,7 +18,9 @@ static phaseb::Id add_worker(phasegh::World& gh,phaseb::People count=1) {
         pop.default_health(),phaseb::Service::civilian});
     return pop.seed_population(d,e,h,count);
 }
-static void greenfield_from_real_cash() {
+enum class EntryTrial { ordinary, command_founder, command_private, command_public };
+
+static void greenfield_from_real_cash(EntryTrial trial) {
     phasegh::World gh(24000);
     auto& spatial=gh.seed_geography();
     spatial.seed_province(1,"R","A");
@@ -26,6 +28,7 @@ static void greenfield_from_real_cash() {
     spatial.seed_assignment(1,11);
     auto& c=spatial.seed_core().seed_core();
     c.seed_actor("A",10);
+    if(trial==EntryTrial::command_public)c.seed_actor("TREASURY",500);
     c.seed_actor("INVESTOR",500);
     c.seed_actor("BUILDER",20);
     c.seed_market("R","food",15,1,100,1);
@@ -34,6 +37,15 @@ static void greenfield_from_real_cash() {
     c.seed_stock("BUILDER","R","steel",3);
     c.seed_stock("BUILDER","R","ore",4);
     c.seed_government("A","HEAD","PRIME",5,3);
+    if(trial==EntryTrial::command_public)c.seed_country_treasury("A","TREASURY");
+    if(trial!=EntryTrial::ordinary) {
+        c.seed_p1_constitution("A",{phasec::P1GovernancePrinciple::monarchy,
+            phasec::P1PowerDistribution::autocracy,phasec::P1LegislatureKind::none,"fixture"});
+        c.p2_seed_base({"A:economy","A","economic_system","national",
+                        "law_command_economy","fixture"});
+        check(c.p2_selected_law("A","economic_system")=="command_economy",
+              "command economy not active in fixture");
+    }
     const auto slice=add_worker(gh);
     auto& pop=c.seed_population();
     const auto unemp_h=pop.household_profile({"R","unemployed","shared",1});
@@ -62,13 +74,33 @@ static void greenfield_from_real_cash() {
     opportunity.recipe.outputs={{"food",2}};
     opportunity.recipe.workers_per_batch=1;
     opportunity.recipe.capacity_per_batch=1;
+    if(trial==EntryTrial::command_private || trial==EntryTrial::command_public) {
+        opportunity.new_firm_equity=0;
+        opportunity.project.client=trial==EntryTrial::command_public?"TREASURY":"INVESTOR";
+    }
     policy.industry_opportunities.push_back(opportunity);
     p0::DailyGame game(daily::World::adopt(std::move(gh),9),policy);
     game.advance_day();
     const auto id="P0:ENTRY:new-food:24000";
     const std::string firm="P0:FIRM:new-food:24000";
     const auto& after=game.world().engine().base().core();
+    if(trial==EntryTrial::command_founder || trial==EntryTrial::command_private) {
+        check(!after.state().constructions.contains(id) && !after.core().has_actor(firm),
+              "command economy authorized a private industry entry");
+        check(after.core().cash("INVESTOR")==500,
+              "rejected private project debited the investor");
+        return;
+    }
     check(after.state().constructions.contains(id),"new project not entered");
+    if(trial==EntryTrial::command_public) {
+        check(after.construction(id).client==after.core().country_treasury("A"),
+              "authorized public industry requires the actual treasury");
+        game.advance_day();
+        const auto& built=game.world().engine().base().core();
+        check(built.construction(id).paid_work==1,
+              "authorized public industry did not perform paid work");
+        return;
+    }
     check(after.core().cash("INVESTOR")==400,"founder cash not debited");
     check(after.core().cash(firm)==100,"new firm has fictitious/missing cash");
     check(after.core().shares("company:"+firm,"INVESTOR")==100,
@@ -1367,7 +1399,9 @@ int main() {
     migrant_household_can_be_hired_and_buy_food(true);
     migrant_household_can_be_hired_and_buy_food(false);
     intermediate_goods_are_purchased_not_created();
-    greenfield_from_real_cash();
+    for(const auto trial:{EntryTrial::ordinary,EntryTrial::command_founder,
+                          EntryTrial::command_private,EntryTrial::command_public})
+        greenfield_from_real_cash(trial);
     greenfield_uses_yesterdays_solvent_demand(true,true);
     greenfield_uses_yesterdays_solvent_demand(false,true);
     greenfield_uses_yesterdays_solvent_demand(true,false);
