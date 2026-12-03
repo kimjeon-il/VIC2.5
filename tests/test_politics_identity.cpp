@@ -2278,6 +2278,23 @@ static void national_base_laws_change_only_incorporated_pop_administration() {
     }
 }
 
+static void government_office_wage_modifiers_respect_enacted_national_scope() {
+    const auto observe=[](const std::string& choice,const std::string& scope,
+                          const std::string& amendment="",bool active=false) {
+        const auto world=population_bureaucracy_fixture("bureaucracy",choice,scope,amendment,active);
+        return world.engine().base().core().core().p2_government_office_wage_modifier_ppm("A");
+    };
+    check(observe("appointed_bureaucrats","national")==0,
+          "neutral government wages gained an unsupported adjustment");
+    check(observe("communal_administration","national")==-150'000,
+          "a national communal administration must change actual civil pay");
+    check(observe("communal_administration","national","amendment_bourgeois_specialists",true)==-50'000,
+          "an enacted compatible specialists amendment must offset the adjustment");
+    for(const auto* scope:{"foreign","local","custom"})
+        check(observe("communal_administration",scope)==0,
+              "a foreign or local choice must not adjust national government wages");
+}
+
 static void national_bureaucracy_amendments_change_only_funded_generation() {
     const auto verify=[](const daily::World& world,int generated) {
         const auto& core=world.engine().base().core().core();
@@ -2716,6 +2733,7 @@ int main(){
         source_ideologies_laws_traits();
         national_base_laws_change_only_incorporated_pop_administration();
         national_bureaucracy_amendments_change_only_funded_generation();
+        government_office_wage_modifiers_respect_enacted_national_scope();
         no_colonial_affairs_adds_only_verified_homeland_acceptance();
         canonical_named_acceptance_changes_only_verified_pop_and_country();
         acceptance_and_five_tier_rights();

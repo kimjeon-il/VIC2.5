@@ -121,6 +121,7 @@ def run(exe):
             run_history_dividend_tax_receipts(root, panel, Path(directory))
             run_history_minting(root, panel, Path(directory))
             run_history_government_offices(root, panel)
+            run_history_office_wage_law(root, panel, Path(directory))
             run_bundled_trial(root, panel, Path(directory))
             run_public_freight_works(root, panel)
             run_variable_food_prices(root, panel, Path(directory))
@@ -1181,6 +1182,24 @@ def run_history_government_offices(root, panel):
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
     assert "국고: 80" in panel.budget.get() and "정부청사 행정력" not in panel.budget.get()
+
+
+def run_history_office_wage_law(root, panel, directory):
+    fixture = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-government-offices.txt"
+    copied = directory / "공무원 급여.txt"
+    copied.write_text(fixture.read_text(encoding="ascii").replace(" 31\n", " 100\n") +
+                      "bureaucracy-law AAA communal_administration\n", encoding="ascii")
+    panel.country.set(panel.HISTORY)
+    with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(copied)):
+        panel.new_button.invoke()
+        wait(root, panel)
+    panel.history_choice.current(0)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert "국고: 493" in panel.budget.get() and "누적 경상 지출: 7" in panel.budget.get()
+    assert "정부청사 행정력: 20" in panel.budget.get()
 
 
 def run_bundled_trial(root, panel, directory):

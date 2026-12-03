@@ -3029,6 +3029,7 @@ public:
     void phase_time_consume_administration_inputs();
     void p1_register_national_building_level(const std::string&,std::uint32_t);
     void p1_register_commander(P1CommanderEvidence);
+    [[nodiscard]] std::int64_t p2_government_office_wage_modifier_ppm(const std::string&) const;
     [[nodiscard]] P1BureaucracyView p1_bureaucracy(
         const std::string&)const;
     void seed_p1_institution(const std::string&,const std::string&,
@@ -3938,6 +3939,30 @@ public:
         }
     }
 
+    [[nodiscard]] Money live_contract_monthly_payroll(Id worker) const {
+        const auto* job=people_.job(worker);
+        if(!job||job->count<=0||job->wage_per_month<=0)return 0;
+        const Money base=positive_product(job->count,job->wage_per_month);
+        if(job->occupation!="bureaucrat"||p1_offices_.empty())return base;
+        const auto& region=people_.demographic(people_.slice(worker).key.demographic).region;
+        const auto country=sovereignty_.find(region);
+        if(country==sovereignty_.end()||!has_country_treasury(country->second)||
+           country_treasury(country->second)!=job->employer)return base;
+        // Military wages and ordinary private contracts are independent.
+        // Only a civil servant at an actual office uses this modifier.
+        for(const auto& [id,office]:p1_offices_) {
+            const auto& service=public_institutions_.at(id);
+            if(service.region!=region||service.operator_id!=job->employer||
+               p1_institutions_.at(id).country!=country->second)continue;
+            constexpr std::int64_t unit=1'000'000;
+            const auto ppm=std::clamp<std::int64_t>(
+                unit+p2_government_office_wage_modifier_ppm(country->second),0,2*unit);
+            return phaseb::add_checked(phaseb::mul_checked(base/unit,ppm),
+                phaseb::mul_checked(base%unit,ppm)/unit);
+        }
+        return base;
+    }
+
     // Accrued salaries are legal employer liabilities and employee receivables,
     // not fabricated cash. The existing C FinanceLedger holds all balances.
     // A real earned-wage contract can use the existing C deposit ledger
@@ -3963,7 +3988,7 @@ public:
         const auto& treasury=governed?country_treasury(country):country;
         const auto wallet="HH:"+std::to_string(row.key.household);
         const Money gross=vic25::daily_budget::increment(
-            positive_product(job->count,job->wage_per_month),day,days_in_month);
+            live_contract_monthly_payroll(worker),day,days_in_month);
         if(gross<=0||wallet==treasury||wallet==employer||
            (treasury==employer&&!governed))return;
         ensure(!claim.empty()&&today>=0&&!wage_arrears_.contains(claim),

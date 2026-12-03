@@ -450,6 +450,32 @@ inline std::int64_t IntegratedWorld::p2_modifier_ppm(
         return it->second.value_ppm;
     return 0;
 }
+inline std::int64_t IntegratedWorld::p2_government_office_wage_modifier_ppm(
+        const std::string& country) const {
+    constexpr std::string_view key="country_government_wages_mult";
+    constexpr const char* specialists="amendment_bourgeois_specialists";
+    const auto value=[](std::string_view id) {
+        return static_cast<std::int64_t>(std::llround(
+            p2_catalog_raw_modifier(id,key)*1'000'000.0));
+    };
+    for(auto pos=p2_active_base_.lower_bound(P2BaseSlot{country,{},{}});
+        pos!=p2_active_base_.end()&&std::get<0>(pos->first)==country;++pos) {
+        const auto& law=p2_laws_.at(pos->second);
+        if(law.tier==P2NormTier::local_ordinance||
+           (!law.scope.empty()&&law.scope!="national")||
+           politics::bare_group(law.domain)!="bureaucracy"||
+           !politics::catalogue().has(law.domain,law.base_choice))continue;
+        const auto choice=p2_catalog_canonical_choice(law.base_choice);
+        auto ppm=value(choice);
+        if(p2_active_amendments_.contains(specialists)&&p2_amendments_.at(specialists).law_id==law.id) {
+            const auto* def=p2_catalog_amendment(specialists);
+            if(def&&p2_catalog_amendment_applies(*def,choice))
+                ppm=phaseb::add_checked(ppm,value(specialists));
+        }
+        return ppm;
+    }
+    return 0;
+}
 inline std::int64_t IntegratedWorld::p2_private_construction_order_modifier_ppm(
         const std::string& country)const {
     // VIC2.5 applies the actual national economic-system choice to the
