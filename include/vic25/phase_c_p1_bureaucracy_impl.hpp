@@ -33,10 +33,11 @@ inline void IntegratedWorld::p1_register_office(P1OfficeEvidence office) {
            "P1 government office must be backed by an actual owned building");
     for(const auto& [id,prior]:p1_offices_) {
         (void)id;
+        const auto& prior_service=public_institutions_.at(prior.institution);
         ensure(prior.site!=office.site&&
-               public_institutions_.at(prior.institution).operator_id!=
-                   service.operator_id,
-               "P1 cannot allocate one office or payroll twice");
+               (prior_service.operator_id!=service.operator_id||
+                prior_service.region!=service.region),
+               "P1 cannot allocate one office or regional payroll twice");
     }
     p1_offices_.emplace(office.institution,std::move(office));
 }

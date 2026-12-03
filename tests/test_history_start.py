@@ -77,6 +77,44 @@ base-minting AAA 500
         rejected(run("--history", start), message)
 
 
+def staffed_government_offices_use_one_treasury(work):
+    dataset = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-government-offices.txt"
+    source = work / "government offices.txt"
+    source.write_bytes(dataset.read_bytes())
+    before = work / "office-opening.sav"
+    after = work / "office-advanced.sav"
+    replay = work / "office-replay.sav"
+
+    def panel(*commands):
+        game = run("--panel-stdio", script="\n".join((*commands, "quit", "")))
+        success(game)
+        rows = list(map(json.loads, game.stdout.splitlines()))[:-1]
+        assert all(item["ok"] for item in rows), rows
+        return [item["status"] for item in rows]
+
+    _, opening, _, dated, _, neighbor = panel(
+        f"history-open {source}", "choose-country AAA", f"save {before}",
+        "step 4", f"save {after}", "choose-country BBB")
+    assert opening["treasury"] == 500 and opening["government_office_output"] == 20
+    assert dated["treasury"] == 488 and dated["government_office_output"] == 20
+    assert dated["expenditure"] == 12 and dated["revenue"] == 0
+    assert dated["history"]["economy"]["household_cash"] == 12
+    assert neighbor["treasury"] == 80 and "government_office_output" not in neighbor
+    source.unlink()
+    restored, repeated, _ = panel(f"history-load {before}", "step 4", f"save {replay}")
+    assert restored == opening and repeated == dated
+    assert replay.read_bytes() == after.read_bytes()
+    original = dataset.read_text(encoding="ascii")
+    for new, message in (
+        ("government-office 7 3 31", "invalid government-office employment"),
+        ("government-office 7 2 31 extra", "malformed government-office record"),
+        ("government-office 7 2 31\ngovernment-office 7 1 31", "duplicate government-office province"),
+        ("government-office 19 2 31", "government-office requires local food-start"),
+    ):
+        source.write_text(original.replace("government-office 7 2 31", new), encoding="ascii")
+        rejected(run("--history", source), message)
+
+
 def history_panel(start, work, tutorial, legacy):
     start.write_text(FIXTURE.replace("1836 1", "1835 12")
                      .replace("land 19 EAST BBB", "land 19 EAST BBB\nland 23 INLAND CCC"),
@@ -1389,6 +1427,7 @@ def main():
         executive_tax(work)
         executive_tax_levels(work)
         base_minting_reaches_the_real_treasury_and_replays(work)
+        staffed_government_offices_use_one_treasury(work)
         consumption_tax_panel(work)
         grain_freight(work)
         bundled_trial(work)

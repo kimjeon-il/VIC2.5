@@ -142,6 +142,19 @@ inline MillStart parse_mill_start(std::istringstream& row) {
             start_value(grain,0,limit,"invalid food-mill grain stock")};
 }
 
+struct GovernmentOfficeStart {
+    phaseb::People workers{};
+    phasec::Money wage{};
+};
+
+inline GovernmentOfficeStart parse_government_office(std::istringstream& row) {
+    std::string workers,wage,extra;
+    if(!(row>>workers>>wage)||row>>extra)
+        throw std::invalid_argument("malformed government-office record");
+    return {start_value(workers,1,1'000'000,"invalid government-office workers"),
+            start_value(wage,1,1'000'000,"invalid government-office monthly wage")};
+}
+
 struct ExecutiveStart {
     std::string head, minister;
     phasec::Money treasury{};
@@ -417,7 +430,8 @@ inline void seed_food_starts(phasee::World& world,const std::map<phasee::Id,Food
         const FoodOwnerReserves& food_owners,
         const std::map<phasee::Id,CopperTelephoneStart>& copper_telephones,
         bool government_mode,std::int64_t month,const std::optional<FreightWorks>& works,
-        const std::set<phasee::Id>& job_workers) {
+        const std::set<phasee::Id>& job_workers,
+        const std::map<phasee::Id,GovernmentOfficeStart>& offices) {
     auto& industry=world.seed_core();
     auto& core=industry.seed_core();
     auto& pop=core.seed_population();
@@ -447,6 +461,17 @@ inline void seed_food_starts(phasee::World& world,const std::map<phasee::Id,Food
         const auto slice=pop.seed_population(demographic,economy,home,
                                              seed.people-(construction_crew?1:0));
         core.seed_actor("HH:"+std::to_string(home),seed.household_cash);
+        if(const auto office=offices.find(id);office!=offices.end()) {
+            const auto& country=core.sovereignty(region);
+            const auto& treasury=core.country_treasury(country);
+            const auto key="history-government-office-"+std::to_string(id);
+            core.seed_public_institution(key,treasury,region,"paper",1);
+            core.seed_p1_institution(country,key,phasec::P1InstitutionKind::administration,1);
+            core.seed_production_facility(key,treasury,region,1);
+            core.p1_register_office({key,key,phasec::P1OfficeMethod::simple,1,
+                                     static_cast<std::uint32_t>(office->second.workers)});
+            pop.hire(slice,office->second.workers,treasury,"bureaucrat",office->second.wage,{});
+        }
         const auto seller=food_seller(id);
         const auto mill=mills.find(id);
         const auto farm=farms.find(id);
@@ -568,6 +593,7 @@ inline daily::World open(const std::filesystem::path& path,
     std::map<Id,bool> state_status;
     std::map<Id,CopperTelephoneStart> copper_telephones;
     std::map<Id,MillStart> mills;
+    std::map<Id,GovernmentOfficeStart> offices;
     std::map<std::string,ExecutiveStart> executives;
     std::map<std::string,phasec::Money> base_minting;
     std::map<std::string,int> grain_tariffs;
@@ -616,6 +642,13 @@ inline daily::World open(const std::filesystem::path& path,
             if(job_markets.size()>max_job_migration_markets)
                 throw std::invalid_argument("too many job-market records");
             if(b=="workers")job_workers.insert(id);
+            continue;
+        }
+        if(type=="government-office") {
+            if(!economy_allowed)
+                throw std::invalid_argument("government-office requires VIC25-HISTORY-2");
+            if(!offices.emplace(id,parse_government_office(row)).second)
+                throw std::invalid_argument("duplicate government-office province");
             continue;
         }
         if(type=="state-status") {
@@ -746,6 +779,18 @@ inline daily::World open(const std::filesystem::path& path,
         (void)start;
         if(!nodes.contains(id)||nodes.at(id).kind!=geo::Kind::land)
             throw std::invalid_argument("food-start requires an existing land province");
+    }
+    for(const auto& [id,office]:offices) {
+        if(!food_starts.contains(id)||!executives.contains(nodes.at(id).country))
+            throw std::invalid_argument("government-office requires local food-start and executive-start");
+        if(mills.contains(id)||farms.contains(id)||copper_telephones.contains(id)||
+           (works&&works->source==id))
+            throw std::invalid_argument("government-office requires its own local workforce");
+        const auto& start=food_starts.at(id);
+        const phaseb::JobRequirements job;
+        if(office.workers>start.people||start.age_months<job.minimum_age_months||
+           start.age_months>job.maximum_age_months)
+            throw std::invalid_argument("invalid government-office employment");
     }
     for(const auto& [id,trial]:copper_telephones) {
         if(!food_starts.contains(id))
@@ -894,7 +939,7 @@ inline daily::World open(const std::filesystem::path& path,
     }
     if(!food_starts.empty())
         seed_food_starts(world,food_starts,mills,farms,alternates,grocery_importers,food_owners,
-                         copper_telephones,!executives.empty(),daily::legacy_month(date),works,job_workers);
+                         copper_telephones,!executives.empty(),daily::legacy_month(date),works,job_workers,offices);
     if(!supplies.empty())
         seed_grain_freight(engine,supplies,farms,roads,daily::legacy_month(date),works);
     for(const auto& [pair,road]:grocery_roads)

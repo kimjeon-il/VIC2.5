@@ -2248,6 +2248,8 @@ std::string history_panel_status(const p0::DailyGame& game,const std::string& se
     out<<'}';
     const auto& core=world.engine().base().core().core();
     if(core.has_country_treasury(selected)) {
+        if(core.p1_has_office(selected))
+            out<<",\"government_office_output\":"<<core.p1_bureaucracy(selected).office_output;
         const auto fiscal=core.country_fiscal(selected);
         fiscal_status(out,fiscal,world.engine().commerce());
         if(history_direct_tax(core,selected)) {
