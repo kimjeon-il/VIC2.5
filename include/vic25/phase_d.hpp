@@ -654,8 +654,17 @@ class Stage {
     DomainState& d_;
     int phase_;
     void must(int n) const {require(phase_==n,"phase D event in wrong stage");}
+    [[nodiscard]] bool industry_financier_allowed(const ConstructionProject& project) const {
+        const std::string* sovereign;
+        try { sovereign=&c_.sovereignty(project.region); }
+        catch(const std::out_of_range&) { return false; }
+        // Both industry proposal routes use the host country's enacted law.
+        // Command economy funding must come from its registered treasury.
+        return c_.p2_selected_law(*sovereign,"economic_system")!="command_economy" ||
+            (c_.has_country_treasury(*sovereign) &&
+             project.client==c_.country_treasury(*sovereign));
+    }
     // Only the campaign offer dispatcher may enroll this public project.
-    // The ordinary private-entry eligibility and all work stages are unchanged.
     friend class vic25::p0::DailyGame;
     const char* public_construction_rejection(const std::string& country,
             const std::string& proposer,const ConstructionProject& project,
@@ -774,17 +783,7 @@ public:
            c_.firm_bankrupt(old->second.client)||
            c_.firm_bankrupt(old->second.contractor))return false;
         const auto& model=old->second;
-        // The investor, contractor and state treasury remain real C actors.
-        // Under an enacted command economy, new enterprise projects must be
-        // financed by the actual sovereign treasury. Existing completed
-        // private assets are not expropriated by merely evaluating a proposal.
-        const auto sovereign=c_.sovereignty(model.region);
-        if(const auto economy=c_.p2_selected_law(sovereign,"economic_system");
-           economy&&*economy=="command_economy") {
-            if(!c_.has_country_treasury(sovereign)||
-               model.client!=c_.country_treasury(sovereign))
-                return false;
-        }
+        if(!industry_financier_allowed(model))return false;
         const auto& recipe=ri->second;
         if(model.work_required<=0||model.cash_price_per_work<=0||
            recipe.outputs.empty()||model.material_per_work<=0||
@@ -887,6 +886,7 @@ public:
            c_.phase_d_material_available(project.contractor,project.region,
                   project.material_good)<project.material_per_work)
             return false;
+        if(!industry_financier_allowed(project))return false;
         // No template bypass: every ingredient must be quoted and every
         // recipe must have nonnegative physical material inputs.
         Money inputs=0;
