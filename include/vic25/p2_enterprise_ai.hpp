@@ -105,7 +105,7 @@ inline std::optional<Supply> observed_supply(
         if(!best || priced<phaseb::add_checked(best->price_per_unit,
                                               best->freight_per_unit))
             best=Supply{c.market(key.region_id,good).price,
-                        quote->freight_per_unit,units};
+                        quote->freight_per_unit,std::min(units,quote->capacity)};
     }
     (void)day;(void)dim;
     return best;

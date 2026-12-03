@@ -1099,12 +1099,89 @@ static void standing_ore_replenishment_uses_physical_destination_and_transit() {
           "actual material consumption after arrival must reopen bounded replenishment");
 }
 
+static void expansion_quote_respects_real_freight_capacity() {
+    for (const auto capacity:{1,10}) {
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.seed_province(1,"R","STATE");
+        geo.seed_province(2,"REMOTE","STATE");
+        geo.seed_border(1,2);
+        geo.seed_unit(11,"STATE","ROOT");
+        geo.seed_assignment(1,11);
+        geo.seed_assignment(2,11);
+        auto& d=geo.seed_core();
+        auto& c=d.seed_core();
+        c.seed_actor("STATE",0);
+        c.seed_government("STATE","HEAD","PM",5,3);
+        c.seed_country_income_tax("STATE",0);
+        c.seed_actor("OWNER",200);c.seed_actor("BUILDER",2000);
+        c.seed_actor("SELLER",0);c.seed_actor("CARRIER",0);
+        c.seed_market("R","food",8,8,8);
+        c.seed_market("R","ore",1,1,1);
+        c.seed_market("REMOTE","ore",1,1,1);
+        c.seed_market("R","steel",1,1,1);
+        c.seed_stock("SELLER","REMOTE","ore",100);
+        c.seed_stock("BUILDER","R","steel",2);
+        c.seed_production_facility("MILL","OWNER","R",10);
+        worker(gh,"R","OWNER",1,true,62);
+        worker(gh,"R","BUILDER",10,true,310);
+        phased::ConstructionProject p;
+        p.id="BUILT";p.client="OWNER";p.contractor="BUILDER";
+        p.region="R";p.target_site="MILL";p.material_good="steel";
+        p.work_required=p.material_per_work=p.workers_per_work=1;
+        p.cash_price_per_work=60;p.target_capacity=10;
+        p.accepted_work=p.paid_work=p.capitalized_work=1;
+        p.capitalized_value=p.cash_price_per_work;p.commissioned=true;
+        d.seed_construction(p);
+        phased::IndustryRecipe recipe;
+        recipe.id="MAKE_FOOD";recipe.site="MILL";
+        recipe.inputs={{"ore",1}};recipe.outputs={{"food",1}};
+        recipe.workers_per_batch=recipe.capacity_per_batch=1;
+        d.seed_recipe(recipe);
+        gh.seed_verified_geographic_link("R2-R1",2,1,"road");
+        phasegh::TransportEdge edge;
+        edge.id="ROAD";edge.carrier="CARRIER";edge.from=2;edge.to=1;
+        edge.monthly_capacity=capacity;edge.freight_per_unit=1;edge.transit_days=2;
+        edge.mode="road";edge.evidence_id="TEST-EVIDENCE";
+        edge.valid_from_month=24000;edge.valid_through_month=24100;
+        gh.seed_transport_edge(edge);
+        p0::Policies policy;
+        policy.monthly_clothing_units_per_person=0;
+        auto initial=daily::World::adopt(std::move(gh),9);
+        p0::DailyGame game(std::move(initial),policy);
+        game.advance_day();
+        const auto& w=game.world();
+        const auto& live=w.engine().base().core().core();
+        const auto& domain=w.engine().base().core().state();
+        const auto today=w.day_index();
+        const auto quote=enterprise_ai::evaluate(live,domain,w.engine().base().spatial(),
+            w.engine().commerce(),recipe,1,31,nullptr,today);
+        const auto shortage=live.previous_daily_solvent_unmet("R","food",today);
+        std::string proposal;
+        for(const auto& [id,project]:domain.constructions)
+            if(id.starts_with("AUTO:PROJECT:"))proposal=id;
+        check(shortage==10&&quote.margin_per_batch==4,
+              "the freight controls must have identical earned demand and margin");
+        check(quote.feasible_supply_batches==capacity,
+              "expansion quotes must cap remote stock at the verified route capacity");
+        if(capacity==1) {
+            check(proposal.empty(),"one supply slot cannot fund the expansion");
+        } else {
+            check(!proposal.empty(),"enough real freight supply must still permit expansion");
+            game.advance_day();
+            check(game.world().engine().base().core().construction(proposal).paid_work==1,
+                  "the approved expansion must pay for actual work");
+        }
+    }
+}
+
 int main() {
     try {
         standing_ore_replenishment_uses_physical_destination_and_transit();
         inactive_producer_leaves_scarce_input_for_real_work(true);
         inactive_producer_leaves_scarce_input_for_real_work(false);
         quote_requires_real_supply_and_verified_route();
+        expansion_quote_respects_real_freight_capacity();
         construction_collateral_must_cover_the_complete_first_invoice();
         collateralized_autonomous_new_factory(false);
         collateralized_autonomous_new_factory(true);
