@@ -452,9 +452,9 @@ inline std::int64_t IntegratedWorld::p2_modifier_ppm(
 }
 inline std::int64_t IntegratedWorld::p2_government_office_wage_modifier_ppm(
         const std::string& country) const {
-    constexpr std::string_view key="country_government_wages_mult";
     constexpr const char* specialists="amendment_bourgeois_specialists";
     const auto value=[](std::string_view id) {
+        constexpr std::string_view key="country_government_wages_mult";
         return static_cast<std::int64_t>(std::llround(
             p2_catalog_raw_modifier(id,key)*1'000'000.0));
     };
