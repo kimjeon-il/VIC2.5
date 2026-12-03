@@ -121,6 +121,11 @@ struct CountryFiscalView {
     int income_tax_ppm{};
     Money bond_principal{},unpaid_coupons{};
     Money realized_revenue{},realized_expenditure{},consumption_tax_revenue{},dividend_tax_revenue{},minting_revenue{};
+    Money unpaid_bank_interest{};
+    [[nodiscard]] Money total_debt() const {
+        return phaseb::add_checked(phaseb::add_checked(bank_debt,bond_principal),
+            phaseb::add_checked(unpaid_coupons,unpaid_bank_interest));
+    }
 };
 struct WageArrearsClaim {
     std::string id,employer,worker,treasury,country;
@@ -3297,7 +3302,8 @@ public:
         return {country,treasury,cash(treasury),
                 outstanding_loan(treasury),income_tax_ppm(country),
                 sovereign_bond_principal(country),due,
-                realized,money_.balance(account(treasury,"expense")),consumption,dividend_tax,minting};
+                realized,money_.balance(account(treasury,"expense")),consumption,dividend_tax,minting,
+                receipts("interest_payable")};
     }
     // Scenario-defined civilian funding authority, not a universal
     // appropriation power or a substitute for parliamentary approval.
