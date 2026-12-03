@@ -1100,27 +1100,45 @@ static void standing_ore_replenishment_uses_physical_destination_and_transit() {
 }
 
 static void expansion_quote_respects_real_freight_capacity() {
-    for (const auto capacity:{1,10}) {
+    struct Case {
+        int capacity;
+        bool second_input, separate_route;
+        int expected_batches;
+        bool expands;
+    };
+    for (const auto [capacity,second_input,separate_route,expected,expands]:
+         {Case{1,false,false,1,false}, Case{10,false,false,10,true},
+          Case{10,true,false,5,false}, Case{20,true,false,10,true},
+          Case{10,true,true,10,true}}) {
+        const auto second=separate_route?"OTHER":"REMOTE";
         phasegh::World gh(24000);
         auto& geo=gh.seed_geography();
         geo.seed_province(1,"R","STATE");
         geo.seed_province(2,"REMOTE","STATE");
         geo.seed_border(1,2);
+        if(separate_route){geo.seed_province(3,"OTHER","STATE");geo.seed_border(1,3);}
         geo.seed_unit(11,"STATE","ROOT");
         geo.seed_assignment(1,11);
         geo.seed_assignment(2,11);
+        if(separate_route)geo.seed_assignment(3,11);
         auto& d=geo.seed_core();
         auto& c=d.seed_core();
         c.seed_actor("STATE",0);
         c.seed_government("STATE","HEAD","PM",5,3);
         c.seed_country_income_tax("STATE",0);
-        c.seed_actor("OWNER",200);c.seed_actor("BUILDER",2000);
+        c.seed_actor("OWNER",second_input?600:200);c.seed_actor("BUILDER",2000);
         c.seed_actor("SELLER",0);c.seed_actor("CARRIER",0);
-        c.seed_market("R","food",8,8,8);
+        const auto food_price=second_input?10:8;
+        c.seed_market("R","food",food_price,food_price,food_price);
         c.seed_market("R","ore",1,1,1);
         c.seed_market("REMOTE","ore",1,1,1);
         c.seed_market("R","steel",1,1,1);
         c.seed_stock("SELLER","REMOTE","ore",100);
+        if(second_input) {
+            c.seed_market("R","coal",1,1,1);
+            c.seed_market(second,"coal",1,1,1);
+            c.seed_stock("SELLER",second,"coal",100);
+        }
         c.seed_stock("BUILDER","R","steel",2);
         c.seed_production_facility("MILL","OWNER","R",10);
         worker(gh,"R","OWNER",1,true,62);
@@ -1129,13 +1147,14 @@ static void expansion_quote_respects_real_freight_capacity() {
         p.id="BUILT";p.client="OWNER";p.contractor="BUILDER";
         p.region="R";p.target_site="MILL";p.material_good="steel";
         p.work_required=p.material_per_work=p.workers_per_work=1;
-        p.cash_price_per_work=60;p.target_capacity=10;
+        p.cash_price_per_work=second_input?360:60;p.target_capacity=10;
         p.accepted_work=p.paid_work=p.capitalized_work=1;
         p.capitalized_value=p.cash_price_per_work;p.commissioned=true;
         d.seed_construction(p);
         phased::IndustryRecipe recipe;
         recipe.id="MAKE_FOOD";recipe.site="MILL";
-        recipe.inputs={{"ore",1}};recipe.outputs={{"food",1}};
+        recipe.inputs={{"ore",1}};
+        if(second_input)recipe.inputs.push_back({"coal",1});recipe.outputs={{"food",1}};
         recipe.workers_per_batch=recipe.capacity_per_batch=1;
         d.seed_recipe(recipe);
         gh.seed_verified_geographic_link("R2-R1",2,1,"road");
@@ -1145,6 +1164,10 @@ static void expansion_quote_respects_real_freight_capacity() {
         edge.mode="road";edge.evidence_id="TEST-EVIDENCE";
         edge.valid_from_month=24000;edge.valid_through_month=24100;
         gh.seed_transport_edge(edge);
+        if(separate_route){
+            gh.seed_verified_geographic_link("R3-R1",3,1,"road");
+            edge.id="ROAD-2";edge.from=3;gh.seed_transport_edge(edge);
+        }
         p0::Policies policy;
         policy.monthly_clothing_units_per_person=0;
         auto initial=daily::World::adopt(std::move(gh),9);
@@ -1162,10 +1185,10 @@ static void expansion_quote_respects_real_freight_capacity() {
             if(id.starts_with("AUTO:PROJECT:"))proposal=id;
         check(shortage==10&&quote.margin_per_batch==4,
               "the freight controls must have identical earned demand and margin");
-        check(quote.feasible_supply_batches==capacity,
-              "expansion quotes must cap remote stock at the verified route capacity");
-        if(capacity==1) {
-            check(proposal.empty(),"one supply slot cannot fund the expansion");
+        check(quote.feasible_supply_batches==expected,
+              "ingredient forecasts must share the capacity of the same verified edge");
+        if(!expands) {
+            check(proposal.empty(),"too few transport-backed batches cannot justify expansion");
         } else {
             check(!proposal.empty(),"enough real freight supply must still permit expansion");
             game.advance_day();

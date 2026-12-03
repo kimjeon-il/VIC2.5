@@ -63,6 +63,7 @@ struct Supply {
     Money price_per_unit{};
     Money freight_per_unit{};
     Quantity actual_units{};
+    std::vector<std::string> edges;
 };
 // An existing stock lot in this region is a credible short-run source. If it
 // is elsewhere, require a dated, verified G route with spare physical capacity.
@@ -80,7 +81,7 @@ inline std::optional<Supply> observed_supply(
            c.has_actor(key.holder_id))
             local=phaseb::add_checked(local,units);
     if(local>=needed && c.has_market(target,good))
-        return Supply{c.market(target,good).price,0,local};
+        return Supply{c.market(target,good).price,0,local,{}};
     if(!spatial.regions.contains(target))return std::nullopt;
     std::optional<Supply> best;
     for(const auto& [key,units]:c.physical_inventory()) {
@@ -105,7 +106,7 @@ inline std::optional<Supply> observed_supply(
         if(!best || priced<phaseb::add_checked(best->price_per_unit,
                                               best->freight_per_unit))
             best=Supply{c.market(key.region_id,good).price,
-                        quote->freight_per_unit,std::min(units,quote->capacity)};
+                        quote->freight_per_unit,std::min(units,quote->capacity),quote->edges};
     }
     (void)day;(void)dim;
     return best;
@@ -167,6 +168,7 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
     if(std::any_of(recipe.inputs.begin(),recipe.inputs.end(),
                    [](const phased::Input& row){return row.per_unit<=0;}))
         return q;
+    std::map<std::string,Quantity> freight_units_per_batch;
     for(const auto& in:phased::recipe_input_totals(recipe)) {
         const auto supply=observed_supply(c,spatial,trade,
                           q.region,in.good,in.per_unit,day,days);
@@ -178,6 +180,18 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
         if(q.feasible_supply_batches==0)q.feasible_supply_batches=std::numeric_limits<Quantity>::max();
         q.feasible_supply_batches=std::min(q.feasible_supply_batches,
                                            supply->actual_units/in.per_unit);
+        for(const auto& edge_id:supply->edges) {
+            auto& units=freight_units_per_batch[edge_id];
+            units=phaseb::add_checked(units,in.per_unit);
+        }
+    }
+    // The monthly quote already accounts for committed freight. Charge the
+    // combined ingredients of a batch to each chosen edge, not once per good.
+    for(const auto& [edge_id,units]:freight_units_per_batch) {
+        const auto usage=trade.edge_usage.find({c.month(),edge_id});
+        const Quantity used=usage==trade.edge_usage.end()?0:usage->second;
+        const auto remaining=trade.transport_edges.at(edge_id).monthly_capacity-used;
+        q.feasible_supply_batches=std::min(q.feasible_supply_batches,remaining/units);
     }
     const Money wage=observed_wage(c,q.owner,q.region,day,days);
     if(wage<=0 || regional_workers(c,q.owner,q.region)<recipe.workers_per_batch)
