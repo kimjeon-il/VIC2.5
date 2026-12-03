@@ -552,6 +552,8 @@ class PlayPanel:
                                ("minting_revenue", "주화 발행 수입")):
                 if key in status:
                     budget += f"\n기록된 {label}: {status[key]} (세입에 포함)"
+            if "weekly_base_minting" in status:
+                budget += f"\n향후 7일 기본 주화 발행 예정: {status['weekly_base_minting']}"
             budget += self._tariff_budget_line(status)
             if works := status.get("public_works"):
                 budget += f"\n누적 공사 지급액: {works['invoice_paid']}"

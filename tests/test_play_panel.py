@@ -1145,15 +1145,21 @@ def run_history_minting(root, panel, directory):
     panel.history_choice.current(0)
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
-    assert "주화 발행 수입" not in panel.budget.get()
+    assert panel.current["weekly_base_minting"] == 500
+    assert "향후 7일 기본 주화 발행 예정: 500" in panel.budget.get()
+    assert "기록된 주화 발행 수입" not in panel.budget.get()
     panel._send("step 7")
     wait(root, panel)
     assert panel.current["treasury"] == 550
+    assert panel.current["weekly_base_minting"] == 500
+    assert "향후 7일 기본 주화 발행 예정: 500" in panel.budget.get()
     assert "기록된 주화 발행 수입: 500 (세입에 포함)" in panel.budget.get()
     panel.history_choice.current(1)
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
     assert panel.current["treasury"] == 80 and "주화 발행 수입" not in panel.budget.get()
+    assert "weekly_base_minting" not in panel.current
+    assert "기본 주화 발행 예정" not in panel.budget.get()
 
 
 def run_bundled_trial(root, panel, directory):

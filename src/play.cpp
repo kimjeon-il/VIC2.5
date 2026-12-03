@@ -1966,6 +1966,8 @@ void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fisc
         out<<",\"dividend_tax_revenue\":"<<fiscal.dividend_tax_revenue;
     if(fiscal.minting_revenue>0)
         out<<",\"minting_revenue\":"<<fiscal.minting_revenue;
+    if(fiscal.weekly_base_minting>0)
+        out<<",\"weekly_base_minting\":"<<fiscal.weekly_base_minting;
     // Customs already credits C's ordinary revenue account. The existing
     // paid receipts only break out that total; they never add to it.
     phasec::Money tariff_revenue=0;
