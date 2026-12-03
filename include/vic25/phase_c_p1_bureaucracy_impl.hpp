@@ -85,7 +85,7 @@ inline void IntegratedWorld::phase_time_consume_administration_inputs() {
         const auto& site=facilities_.at(office.site);
         if(site.capacity<site.damaged||
            site.capacity-site.damaged<office.levels||
-           employed_by(service.operator_id)<=0)continue;
+           employed_by(service.operator_id,service.region)<=0)continue;
         const auto paper=usage(phaseb::mul_checked(
             office.levels,office.method==P1OfficeMethod::simple?0:
             office.method==P1OfficeMethod::horizontal?10:20));
@@ -207,7 +207,9 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         const auto& site=facilities_.at(office.site);
         if(site.capacity<site.damaged||
            site.capacity-site.damaged<office.levels)continue;
-        const auto workers=employed_by(service.operator_id);
+        // A shared treasury can pay staff in many regions. Only the
+        // office region supplies labor for this physical building.
+        const auto workers=employed_by(service.operator_id,service.region);
         const auto day=people_.native_calendar_day();
         if(day>0&&office.method!=P1OfficeMethod::simple) {
             const auto year=month()/12;

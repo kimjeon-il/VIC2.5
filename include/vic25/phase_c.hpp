@@ -6620,11 +6620,12 @@ private:
         for (int s : accepted) if (s == stage_) return;
         throw std::logic_error("event submitted in wrong stage");
     }
-    [[nodiscard]] People employed_by(const std::string& who) const {
+    [[nodiscard]] People employed_by(const std::string& who,
+                                     std::string_view region={}) const {
         People n = 0;
         for (const auto& [id, job] : people_.jobs()) {
-            (void)id;
-            if (job.employer == who) {
+            if (job.employer == who &&
+                (region.empty() || people_.demographic(people_.slice(id).key.demographic).region==region)) {
                 const People unavailable = currently_striking(id);
                 ensure(unavailable<=job.count, "strike exceeds employment");
                 n = phaseb::add_checked(n, job.count-unavailable);

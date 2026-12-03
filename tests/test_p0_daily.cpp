@@ -389,6 +389,58 @@ static void automatic_wage_withholding_rereads_office_funding() {
                  "tax source reused stale office funding across two real automatic wages");
 }
 
+static void administration_requires_staff_in_the_office_region() {
+    using namespace phasec;
+    for(const bool share_local_staff:{false,true}) {
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.seed_province(1,"OFFICE-REG","A");geo.seed_unit(1,"A","OFFICE-REG");
+        geo.seed_assignment(1,1);
+        geo.seed_province(2,"OTHER-REG","A");geo.seed_unit(2,"A","OTHER-REG");
+        geo.seed_assignment(2,2);
+        auto& core=geo.seed_core().seed_core();
+        core.seed_actor("A",500);
+        core.seed_government("A","HEAD","PM",5,3);
+        core.seed_country_income_tax("A",0);
+        core.seed_p1_constitution("A",{P1GovernancePrinciple::monarchy,
+            P1PowerDistribution::autocracy,P1LegislatureKind::none,"test:office-local"});
+        core.p1_set_incorporation("OFFICE-REG",true);
+        core.p1_set_incorporation("OTHER-REG",true);
+        const auto remote=people(gh,"OTHER-REG",1,"bureaucrat");
+        auto& pop=core.seed_population();
+        pop.hire(remote,1,"A","bureaucrat",31,{});
+        const auto remote_wallet="HH:"+std::to_string(pop.slice(remote).key.household);
+        if(share_local_staff) {
+            const auto local=people(gh,"OFFICE-REG",1,"bureaucrat");
+            pop.hire(local,1,"A","bureaucrat",31,{});
+        }
+        core.seed_public_institution("ADMIN","A","OFFICE-REG","paper",1,1);
+        core.seed_p1_institution("A","ADMIN",P1InstitutionKind::administration,1);
+        core.seed_production_facility("OFFICE","A","OFFICE-REG",1);
+        core.p1_register_office({"ADMIN","OFFICE",P1OfficeMethod::horizontal,1,2});
+        core.seed_stock("A","OFFICE-REG","paper",3);
+        p0::Policies policy;
+        policy.daily_food_units_per_person=0;
+        policy.monthly_clothing_units_per_person=0;
+        p0::DailyGame game(daily::World::adopt(std::move(gh),17),policy);
+        for(int day=0;day<3;++day)game.advance_day();
+        p0::DailyGame replay(daily::SnapshotCodec::decode(
+            daily::SnapshotCodec::encode(game.world())),policy);
+        game.advance_day();replay.advance_day();
+        const auto& state=c(game);
+        require_test(state.cash(remote_wallet)==4,
+                     "staff in another region must still receive their real government wage");
+        require_test(state.p1_bureaucracy("A").office_output==(share_local_staff?25:0),
+                     "a government office must not count staff paid by the same treasury in another region");
+        require_test(state.stock("A","OFFICE-REG","paper")==
+                         (share_local_staff?2:3),
+                     "an empty local office must not consume administration inputs");
+        require_test(daily::SnapshotCodec::encode(game.world())==
+                         daily::SnapshotCodec::encode(replay.world()),
+                     "office output and paper consumption must survive an exact resume");
+    }
+}
+
 static void country_tariff_ai_respects_each_sovereigns_current_law() {
     const auto run=[](bool dated_free_trade) {
         using namespace phasec;
@@ -4473,6 +4525,7 @@ int main(){
         public_employment_pays_net_without_self_tax_revenue();
         small_public_wages_reduce_expense_without_recording_tax_revenue();
         automatic_wage_withholding_rereads_office_funding();
+        administration_requires_staff_in_the_office_region();
         country_tariff_ai_respects_each_sovereigns_current_law();
         tariff_ai_skips_stale_or_delegated_authority();
         daily_production_trade_ai_investment_replay();
