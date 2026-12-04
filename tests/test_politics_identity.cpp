@@ -2180,7 +2180,8 @@ static void land_reform_restricts_only_peasant_internal_migration() {
 static daily::World population_bureaucracy_fixture(
         const std::string& group,const std::string& selected,
         const std::string& authority="national",
-        const std::string& amendment="",bool preexisting=false) {
+        const std::string& amendment="",bool preexisting=false,
+        bool funded=true,P1OfficeMethod method=P1OfficeMethod::simple) {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
     geo.seed_province(1,"CORE","A");
@@ -2193,13 +2194,17 @@ static daily::World population_bureaucracy_fixture(
     geo.seed_assignment(3,2);
     auto& c=geo.seed_core().seed_core();
     for(const auto* nation:{"A","B"}) {
-        c.seed_actor(nation,1000);
+        c.seed_actor(nation,funded?1000:0);
         c.seed_government(nation,"HEAD","PRIME",5,3);
         c.seed_p1_constitution(nation,{P1GovernancePrinciple::monarchy,
             P1PowerDistribution::autocracy,P1LegislatureKind::none,
             "test:legitimate-office"});
     }
-    c.seed_actor("OFFICE",1000);
+    c.seed_actor("OFFICE",funded?1000:0);
+    if(method==P1OfficeMethod::switchboards) {
+        c.seed_stock("OFFICE","CORE","paper",40);
+        c.seed_stock("OFFICE","CORE","telephones",10);
+    }
     c.p1_set_incorporation("CORE",true);
     c.p1_set_incorporation("DEPENDENCY",false);
     c.p1_set_incorporation("FOREIGN",true);
@@ -2218,7 +2223,7 @@ static daily::World population_bureaucracy_fixture(
     c.seed_public_institution("ADMIN","OFFICE","CORE","paper",100,1);
     c.seed_p1_institution("A","ADMIN",P1InstitutionKind::administration,1);
     c.seed_production_facility("ADMIN_BUILDING","OFFICE","CORE",1);
-    c.p1_register_office({"ADMIN","ADMIN_BUILDING",P1OfficeMethod::simple,1,10});
+    c.p1_register_office({"ADMIN","ADMIN_BUILDING",method,1,10});
     if(authority=="foreign"&&preexisting) {
         c.seed_public_institution("FOREIGN-ADMIN","B","FOREIGN","paper",100,1);
         c.seed_p1_institution("B","FOREIGN-ADMIN",P1InstitutionKind::administration,1);
@@ -2239,6 +2244,23 @@ static daily::World population_bureaucracy_fixture(
                   P2ClauseKind::public_institution_level,1}}});
     }
     return daily::World::adopt(std::move(gh),42);
+}
+
+static void inactive_office_does_not_consume_inputs() {
+    for (bool funded : {false,true}) {
+        auto world=population_bureaucracy_fixture("","","national","",false,
+            funded,P1OfficeMethod::switchboards);
+        const auto inspect=[](const auto& w)->const auto& {
+            return w.engine().base().core().core();
+        };
+        for(int i=0;i<31;++i)world.advance_day();
+        const auto& c=inspect(world);
+        check(c.p1_bureaucracy("A").office_output==(funded?100:0),
+              "office output did not respect funding");
+        check(c.stock("OFFICE","CORE","paper")== (funded?20:40) &&
+              c.stock("OFFICE","CORE","telephones")== (funded?5:10),
+              "an unfunded administration consumed paper or telephones");
+    }
 }
 
 static void national_base_laws_change_only_incorporated_pop_administration() {
@@ -2734,6 +2756,7 @@ int main(){
         national_base_laws_change_only_incorporated_pop_administration();
         national_bureaucracy_amendments_change_only_funded_generation();
         government_office_wage_modifiers_respect_enacted_national_scope();
+        inactive_office_does_not_consume_inputs();
         no_colonial_affairs_adds_only_verified_homeland_acceptance();
         canonical_named_acceptance_changes_only_verified_pop_and_country();
         acceptance_and_five_tier_rights();

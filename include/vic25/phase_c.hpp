@@ -3027,6 +3027,7 @@ public:
         return false;
     }
     void phase_time_consume_administration_inputs();
+    [[nodiscard]] bool administration_inputs_due(int day,int days_in_month) const;
     void p1_register_national_building_level(const std::string&,std::uint32_t);
     void p1_register_commander(P1CommanderEvidence);
     [[nodiscard]] std::int64_t p2_government_office_wage_modifier_ppm(const std::string&) const;
@@ -4459,6 +4460,12 @@ private:
                coalition_seats(supporting_parties,result)>=government.quorum,
                "insufficient lawful national parliamentary confidence");
     }
+    [[nodiscard]] bool p1_office_funded(const std::string& country,
+                                        const std::string& operator_id) const;
+    [[nodiscard]] std::pair<Quantity,Quantity> p1_daily_office_inputs(
+        const P1OfficeEvidence& office,int day,int days_in_month) const;
+    [[nodiscard]] bool p1_operating_office(const std::string& id,
+                                         const P1OfficeEvidence& office) const;
     [[nodiscard]] P1PopulationTotals p1_population_totals(
         const std::string* country=nullptr)const;
     [[nodiscard]] P1BureaucracyView p1_bureaucracy_with_population(

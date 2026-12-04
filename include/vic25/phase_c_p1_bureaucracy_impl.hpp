@@ -67,6 +67,41 @@ inline void IntegratedWorld::p1_register_commander(P1CommanderEvidence officer) 
     }
     p1_commanders_.emplace(officer.id,std::move(officer));
 }
+inline bool IntegratedWorld::p1_office_funded(const std::string& country,
+                                               const std::string& operator_id) const {
+    return cash(operator_id)>0||
+        (has_country_treasury(country)&&cash(country_treasury(country))>0);
+}
+inline std::pair<Quantity,Quantity> IntegratedWorld::p1_daily_office_inputs(
+        const P1OfficeEvidence& office,int day,int days_in_month) const {
+    const auto increment=[&](Quantity unit) {
+        return vic25::daily_budget::increment(
+            phaseb::mul_checked(office.levels,unit),day,days_in_month);
+    };
+    return {increment(office.method==P1OfficeMethod::simple?0:
+                      office.method==P1OfficeMethod::horizontal?10:20),
+            increment(office.method==P1OfficeMethod::switchboards?5:0)};
+}
+inline bool IntegratedWorld::p1_operating_office(
+        const std::string& id,const P1OfficeEvidence& office) const {
+    const auto& service=public_institutions_.at(id);
+    const auto& site=facilities_.at(office.site);
+    return site.capacity>=site.damaged&&site.capacity-site.damaged>=office.levels&&
+        p1_office_funded(p1_institutions_.at(id).country,service.operator_id)&&
+        employed_by(service.operator_id,service.region)>0;
+}
+inline bool IntegratedWorld::administration_inputs_due(int day,int days_in_month) const {
+    for(const auto& [id,office]:p1_offices_) {
+        if(office.method==P1OfficeMethod::simple)continue;
+        const auto [paper,phones]=p1_daily_office_inputs(office,day,days_in_month);
+        if((paper==0&&phones==0)||!p1_operating_office(id,office))continue;
+        const auto& service=public_institutions_.at(id);
+        if((paper==0||stock(service.operator_id,service.region,"paper")>=paper)&&
+           (phones==0||stock(service.operator_id,service.region,"telephones")>=phones))
+            return true;
+    }
+    return false;
+}
 inline void IntegratedWorld::phase_time_consume_administration_inputs() {
     require_stage({7});
     const auto day=people_.native_calendar_day();
@@ -76,22 +111,14 @@ inline void IntegratedWorld::phase_time_consume_administration_inputs() {
     const bool leap=year%4==0&&(year%100!=0||year%400==0);
     const int dim=mo==2?(leap?29:28):
         ((mo==4||mo==6||mo==9||mo==11)?30:31);
-    const auto usage=[&](std::int64_t monthly)->Quantity {
-        return (monthly*day)/dim-(monthly*(day-1))/dim;
-    };
     for(const auto& [id,office]:p1_offices_) {
+        if(office.method==P1OfficeMethod::simple||!p1_operating_office(id,office))
+            continue;
         if(p1_office_consumed_.contains(id)&&
            p1_office_consumed_.at(id)==std::make_pair(month(),day))continue;
+        const auto [paper,phones]=p1_daily_office_inputs(office,day,dim);
+        if(paper==0&&phones==0)continue;
         const auto& service=public_institutions_.at(id);
-        const auto& site=facilities_.at(office.site);
-        if(site.capacity<site.damaged||
-           site.capacity-site.damaged<office.levels||
-           employed_by(service.operator_id,service.region)<=0)continue;
-        const auto paper=usage(phaseb::mul_checked(
-            office.levels,office.method==P1OfficeMethod::simple?0:
-            office.method==P1OfficeMethod::horizontal?10:20));
-        const auto phones=usage(phaseb::mul_checked(
-            office.levels,office.method==P1OfficeMethod::switchboards?5:0));
         if((paper>0&&stock(service.operator_id,service.region,"paper")<paper)||
            (phones>0&&stock(service.operator_id,service.region,"telephones")<phones))
             continue;
@@ -212,19 +239,14 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         // office region supplies labor for this physical building.
         const auto workers=employed_by(service.operator_id,service.region);
         const auto day=people_.native_calendar_day();
-        if(day>0&&office.method!=P1OfficeMethod::simple) {
+        if(day>0&&people_.committed_previous_month_final_day()==0&&
+           office.method!=P1OfficeMethod::simple) {
             const auto year=month()/12;
             const auto mo=static_cast<int>(month()%12)+1;
             const bool leap=year%4==0&&(year%100!=0||year%400==0);
             const int dim=mo==2?(leap?29:28):
                 ((mo==4||mo==6||mo==9||mo==11)?30:31);
-            const auto usage=[&](std::int64_t monthly)->Quantity {
-                return (monthly*day)/dim-(monthly*(day-1))/dim;
-            };
-            const auto paper=usage(phaseb::mul_checked(
-                office.levels,office.method==P1OfficeMethod::horizontal?10:20));
-            const auto phones=usage(phaseb::mul_checked(
-                office.levels,office.method==P1OfficeMethod::switchboards?5:0));
+            const auto [paper,phones]=p1_daily_office_inputs(office,day,dim);
             const bool consumed=p1_office_consumed_.contains(id)&&
                 p1_office_consumed_.at(id)==std::make_pair(month(),day);
             if(!consumed&&
@@ -235,9 +257,7 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         const auto needed=phaseb::mul_checked(office.levels,
                                              office.workers_per_level);
         const auto productive=std::min(workers,needed);
-        const bool funded=cash(service.operator_id)>0||
-            (has_country_treasury(country)&&cash(country_treasury(country))>0);
-        if(!funded||productive<=0)continue;
+        if(!p1_office_funded(country,service.operator_id)||productive<=0)continue;
         const std::int64_t per_level=office.method==P1OfficeMethod::simple?10:
             office.method==P1OfficeMethod::horizontal?50:
             office.method==P1OfficeMethod::vertical?65:100;
