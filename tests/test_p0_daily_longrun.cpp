@@ -133,7 +133,8 @@ static void sovereign_bank_interest_law_uses_real_principal() {
             check(receivable==(illiquid?elapsed*interest:0),
                   "interest claims were not conserved with actual available cash");
             const auto fiscal=ledger.country_fiscal("A");
-            check(fiscal.bank_debt==principal&&fiscal.unpaid_bank_interest==receivable&&
+            check(fiscal.unpaid_treasury_wages==0&&
+                  fiscal.bank_debt==principal&&fiscal.unpaid_bank_interest==receivable&&
                   fiscal.total_debt()==principal+receivable,
                   "country debt excluded unpaid bank interest or counted settled interest");
             if(elapsed==1) {

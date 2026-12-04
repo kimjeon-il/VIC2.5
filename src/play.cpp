@@ -1960,6 +1960,10 @@ void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fisc
        <<",\"revenue\":"<<fiscal.realized_revenue
        <<",\"expenditure\":"<<fiscal.realized_expenditure
        <<",\"debt\":"<<fiscal.total_debt();
+    if(fiscal.unpaid_treasury_wages>0)
+        out<<",\"unpaid_treasury_wages\":"<<fiscal.unpaid_treasury_wages;
+    if(fiscal.unpaid_bank_interest>0)
+        out<<",\"unpaid_bank_interest\":"<<fiscal.unpaid_bank_interest;
     if(fiscal.consumption_tax_revenue>0)
         out<<",\"consumption_tax_revenue\":"<<fiscal.consumption_tax_revenue;
     if(fiscal.dividend_tax_revenue>0)

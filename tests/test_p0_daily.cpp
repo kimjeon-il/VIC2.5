@@ -307,7 +307,7 @@ static void public_employment_pays_net_without_self_tax_revenue() {
     for(int i=0;i<5;++i)game.advance_day();
     const auto short_pay=c(game).country_fiscal("A");
     require_test(short_pay.cash==7&&short_pay.realized_revenue==20&&
-                 short_pay.realized_expenditure==543&&
+                 short_pay.realized_expenditure==543&&short_pay.unpaid_treasury_wages==30&&
                  c(game).cash(public_household)==513&&
                  c(game).outstanding_worker_wages("GOVERNMENT-WALLET")==30,
                  "unfunded gross sovereign wages must remain owed after real partial payment");
