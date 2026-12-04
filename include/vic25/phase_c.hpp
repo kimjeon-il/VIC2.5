@@ -4464,6 +4464,9 @@ private:
                                         const std::string& operator_id) const;
     [[nodiscard]] std::pair<Quantity,Quantity> p1_daily_office_inputs(
         const P1OfficeEvidence& office,int day,int days_in_month) const;
+    [[nodiscard]] bool p1_office_inputs_available(
+        const std::string& id,const P1OfficeEvidence& office,
+        Quantity paper,Quantity phones) const;
     [[nodiscard]] bool p1_operating_office(const std::string& id,
                                          const P1OfficeEvidence& office) const;
     [[nodiscard]] P1PopulationTotals p1_population_totals(
