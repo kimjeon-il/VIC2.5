@@ -439,3 +439,8 @@ assignments without needing the source scenario file. Older checkpoints still lo
 현지 `food-start` 인구 가운데 두 사람을 1인당 월 31로 고용한다. 국고는
 그 나라의 `executive-start`를 쓴다. 이 가상 시나리오의 임금 및 인력은
 테스트용 수치이며, 바닐라의 임금 단계나 일반 캠페인 배치를 뜻하지 않는다.
+
+시작 파일에 `bureaucracy-law AAA communal_administration`을 적으면 해당
+국가의 관료제 법률로 시작한다. 적용 중인 법률의 공무원 임금 보정은 국고가
+직접 고용한 현지 정부청사 공무원의 실지급액에 반영한다. 입력한 월 임금은
+보정 전 금액이다. 민간 임금과 군인 급여는 이 보정의 대상이 아니다.

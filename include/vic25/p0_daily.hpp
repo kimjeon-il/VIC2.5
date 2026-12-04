@@ -2234,7 +2234,7 @@ public:
                     const auto* now=c.people().job(slice_id);
                     if(!now||now->employer!=employer||now->count<=0||
                        now->wage_per_month<=0||c.firm_bankrupt(employer))return;
-                    const Money full_month=times(now->count,now->wage_per_month);
+                    const Money full_month=c.live_contract_monthly_payroll(slice_id);
                     const Money today=daily_increment(full_month,date.day,dim);
                     const Money available=c.phase_d_cash_available(employer);
                     const Money payable=std::min(today,std::max<Money>(0,available));

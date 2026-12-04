@@ -115,6 +115,26 @@ def staffed_government_offices_use_one_treasury(work):
         rejected(run("--history", source), message)
 
 
+def effective_bureaucracy_law_changes_actual_public_wages(work):
+    dataset = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-government-offices.txt"
+    base = dataset.read_text(encoding="ascii").replace(" 31\n", " 100\n")
+    source = work / "government-office-wage-law.txt"
+    rows = []
+    for law in ("appointed_bureaucrats", "communal_administration"):
+        source.write_text(base + f"bureaucracy-law AAA {law}\n", encoding="ascii")
+        result = run("--panel-stdio", script=(
+            f"history-open {source}\nchoose-country AAA\nstep 31\nchoose-country BBB\nquit\n"))
+        success(result)
+        replies = list(map(json.loads, result.stdout.splitlines()))
+        assert all(item["ok"] for item in replies), replies
+        dated, neighbor = (item["status"] for item in replies[2:4])
+        assert dated["date"] == "2000-02-01" and dated["government_office_output"] == 20
+        assert neighbor["treasury"] == 80
+        rows.append((dated["treasury"], dated["expenditure"],
+                     dated["history"]["economy"]["household_cash"]))
+    assert rows == [(200, 300, 300), (245, 255, 255)], rows
+
+
 def history_panel(start, work, tutorial, legacy):
     start.write_text(FIXTURE.replace("1836 1", "1835 12")
                      .replace("land 19 EAST BBB", "land 19 EAST BBB\nland 23 INLAND CCC"),
@@ -1428,6 +1448,7 @@ def main():
         executive_tax_levels(work)
         base_minting_reaches_the_real_treasury_and_replays(work)
         staffed_government_offices_use_one_treasury(work)
+        effective_bureaucracy_law_changes_actual_public_wages(work)
         consumption_tax_panel(work)
         grain_freight(work)
         bundled_trial(work)
