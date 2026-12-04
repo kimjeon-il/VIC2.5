@@ -375,6 +375,8 @@ private:
            engine_.base().core().core().annual_bank_interest_ppm()==0&&
            !engine_.base().core().core().has_active_sovereign_bonds()&&
            !engine_.base().core().core().has_daily_base_minting()&&
+           !engine_.base().core().core().administration_inputs_due(
+               current.day,days_in_month(current.year,current.month))&&
            !engine_.has_autonomous_daily_trade()&&
            !engine_.has_daily_infamy_decay_work()&&
            !engine_.base().core().has_due_renewable_growth(
