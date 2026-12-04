@@ -121,6 +121,7 @@ def run(exe):
             run_history_dividend_tax_receipts(root, panel, Path(directory))
             run_history_minting(root, panel, Path(directory))
             run_history_government_offices(root, panel)
+            run_history_unpaid_public_wages(root, panel, Path(directory))
             run_history_administration_tax_waste(root, panel, Path(directory))
             run_history_office_wage_law(root, panel, Path(directory))
             run_bundled_trial(root, panel, Path(directory))
@@ -1177,12 +1178,37 @@ def run_history_government_offices(root, panel):
     assert "정부청사 행정력: 20" in panel.budget.get()
     panel.step_button.invoke()
     wait(root, panel)
-    assert "국고: 497" in panel.budget.get() and "누적 경상 지출: 3" in panel.budget.get()
+    assert "국고: 497" in panel.budget.get() and "누적 경상 비용: 3" in panel.budget.get()
     assert "정부청사 행정력: 20" in panel.budget.get()
     panel.history_choice.current(1)
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
     assert "국고: 80" in panel.budget.get() and "정부청사 행정력" not in panel.budget.get()
+
+
+def run_history_unpaid_public_wages(root, panel, directory):
+    base = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-government-offices.txt"
+    start = directory / "정부 임금 부족.txt"
+    start.write_text(base.read_text(encoding="ascii").replace("AAA-PM 500 0", "AAA-PM 1 0"),
+                     encoding="ascii")
+    panel.country.set(panel.HISTORY)
+    with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(start)):
+        panel.new_button.invoke()
+        wait(root, panel)
+    panel.history_choice.current(0)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert "미지급액" not in panel.budget.get()
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert panel.current["treasury"] == 0 and panel.current["expenditure"] == 3
+    assert panel.current["history"]["economy"]["household_cash"] == 1
+    assert panel.current["unpaid_treasury_wages"] == 2
+    assert "경상 비용에 포함된 미지급액: 정부 임금 2" in panel.budget.get()
+    panel.history_choice.current(1)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert "미지급액" not in panel.budget.get()
 
 
 def run_history_administration_tax_waste(root, panel, directory):
@@ -1233,7 +1259,7 @@ def run_history_office_wage_law(root, panel, directory):
     wait(root, panel)
     panel.step_button.invoke()
     wait(root, panel)
-    assert "국고: 493" in panel.budget.get() and "누적 경상 지출: 7" in panel.budget.get()
+    assert "국고: 493" in panel.budget.get() and "누적 경상 비용: 7" in panel.budget.get()
     assert "정부청사 행정력: 20" in panel.budget.get()
 
 
@@ -1295,7 +1321,7 @@ def run_public_freight_works(root, panel):
     assert panel.spending_button.winfo_ismapped() and panel.spending.get() == "0"
     assert "운송 기반시설" in panel.policy.get()
     assert "누적 공사 지급액: 0" in panel.budget.get()
-    assert "누적 경상 지출: 0" in panel.budget.get() and "국가 부채: 0" in panel.budget.get()
+    assert "누적 경상 비용: 0" in panel.budget.get() and "국가 부채: 0" in panel.budget.get()
     old_date = panel.current["date"]
     panel.spending.set("20")
     panel.spending_button.invoke()

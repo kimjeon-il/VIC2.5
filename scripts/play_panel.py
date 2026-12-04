@@ -546,7 +546,13 @@ class PlayPanel:
         can_edit_tax = "income_tax_ppm" in status
         if has_treasury:
             budget = (self.budget.get() + f"\n국고: {status['treasury']} · 국가 부채: {status['debt']}"
-                      f"\n누적 세입: {status['revenue']} · 누적 경상 지출: {status['expenditure']}")
+                      f"\n누적 세입: {status['revenue']} · 누적 경상 비용: {status['expenditure']}")
+            unpaid = [(label, status[key]) for key, label in (
+                ("unpaid_treasury_wages", "정부 임금"), ("unpaid_bank_interest", "은행 이자")
+            ) if status.get(key, 0) > 0]
+            if unpaid:
+                parts = " · ".join(f"{label} {amount}" for label, amount in unpaid)
+                budget += f"\n경상 비용에 포함된 미지급액: {parts}"
             for key, label in (("consumption_tax_revenue", "소비세"),
                                ("dividend_tax_revenue", "배당세"),
                                ("minting_revenue", "주화 발행 수입")):
