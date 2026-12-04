@@ -121,6 +121,7 @@ def run(exe):
             run_history_dividend_tax_receipts(root, panel, Path(directory))
             run_history_minting(root, panel, Path(directory))
             run_history_government_offices(root, panel)
+            run_history_administration_tax_waste(root, panel, Path(directory))
             run_history_office_wage_law(root, panel, Path(directory))
             run_bundled_trial(root, panel, Path(directory))
             run_public_freight_works(root, panel)
@@ -1182,6 +1183,40 @@ def run_history_government_offices(root, panel):
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
     assert "국고: 80" in panel.budget.get() and "정부청사 행정력" not in panel.budget.get()
+
+
+def run_history_administration_tax_waste(root, panel, directory):
+    start = directory / "가상 행정력과 징수 손실.txt"
+    start.write_text(
+        "VIC25-HISTORY-2 ADMIN_TAX_WASTE 1836 1\n"
+        "land 7 WEST AAA\nland 19 EAST BBB\nland 22 NORTH CCC\n"
+        "food-start 7 3500000 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 1 0 1\n"
+        "state-status 7 incorporated\nstate-status 19 incorporated\n"
+        "executive-start AAA AAA-HEAD AAA-PM 50 0\n"
+        "executive-start BBB BBB-HEAD BBB-PM 80 0\n"
+        "executive-start CCC CCC-HEAD CCC-PM 90 0\n", encoding="ascii")
+    panel.country.set(panel.HISTORY)
+    with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(start)):
+        panel.new_button.invoke()
+        wait(root, panel)
+    for country, expected, line in (
+        ("AAA", {"generated": 100, "committed": 150, "balance": -50,
+                 "direct_tax_waste_ppm": 500_000}, "징수 손실률: 50%"),
+        ("BBB", {"generated": 100, "committed": 10, "balance": 90,
+                 "direct_tax_waste_ppm": 0}, "징수 손실률: 0%"),
+        ("CCC", None, "국가 행정력·징수 손실률: 자료 부족"),
+    ):
+        panel.history_choice.current(tuple(panel.history_choice["values"]).index(country))
+        panel.history_choice.event_generate("<<ComboboxSelected>>")
+        wait(root, panel)
+        assert panel.current["country"] == country
+        assert panel.current["national_administration"] == expected
+        assert line in panel.budget.get()
+        if expected is None:
+            assert "징수 손실률: 0%" not in panel.budget.get()
+            assert "국가 행정력: 공급" not in panel.budget.get()
+        else:
+            assert f"잔여 {expected['balance']}" in panel.budget.get()
 
 
 def run_history_office_wage_law(root, panel, directory):

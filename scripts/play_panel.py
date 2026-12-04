@@ -556,6 +556,15 @@ class PlayPanel:
                 budget += f"\n향후 7일 기본 주화 발행 예정: {status['weekly_base_minting']}"
             if "government_office_output" in status:
                 budget += f"\n정부청사 행정력: {status['government_office_output']}"
+            if "national_administration" in status:
+                administration = status["national_administration"]
+                if administration is None:
+                    budget += "\n국가 행정력·징수 손실률: 자료 부족"
+                else:
+                    waste = self._percent(administration["direct_tax_waste_ppm"])
+                    budget += (f"\n국가 행정력: 공급 {administration['generated']} · "
+                               f"사용 {administration['committed']} · 잔여 {administration['balance']}"
+                               f"\n행정력 부족에 따른 임금세·배당세 징수 손실률: {waste}%")
             budget += self._tariff_budget_line(status)
             if works := status.get("public_works"):
                 budget += f"\n누적 공사 지급액: {works['invoice_paid']}"
