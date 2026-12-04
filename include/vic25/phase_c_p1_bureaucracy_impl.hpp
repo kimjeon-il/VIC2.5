@@ -82,6 +82,17 @@ inline std::pair<Quantity,Quantity> IntegratedWorld::p1_daily_office_inputs(
                       office.method==P1OfficeMethod::horizontal?10:20),
             increment(office.method==P1OfficeMethod::switchboards?5:0)};
 }
+inline bool IntegratedWorld::p1_office_inputs_available(
+        const std::string& id,const P1OfficeEvidence& office,
+        Quantity paper,Quantity phones) const {
+    const auto& service=public_institutions_.at(id);
+    // A zero rounded debit does not make a required material optional.
+    // Inventory settlement remains integer and uses the actual daily debits.
+    return (office.method==P1OfficeMethod::simple||
+            stock(service.operator_id,service.region,"paper")>=std::max<Quantity>(1,paper))&&
+           (office.method!=P1OfficeMethod::switchboards||
+            stock(service.operator_id,service.region,"telephones")>=std::max<Quantity>(1,phones));
+}
 inline bool IntegratedWorld::p1_operating_office(
         const std::string& id,const P1OfficeEvidence& office) const {
     const auto& service=public_institutions_.at(id);
@@ -95,10 +106,7 @@ inline bool IntegratedWorld::administration_inputs_due(int day,int days_in_month
         if(office.method==P1OfficeMethod::simple)continue;
         const auto [paper,phones]=p1_daily_office_inputs(office,day,days_in_month);
         if((paper==0&&phones==0)||!p1_operating_office(id,office))continue;
-        const auto& service=public_institutions_.at(id);
-        if((paper==0||stock(service.operator_id,service.region,"paper")>=paper)&&
-           (phones==0||stock(service.operator_id,service.region,"telephones")>=phones))
-            return true;
+        if(p1_office_inputs_available(id,office,paper,phones))return true;
     }
     return false;
 }
@@ -119,9 +127,7 @@ inline void IntegratedWorld::phase_time_consume_administration_inputs() {
         const auto [paper,phones]=p1_daily_office_inputs(office,day,dim);
         if(paper==0&&phones==0)continue;
         const auto& service=public_institutions_.at(id);
-        if((paper>0&&stock(service.operator_id,service.region,"paper")<paper)||
-           (phones>0&&stock(service.operator_id,service.region,"telephones")<phones))
-            continue;
+        if(!p1_office_inputs_available(id,office,paper,phones))continue;
         if(paper>0) {
             if(phase_d_reservation_mode_)
                 resources_.assert_goods_available(
@@ -239,19 +245,18 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         // office region supplies labor for this physical building.
         const auto workers=employed_by(service.operator_id,service.region);
         const auto day=people_.native_calendar_day();
-        if(day>0&&people_.committed_previous_month_final_day()==0&&
-           office.method!=P1OfficeMethod::simple) {
-            const auto year=month()/12;
-            const auto mo=static_cast<int>(month()%12)+1;
+        if(day>0&&office.method!=P1OfficeMethod::simple) {
+            const auto supply_month=people_.committed_previous_month_final_day()!=0?
+                month()-1:month();
+            const auto year=supply_month/12;
+            const auto mo=static_cast<int>(supply_month%12)+1;
             const bool leap=year%4==0&&(year%100!=0||year%400==0);
             const int dim=mo==2?(leap?29:28):
                 ((mo==4||mo==6||mo==9||mo==11)?30:31);
             const auto [paper,phones]=p1_daily_office_inputs(office,day,dim);
             const bool consumed=p1_office_consumed_.contains(id)&&
-                p1_office_consumed_.at(id)==std::make_pair(month(),day);
-            if(!consumed&&
-               ((paper>0&&stock(service.operator_id,service.region,"paper")<paper)||
-                (phones>0&&stock(service.operator_id,service.region,"telephones")<phones)))
+                p1_office_consumed_.at(id)==std::make_pair(supply_month,day);
+            if(!consumed&&!p1_office_inputs_available(id,office,paper,phones))
                 continue;
         }
         const auto needed=phaseb::mul_checked(office.levels,

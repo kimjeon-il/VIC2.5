@@ -2181,7 +2181,8 @@ static daily::World population_bureaucracy_fixture(
         const std::string& group,const std::string& selected,
         const std::string& authority="national",
         const std::string& amendment="",bool preexisting=false,
-        bool funded=true,P1OfficeMethod method=P1OfficeMethod::simple) {
+        bool funded=true,P1OfficeMethod method=P1OfficeMethod::simple,
+        Quantity paper_supply=40,Quantity phone_supply=10) {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
     geo.seed_province(1,"CORE","A");
@@ -2202,8 +2203,8 @@ static daily::World population_bureaucracy_fixture(
     }
     c.seed_actor("OFFICE",funded?1000:0);
     if(method==P1OfficeMethod::switchboards) {
-        c.seed_stock("OFFICE","CORE","paper",40);
-        c.seed_stock("OFFICE","CORE","telephones",10);
+        if(paper_supply>0)c.seed_stock("OFFICE","CORE","paper",paper_supply);
+        if(phone_supply>0)c.seed_stock("OFFICE","CORE","telephones",phone_supply);
     }
     c.p1_set_incorporation("CORE",true);
     c.p1_set_incorporation("DEPENDENCY",false);
@@ -2261,6 +2262,32 @@ static void inactive_office_does_not_consume_inputs() {
               c.stock("OFFICE","CORE","telephones")== (funded?5:10),
               "an unfunded administration consumed paper or telephones");
     }
+}
+
+static void office_shortage_does_not_disappear_on_rounding_days() {
+    for(const auto [paper,phones] : {std::pair{40,0},std::pair{0,10},std::pair{0,0}}) {
+        auto world=population_bureaucracy_fixture("","","national","",false,
+            true,P1OfficeMethod::switchboards,paper,phones);
+        for(int day=1;day<=32;++day) {
+            world.advance_day();
+            const auto& c=world.engine().base().core().core();
+            check(c.p1_bureaucracy("A").office_output==0,
+                  "missing office supply produced bureaucracy on a rounding or closing day");
+            check(c.stock("OFFICE","CORE","paper")==paper&&
+                  c.stock("OFFICE","CORE","telephones")==phones,
+                  "office used part of a basket it could not operate");
+        }
+    }
+    auto exact=population_bureaucracy_fixture("","","national","",false,
+        true,P1OfficeMethod::switchboards,20,5);
+    for(int day=1;day<=31;++day) {
+        exact.advance_day();
+        check(exact.engine().base().core().core().p1_bureaucracy("A").office_output==100,
+              "office with a full input basket should work throughout January");
+    }
+    exact.advance_day();
+    check(exact.engine().base().core().core().p1_bureaucracy("A").office_output==0,
+          "office should stop when supplies run out on the next day");
 }
 
 static void national_base_laws_change_only_incorporated_pop_administration() {
@@ -2757,6 +2784,7 @@ int main(){
         national_bureaucracy_amendments_change_only_funded_generation();
         government_office_wage_modifiers_respect_enacted_national_scope();
         inactive_office_does_not_consume_inputs();
+        office_shortage_does_not_disappear_on_rounding_days();
         no_colonial_affairs_adds_only_verified_homeland_acceptance();
         canonical_named_acceptance_changes_only_verified_pop_and_country();
         acceptance_and_five_tier_rights();
