@@ -2825,7 +2825,7 @@ static void origin_market_migration_counts_real_unemployment() {
     seed.seed_actor("EMP",100000);
     auto& p=seed.seed_population();
     const auto add=[&](const std::string& livelihood,std::int64_t birthday,People count) {
-        const auto h=p.household_profile({"HOME",livelihood,"shared",0});
+        const auto h=p.household_profile({"HOME",livelihood+"-"+std::to_string(birthday),"shared",0});
         const auto e=p.economic_profile({"HOME","worker",livelihood,"employee",p.default_education()});
         const auto d=p.demographic_profile({"HOME",birthday,phaseb::Sex::male,
             "culture","faith","citizen","free",p.default_health(),phaseb::Service::civilian});
