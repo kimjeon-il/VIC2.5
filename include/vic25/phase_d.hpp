@@ -113,6 +113,15 @@ inline bool building_recipe_materials_match(const building::OperatingProfile& sp
         }
         if(!groceries||!has("sugar")||!has("glass"))return false;
     }
+    // Explicit, physically compatible tooling methods. Coefficients and tech
+    // adoption still belong to the scenario's registered recipe.
+    if(spec.id=="vic3_115.urban.tooling_workshops") {
+        if(recipe.outputs.empty()||
+           std::any_of(recipe.outputs.begin(),recipe.outputs.end(),
+                [&](const Input& row){return !spec.output_allowed(row.good);}))
+            return false;
+        return has("wood") || (has("steel")&&has("rubber"));
+    }
     const bool four_input_telephones=spec.id=="vic3_115.urban.electrics_industries"&&
         recipe.outputs.size()==1&&recipe.outputs.front().good=="telephones"&&
         has("iron")&&has("rubber")&&has("copper");
@@ -521,10 +530,9 @@ inline Quantity law_verified_yield(Quantity before,Quantity produced,
 // colonial manufacturing modifiers. Raw ResourceSite extraction is separate.
 inline std::int64_t law_unincorporated_recipe_throughput_ppm(
         const DomainState& state,const phasec::IntegratedWorld& c,
-        const IndustryRecipe& recipe) {
-    const auto& facility=c.facility(recipe.site);
-    if(c.p1_region_incorporated(facility.region).value_or(true))return 0;
-    const auto& country=c.sovereignty(facility.region);
+        const IndustryRecipe& recipe,const std::string& region) {
+    if(c.p1_region_incorporated(region).value_or(true))return 0;
+    const auto& country=c.sovereignty(region);
     if(!c.has_government(country)||
        c.p2_selected_law(country,"colonization")!="colonial_exploitation")
         return 0;
@@ -548,6 +556,73 @@ inline std::int64_t law_unincorporated_recipe_throughput_ppm(
         current=declared->second.parent;
     }
     return 0;
+}
+inline std::int64_t law_unincorporated_recipe_throughput_ppm(
+        const DomainState& state,const phasec::IntegratedWorld& c,
+        const IndustryRecipe& recipe) {
+    return law_unincorporated_recipe_throughput_ppm(state,c,recipe,
+        c.facility(recipe.site).region);
+}
+// Single enacted-law projection shared by physical production and investment
+// forecasts. The forecast is read-only, including for a not-yet-built site.
+struct RecipeYieldRule {
+    std::int64_t multiplier{1'000'000};
+    bool preserve_positive_unit{};
+    [[nodiscard]] Quantity adjusted(Quantity normal) const {
+        require(normal>=0,"negative recipe output");
+        const auto rounded=phaseb::add_checked(
+            phaseb::mul_checked(normal/1'000'000,multiplier),
+            phaseb::mul_checked(normal%1'000'000,multiplier)/1'000'000);
+        return preserve_positive_unit&&multiplier>0&&normal>0?
+            std::max<Quantity>(1,rounded):rounded;
+    }
+};
+inline RecipeYieldRule recipe_yield_rule(const DomainState& state,
+        const phasec::IntegratedWorld& c,const IndustryRecipe& r,
+        const std::string& region) {
+    const auto binding=state.site_archetypes.find(r.site);
+    const auto production_group=[&]() -> std::string {
+        if(binding!=state.site_archetypes.end()) {
+            const auto* archetype=building::find(binding->second);
+            if(archetype && archetype->industry==r.industry_class &&
+               !archetype->throughput_modifier.empty())
+                return std::string(archetype->throughput_modifier);
+        }
+        const auto& type=r.industry_class;
+        if(type=="bg_manufacturing"||type=="manufacturing")
+            return "building_group_bg_manufacturing_throughput_add";
+        if(type=="bg_agriculture"||type=="agriculture")
+            return "building_group_bg_agriculture_throughput_add";
+        if(type=="bg_plantations"||type=="plantations")
+            return "building_group_bg_plantations_throughput_add";
+        if(type=="bg_ranching"||type=="ranching")
+            return "building_group_bg_ranching_throughput_add";
+        if(type=="bg_mining"||type=="mining")
+            return "building_group_bg_mining_throughput_add";
+        return "";
+    }();
+    const auto colonial=law_unincorporated_recipe_throughput_ppm(state,c,r,region);
+    const auto arts=binding!=state.site_archetypes.end()&&
+        binding->second=="vic3_115.urban.arts_academy"?
+        c.p2_art_academy_throughput_ppm(c.sovereignty(region)):0;
+    auto bonus=phaseb::add_checked(colonial,arts);
+    if(!production_group.empty()) {
+        const auto country=c.sovereignty(region);
+        if(c.has_government(country)) {
+            const bool sourced_agriculture=
+                production_group=="building_group_bg_agriculture_throughput_add"||
+                production_group=="building_group_bg_plantations_throughput_add"||
+                production_group=="building_group_bg_ranching_throughput_add";
+            const auto legal=sourced_agriculture?
+                c.p2_agricultural_throughput_ppm(country,production_group):
+                c.p2_modifier_ppm(country,production_group);
+            bonus=phaseb::add_checked(bonus,phaseb::add_checked(
+                legal,c.p3_trait_modifier_ppm(country,production_group)));
+        }
+    }
+    const auto multiplier=std::clamp<std::int64_t>(
+        phaseb::add_checked(1'000'000,bonus),0,2'000'000);
+    return {multiplier,colonial<0||arts<0};
 }
 // Industry-class parents are explicit Phase D taxonomy: do not assign a
 // plantation/farm law to an unknown mine from the name of its output good.
@@ -1220,61 +1295,9 @@ public:
         occupy_site(r.site,capacity);
         std::vector<std::pair<std::string,Quantity>> inputs,outputs;
         for(const auto& x:r.inputs)inputs.emplace_back(x.good,product(batches,x.per_unit));
-        // A throughput modifier changes actual goods per paid batch, not
-        // the number of completed batches or workers/inputs consumed.
-        // Only explicit industry class IDs may opt in: never guess industry
-        // from a company name, product label or national culture.
-        const auto binding=d_.site_archetypes.find(r.site);
-        const auto production_group=[&]() -> std::string {
-            if(binding!=d_.site_archetypes.end()) {
-                const auto* archetype=building::find(binding->second);
-                if(archetype && archetype->industry==r.industry_class &&
-                   !archetype->throughput_modifier.empty())
-                    return std::string(archetype->throughput_modifier);
-            }
-            const auto& type=r.industry_class;
-            if(type=="bg_manufacturing"||type=="manufacturing")
-                return "building_group_bg_manufacturing_throughput_add";
-            if(type=="bg_agriculture"||type=="agriculture")
-                return "building_group_bg_agriculture_throughput_add";
-            if(type=="bg_plantations"||type=="plantations")
-                return "building_group_bg_plantations_throughput_add";
-            if(type=="bg_ranching"||type=="ranching")
-                return "building_group_bg_ranching_throughput_add";
-            if(type=="bg_mining"||type=="mining")
-                return "building_group_bg_mining_throughput_add";
-            return "";
-        }();
-        const auto colonial=law_unincorporated_recipe_throughput_ppm(d_,c_,r);
-        const auto arts=binding!=d_.site_archetypes.end()&&
-            binding->second=="vic3_115.urban.arts_academy"?
-            c_.p2_art_academy_throughput_ppm(c_.sovereignty(f.region)):0;
-        auto bonus=phaseb::add_checked(colonial,arts);
-        if(!production_group.empty()) {
-            const auto country=c_.sovereignty(f.region);
-            if(c_.has_government(country)) {
-                const bool sourced_agriculture=
-                    production_group=="building_group_bg_agriculture_throughput_add"||
-                    production_group=="building_group_bg_plantations_throughput_add"||
-                    production_group=="building_group_bg_ranching_throughput_add";
-                const auto legal=sourced_agriculture?
-                    c_.p2_agricultural_throughput_ppm(country,production_group):
-                    c_.p2_modifier_ppm(country,production_group);
-                bonus=phaseb::add_checked(bonus,phaseb::add_checked(
-                    legal,c_.p3_trait_modifier_ppm(country,production_group)));
-            }
-        }
-        const auto multiplier=std::clamp<std::int64_t>(
-            phaseb::add_checked(1'000'000,bonus),0,2'000'000);
+        const auto yield_rule=recipe_yield_rule(d_,c_,r,f.region);
         const auto adjusted=[&](Quantity per_unit)->Quantity {
-            const auto normal=product(batches,per_unit);
-            const auto rounded=phaseb::add_checked(
-                phaseb::mul_checked(normal/1'000'000,multiplier),
-                phaseb::mul_checked(normal%1'000'000,multiplier)/1'000'000);
-            // Whole-unit granularity: a debuff may not invalidate a real
-            // one-unit process the existing transform requires to be positive.
-            return (colonial<0||arts<0)&&multiplier>0&&normal>0?
-                std::max<Quantity>(1,rounded):rounded;
+            return yield_rule.adjusted(product(batches,per_unit));
         };
         for(const auto& x:r.outputs)outputs.emplace_back(x.good,adjusted(x.per_unit));
         for(const auto& x:r.byproducts)
