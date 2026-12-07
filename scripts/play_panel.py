@@ -204,6 +204,19 @@ class PlayPanel:
         self.consumption_button.grid(row=0, column=2)
         self.consumption_preview = ttk.Label(self.consumption_box, wraplength=550, justify="left")
         self.consumption_preview.grid(row=1, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        self.government_wages = ttk.Frame(actions)
+        self.government_wages.grid(row=6, column=0, columnspan=4, sticky="w", pady=(5, 0))
+        ttk.Label(self.government_wages, text="공무원 급여:").grid(row=0, column=0)
+        self.government_wage_choice = ttk.Combobox(self.government_wages, width=9,
+            values=tuple(self.TAX_LEVELS), state="readonly")
+        self.government_wage_choice.grid(row=0, column=1, padx=5)
+        self.government_wage_choice.bind("<Return>", lambda event: self.set_government_wages())
+        self.government_wage_button = ttk.Button(self.government_wages, text="급여 변경 후 하루 진행",
+                                                 command=self.set_government_wages)
+        self.government_wage_button.grid(row=0, column=2)
+        self.government_wage_status = ttk.Label(self.government_wages)
+        self.government_wage_status.grid(row=0, column=3, padx=5)
+        self.government_wages.grid_remove()
         self.spending_label = ttk.Label(actions, text="하루 공공사업 한도:")
         self.spending_label.grid(row=2, column=1, pady=(4, 0))
         self.spending_entry = ttk.Entry(actions, textvariable=self.spending, width=9)
@@ -299,6 +312,21 @@ class PlayPanel:
                 widget.grid_remove()
         self._update_tax_level_preview()
         self._update_consumption_tax()
+        wage_level = self.current.get("government_wage_level") if history else None
+        if wage_level:
+            self.government_wages.grid()
+            key = (self.current["country"], wage_level)
+            if getattr(self, "_government_wage_selection", None) != key:
+                label = next(label for label, level in self.TAX_LEVELS.items() if level == wage_level)
+                self.government_wage_choice.set(label)
+                self._government_wage_selection = key
+            modifier = self.current["government_wage_modifier_ppm"] / 10_000
+            self.government_wage_status.configure(text=f"현재 조정률 {modifier:+g}%")
+        else:
+            self.government_wages.grid_remove()
+            self._government_wage_selection = None
+        self.government_wage_choice.configure(state="readonly" if ready and wage_level else "disabled")
+        self.government_wage_button.state(["!disabled"] if ready and wage_level else ["disabled"])
         budget = self._budget(self.current)
         history_works = history and "public_works" in self.current
         spending_ready = ready and (history_works or spending_vote or
@@ -980,6 +1008,13 @@ class PlayPanel:
         if row and (row["active"] or row["can_add"]):
             action = "remove" if row["active"] else "add"
             self._send(f"consumption-tax {action} {row['good']}")
+
+    def set_government_wages(self):
+        status = self.current or {}
+        active = status.get("government_wage_level")
+        level = self.TAX_LEVELS.get(self.government_wage_choice.get())
+        if active and level and level != active:
+            self._send("government-wages " + level)
 
     def set_income_tax(self):
         if (not self.current or self._industry(self.current) or self._legislature(self.current)

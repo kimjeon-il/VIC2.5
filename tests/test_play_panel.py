@@ -121,6 +121,7 @@ def run(exe):
             run_history_dividend_tax_receipts(root, panel, Path(directory))
             run_history_minting(root, panel, Path(directory))
             run_history_government_offices(root, panel)
+            run_history_government_wages(root, panel)
             run_history_unpaid_public_wages(root, panel, Path(directory))
             run_history_administration_tax_waste(root, panel, Path(directory))
             run_history_office_wage_law(root, panel, Path(directory))
@@ -1184,6 +1185,29 @@ def run_history_government_offices(root, panel):
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
     assert "국고: 80" in panel.budget.get() and "정부청사 행정력" not in panel.budget.get()
+
+
+def run_history_government_wages(root, panel):
+    start = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-government-offices.txt"
+    panel.country.set(panel.HISTORY)
+    with patch.object(play_panel.filedialog, "askopenfilename", return_value=str(start)):
+        panel.new_button.invoke()
+        wait(root, panel)
+    panel.history_choice.current(0)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert panel.government_wage_choice.winfo_ismapped()
+    assert panel.government_wage_choice.instate(["readonly", "!disabled"])
+    assert panel.government_wage_choice.current() == 2
+    panel.government_wage_choice.current(4)
+    panel.government_wage_button.invoke()
+    wait(root, panel)
+    assert panel.current["government_wage_level"] == "very_high"
+    assert "+30%" in panel.government_wage_status.cget("text")
+    panel.history_choice.current(1)
+    panel.history_choice.event_generate("<<ComboboxSelected>>")
+    wait(root, panel)
+    assert not panel.government_wage_choice.winfo_ismapped()
 
 
 def run_history_unpaid_public_wages(root, panel, directory):

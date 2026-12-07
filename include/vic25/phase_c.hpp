@@ -71,6 +71,22 @@ inline std::optional<WageTaxLevel> parse_wage_tax_level(std::string_view name) {
     return static_cast<WageTaxLevel>(it-wage_tax_level_names.begin());
 }
 
+enum class GovernmentWageLevel : std::uint8_t {
+    very_low, low, medium, high, very_high
+};
+
+inline constexpr std::array<std::string_view,5> government_wage_level_names{
+    "very_low","low","medium","high","very_high"};
+// Victoria 3 1.15.3, government_wages_*; military pay is a separate policy.
+inline constexpr std::array<int,5> government_wage_modifier_ppm{
+    -300'000,-150'000,0,150'000,300'000};
+
+inline std::optional<GovernmentWageLevel> parse_government_wage_level(std::string_view name) {
+    const auto it=std::find(government_wage_level_names.begin(),government_wage_level_names.end(),name);
+    if(it==government_wage_level_names.end())return std::nullopt;
+    return static_cast<GovernmentWageLevel>(it-government_wage_level_names.begin());
+}
+
 // Wage component only. The other bases do not flow through payroll.
 // Victoria 3 1.15.2: common/laws/01_taxation.txt, very low to very high.
 inline std::optional<int> canonical_wage_tax_ppm(std::string_view law,WageTaxLevel level) {
@@ -3960,7 +3976,9 @@ public:
                p1_institutions_.at(id).country!=country->second)continue;
             constexpr std::int64_t unit=1'000'000;
             const auto ppm=std::clamp<std::int64_t>(
-                unit+p2_government_office_wage_modifier_ppm(country->second),0,2*unit);
+                unit+p2_government_office_wage_modifier_ppm(country->second)+
+                  government_wage_modifier_ppm.at(static_cast<std::size_t>(
+                      country_government_wage_level(country->second))),0,2*unit);
             return phaseb::add_checked(phaseb::mul_checked(base/unit,ppm),
                 phaseb::mul_checked(base%unit,ppm)/unit);
         }
@@ -4416,6 +4434,24 @@ public:
         country_income_tax_.erase(country);
         country_wage_tax_levels_.insert_or_assign(country,level);
         events_.push_back("executive-wage-tax-level:"+country);
+    }
+    [[nodiscard]] GovernmentWageLevel country_government_wage_level(
+            const std::string& country) const {
+        const auto it=country_government_wage_levels_.find(country);
+        return it==country_government_wage_levels_.end()?GovernmentWageLevel::medium:it->second;
+    }
+    void set_executive_government_wage_level(const std::string& country,
+            const std::string& proposer,GovernmentWageLevel level) {
+        require_stage({9});
+        ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
+               governments_.at(country).prime_minister==proposer&&p1_has_office(country),
+               "unauthorized government wage policy");
+        ensure(static_cast<std::size_t>(level)<government_wage_level_names.size()&&
+               country_government_wage_level(country)!=level,
+               "invalid or unchanged government wage level");
+        if(level==GovernmentWageLevel::medium)country_government_wage_levels_.erase(country);
+        else country_government_wage_levels_.insert_or_assign(country,level);
+        events_.push_back("executive-government-wage-level:"+country);
     }
     [[nodiscard]] int income_tax_ppm() const { return income_tax_ppm_; } // legacy only
     [[nodiscard]] int income_tax_ppm(const std::string& country)const {
@@ -6034,6 +6070,10 @@ public:
             ensure(has_country_treasury(country)&&!country_income_tax_.contains(country)&&
                    static_cast<std::size_t>(level)<wage_tax_level_names.size(),
                    "invalid country wage tax level");
+        for(const auto& [country,level]:country_government_wage_levels_)
+            ensure(has_country_treasury(country)&&level!=GovernmentWageLevel::medium&&
+                   static_cast<std::size_t>(level)<government_wage_level_names.size(),
+                   "invalid country government wage level");
         for(const auto& [effective,policies]:scheduled_country_income_tax_) {
             ensure(effective>0,"invalid scheduled country tax date");
             for(const auto& [country,ppm]:policies)
@@ -6488,6 +6528,7 @@ private:
     // loans and spending remain authoritative in the C financial ledger.
     std::map<std::string,int> country_income_tax_;
     std::map<std::string,WageTaxLevel> country_wage_tax_levels_;
+    std::map<std::string,GovernmentWageLevel> country_government_wage_levels_;
     std::set<std::string> civilian_spending_cap_grants_;
     std::map<std::string,Money> civilian_spending_caps_;
     std::map<std::string,std::pair<std::int64_t,Money>> pending_civilian_spending_caps_;
