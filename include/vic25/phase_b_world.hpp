@@ -369,17 +369,30 @@ public:
         for(const auto& [id,job]:jobs_)if(!eligible_for(id,job.requirements,policy))bad.push_back(id);
         for(Id id:bad)release(id,employed(id));
     }
+    [[nodiscard]] bool labor_participates(Id id,const LaborRule& rule={}) const {
+        const auto& d=demographic(slice(id).key.demographic);
+        const auto age=age_months_slice(id);
+        const auto sex_flag=static_cast<std::uint8_t>(1U << static_cast<std::uint8_t>(d.sex));
+        return age>=rule.minimum_age_months&&age<rule.maximum_age_months&&
+            (d.service==Service::civilian||d.service==Service::reserve)&&
+            (rule.allowed_sexes_mask&sex_flag);
+    }
+    [[nodiscard]] People unemployed_in_slice(Id id,const LaborRule& rule={}) const {
+        if(!labor_participates(id,rule))return 0;
+        const auto& s=slice(id);
+        const auto& e=economic(s.key.economic);
+        if(e.livelihood=="self_employed"||e.livelihood=="subsistence"||e.livelihood=="inactive")
+            return 0;
+        return s.count-employed(id);
+    }
     [[nodiscard]] LaborReport labor(const LaborRule& rule={}) const {
         LaborReport result; result.population=population();
         for(const auto& [id,s]:slices_){
-            const auto& d=demographic(s.key.demographic);
             const auto& e=economic(s.key.economic);
             const auto age=age_months_slice(id);
             if(age<rule.minimum_age_months || age>=rule.maximum_age_months){ result.inactive=add_checked(result.inactive,s.count);continue; }
             result.working_age=add_checked(result.working_age,s.count);
-            const auto sex_flag = static_cast<std::uint8_t>(1U << static_cast<std::uint8_t>(d.sex));
-            if((d.service != Service::civilian && d.service != Service::reserve) ||
-               !(rule.allowed_sexes_mask & sex_flag)) {
+            if(!labor_participates(id,rule)) {
                 result.inactive=add_checked(result.inactive,s.count);continue;
             }
             result.eligible=add_checked(result.eligible,s.count);

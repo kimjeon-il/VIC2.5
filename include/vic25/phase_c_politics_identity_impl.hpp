@@ -311,7 +311,8 @@ inline void IntegratedWorld::apply_market_job_migration(
             return observations.at(a).staple_coverage_bp>observations.at(b).staple_coverage_bp;
         });
     }
-    std::map<std::string,People> outflow;
+    struct Origin { People population{}, unemployed{}, remaining{}; };
+    std::map<std::string,Origin> outflow;
     struct Candidate { Id slice; People unemployed; int coverage; };
     std::vector<Candidate> starting_population;
     for(const auto& [id,row]:people_.slices()) {
@@ -319,8 +320,9 @@ inline void IntegratedWorld::apply_market_job_migration(
         const auto origin=observations.find(dem.region);
         if(origin==observations.end()||!origin->second.staple_coverage_bp||
            !destinations.contains(origin->second.market))continue;
-        auto& population=outflow[dem.region];
-        population=phaseb::add_checked(population,row.count);
+        auto& counters=outflow[dem.region];
+        counters.population=phaseb::add_checked(counters.population,row.count);
+        counters.unemployed=phaseb::add_checked(counters.unemployed,people_.unemployed_in_slice(id));
         const auto unemployed=row.count-people_.employed(id);
         const auto& profession=people_.economic(row.key.economic).profession;
         if(unemployed>0&&(profession=="worker"||profession=="unskilled_worker")&&
@@ -328,11 +330,13 @@ inline void IntegratedWorld::apply_market_job_migration(
            people_.eligible_for(id,phaseb::JobRequirements{}))
             starting_population.push_back({id,unemployed,*origin->second.staple_coverage_bp});
     }
-    for(auto& [region,total]:outflow) {
+    for(auto& [region,counters]:outflow) {
         (void)region;
-        // Caller runs this settlement at most weekly. These two bounds
-        // alone are not the full vanilla migration formula.
-        total=total>=20'000?total/200:0;
+        // Vanilla 1.15.3 adds 5% of origin unemployment after the 0.5%
+        // population clamp. Food coverage, receiving jobs and legal bars
+        // remain separate pilot constraints; this is not the pull formula.
+        counters.remaining=counters.population>=20'000
+            ?phaseb::add_checked(counters.population/200,counters.unemployed/20):0;
     }
     // An arrival can merge into a pre-existing slice. Processing higher
     // coverage first ensures arrivals never move again during this pass.
@@ -341,7 +345,7 @@ inline void IntegratedWorld::apply_market_job_migration(
     for(const auto& starting:starting_population) {
         const auto& row=people_.slice(starting.slice);
         const auto origin=people_.demographic(row.key.demographic).region;
-        auto& budget=outflow.at(origin);
+        auto& budget=outflow.at(origin).remaining;
         People remaining=starting.unemployed;
         for(const auto& target:destinations.at(observations.at(origin).market)) {
             if(budget<=0||remaining<=0)break;
