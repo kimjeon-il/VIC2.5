@@ -72,15 +72,35 @@ inline bool IntegratedWorld::p1_office_funded(const std::string& country,
     return cash(operator_id)>0||
         (has_country_treasury(country)&&cash(country_treasury(country))>0);
 }
-inline std::pair<Quantity,Quantity> IntegratedWorld::p1_daily_office_inputs(
-        const P1OfficeEvidence& office,int day,int days_in_month) const {
-    const auto increment=[&](Quantity unit) {
-        return vic25::daily_budget::increment(
-            phaseb::mul_checked(office.levels,unit),day,days_in_month);
+inline std::pair<IntegratedWorld::P1OfficeInputs,IntegratedWorld::P1OfficeInputs>
+IntegratedWorld::p1_daily_office_inputs(
+        const P1OfficeEvidence& office,int days_in_month) const {
+    if(days_in_month<28||days_in_month>31)
+        throw std::invalid_argument("TIME_ERR_INVALID_DAILY_CAPACITY");
+    const auto& service=public_institutions_.at(office.institution);
+    const auto needed=phaseb::mul_checked(office.levels,office.workers_per_level);
+    const auto productive=std::min(employed_by(service.operator_id,service.region),needed);
+    const auto previous=p1_office_input_fraction_.find(office.institution);
+    const auto carry=previous==p1_office_input_fraction_.end()
+        ?P1OfficeInputs{}:previous->second;
+    const auto divisor=phaseb::mul_checked(office.workers_per_level,days_in_month);
+    const auto scale=p1_office_days_denominator_/days_in_month;
+    const auto ticks=phaseb::mul_checked(office.workers_per_level,p1_office_days_denominator_);
+    const auto settle=[&](Quantity unit,Quantity fraction) {
+        // Preserve sub-unit demand exactly through short months, staffing
+        // changes and save/reload. Debit only whole inventory units.
+        const auto numerator=phaseb::mul_checked(productive,unit);
+        const auto accrued=phaseb::add_checked(
+            phaseb::mul_checked(numerator%divisor,scale),fraction);
+        return std::pair{phaseb::add_checked(numerator/divisor,accrued/ticks),
+                         accrued%ticks};
     };
-    return {increment(office.method==P1OfficeMethod::simple?0:
-                      office.method==P1OfficeMethod::horizontal?10:20),
-            increment(office.method==P1OfficeMethod::switchboards?5:0)};
+    const auto [paper,paper_fraction]=settle(
+        office.method==P1OfficeMethod::simple?0:
+        office.method==P1OfficeMethod::horizontal?10:20,carry.first);
+    const auto [phones,phone_fraction]=settle(
+        office.method==P1OfficeMethod::switchboards?5:0,carry.second);
+    return {{paper,phones},{paper_fraction,phone_fraction}};
 }
 inline bool IntegratedWorld::p1_office_inputs_available(
         const std::string& id,const P1OfficeEvidence& office,
@@ -102,10 +122,11 @@ inline bool IntegratedWorld::p1_operating_office(
         employed_by(service.operator_id,service.region)>0;
 }
 inline bool IntegratedWorld::administration_inputs_due(int day,int days_in_month) const {
+    if(day<1||day>days_in_month)return false;
     for(const auto& [id,office]:p1_offices_) {
         if(office.method==P1OfficeMethod::simple)continue;
-        const auto [paper,phones]=p1_daily_office_inputs(office,day,days_in_month);
-        if((paper==0&&phones==0)||!p1_operating_office(id,office))continue;
+        if(!p1_operating_office(id,office))continue;
+        const auto [paper,phones]=p1_daily_office_inputs(office,days_in_month).first;
         if(p1_office_inputs_available(id,office,paper,phones))return true;
     }
     return false;
@@ -124,8 +145,8 @@ inline void IntegratedWorld::phase_time_consume_administration_inputs() {
             continue;
         if(p1_office_consumed_.contains(id)&&
            p1_office_consumed_.at(id)==std::make_pair(month(),day))continue;
-        const auto [paper,phones]=p1_daily_office_inputs(office,day,dim);
-        if(paper==0&&phones==0)continue;
+        const auto [debit,fraction]=p1_daily_office_inputs(office,dim);
+        const auto [paper,phones]=debit;
         const auto& service=public_institutions_.at(id);
         if(!p1_office_inputs_available(id,office,paper,phones))continue;
         if(paper>0) {
@@ -142,8 +163,10 @@ inline void IntegratedWorld::phase_time_consume_administration_inputs() {
                     phones,stock(service.operator_id,service.region,"telephones"));
             goods_.consume({service.operator_id,service.region,"telephones"},phones);
         }
+        if(fraction==P1OfficeInputs{})p1_office_input_fraction_.erase(id);
+        else p1_office_input_fraction_.insert_or_assign(id,fraction);
         p1_office_consumed_[id]={month(),day};
-        events_.push_back("p1-real-government-office-inputs:"+id);
+        if(paper||phones)events_.push_back("p1-real-government-office-inputs:"+id);
     }
 }
 
@@ -253,11 +276,12 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             const bool leap=year%4==0&&(year%100!=0||year%400==0);
             const int dim=mo==2?(leap?29:28):
                 ((mo==4||mo==6||mo==9||mo==11)?30:31);
-            const auto [paper,phones]=p1_daily_office_inputs(office,day,dim);
             const bool consumed=p1_office_consumed_.contains(id)&&
                 p1_office_consumed_.at(id)==std::make_pair(supply_month,day);
-            if(!consumed&&!p1_office_inputs_available(id,office,paper,phones))
-                continue;
+            if(!consumed) {
+                const auto debit=p1_daily_office_inputs(office,dim).first;
+                if(!p1_office_inputs_available(id,office,debit.first,debit.second))continue;
+            }
         }
         const auto needed=phaseb::mul_checked(office.levels,
                                              office.workers_per_level);

@@ -554,6 +554,10 @@ struct SnapshotCodec {
             ar(w.p1_army_ratings_);
             ar(w.p1_verified_navies_);
         }
+        if(!w.p1_office_input_fraction_.empty()) {
+            ar(std::string("VIC25_PHASEC_P1_ADMIN_INPUT_FRACTIONS_1"));
+            ar(w.p1_office_input_fraction_);
+        }
         if(!w.p1_office_consumed_.empty()) {
             ar(std::string("VIC25_PHASEC_P1_ADMIN_INPUTS_1"));
             ar(w.p1_office_consumed_);
@@ -717,7 +721,7 @@ struct SnapshotCodec {
              seen_armies=false,seen_estates=false,seen_p1=false,
              seen_p1_capacities=false,seen_p1_bureaucracy=false,
              seen_value_added=false,seen_military_standing=false,
-             seen_admin_inputs=false,
+             seen_admin_inputs=false,seen_admin_input_fractions=false,
              seen_p4=false,seen_p2=false,seen_people=false,seen_procedures=false,
              seen_p3=false,seen_ideologies=false,seen_identity=false,
              seen_p5=false,seen_guerrilla=false,
@@ -876,6 +880,12 @@ struct SnapshotCodec {
                    w.p1_army_ratings_.size()>500'000||
                    w.p1_verified_navies_.size()>100'000)
                     throw std::runtime_error("oversized real military standing");
+            } else if(extension=="VIC25_PHASEC_P1_ADMIN_INPUT_FRACTIONS_1"&&
+                      !seen_admin_input_fractions) {
+                seen_admin_input_fractions=true;
+                ar(w.p1_office_input_fraction_);
+                if(w.p1_office_input_fraction_.size()>500'000)
+                    throw std::runtime_error("oversized fractional office input journal");
             } else if(extension=="VIC25_PHASEC_P1_ADMIN_INPUTS_1"&&
                       !seen_admin_inputs) {
                 seen_admin_inputs=true;
@@ -1128,6 +1138,18 @@ struct SnapshotCodec {
         // decisions trailer, which may appear AFTER the P2 base-law trailer.
         if(seen_p2)w.p2_rebuild_due_index();
         if(seen_separation)w.p2_rebuild_assent_due_index();
+        for(const auto& [id,carry]:w.p1_office_input_fraction_) {
+            const auto office=w.p1_offices_.find(id);
+            if(office==w.p1_offices_.end()||
+               office->second.method==P1OfficeMethod::simple)
+                throw std::runtime_error("invalid fractional office input record");
+            const auto limit=phaseb::mul_checked(office->second.workers_per_level,
+                                                w.p1_office_days_denominator_);
+            if(carry.first<0||carry.second<0||carry.first>=limit||carry.second>=limit||
+               (carry.first==0&&carry.second==0)||
+               (office->second.method!=P1OfficeMethod::switchboards&&carry.second!=0))
+                throw std::runtime_error("invalid fractional office input balance");
+        }
         w.validate();
         return w;
     }

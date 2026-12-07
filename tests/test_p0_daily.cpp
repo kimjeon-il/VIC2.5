@@ -423,18 +423,20 @@ static void administration_requires_staff_in_the_office_region() {
         policy.daily_food_units_per_person=0;
         policy.monthly_clothing_units_per_person=0;
         p0::DailyGame game(daily::World::adopt(std::move(gh),17),policy);
-        for(int day=0;day<3;++day)game.advance_day();
+        for(int day=0;day<6;++day)game.advance_day();
+        require_test(c(game).stock("A","OFFICE-REG","paper")==3,
+                     "a half-staffed office should not consume its first paper at full-staff speed");
         p0::DailyGame replay(daily::SnapshotCodec::decode(
             daily::SnapshotCodec::encode(game.world())),policy);
         game.advance_day();replay.advance_day();
         const auto& state=c(game);
-        require_test(state.cash(remote_wallet)==4,
+        require_test(state.cash(remote_wallet)==7,
                      "staff in another region must still receive their real government wage");
         require_test(state.p1_bureaucracy("A").office_output==(share_local_staff?25:0),
                      "a government office must not count staff paid by the same treasury in another region");
         require_test(state.stock("A","OFFICE-REG","paper")==
                          (share_local_staff?2:3),
-                     "an empty local office must not consume administration inputs");
+                     "only staffed local capacity should consume paper after proportional rounding");
         require_test(daily::SnapshotCodec::encode(game.world())==
                          daily::SnapshotCodec::encode(replay.world()),
                      "office output and paper consumption must survive an exact resume");
