@@ -133,9 +133,11 @@ def government_wage_levels_change_payroll_and_survive_save(work):
         "government-wages very_high", f"save {after_change}", "step 30",
         f"save {direct}", "choose-country BBB", "government-wages low")
     assert opening["status"]["government_wage_level"] == "medium"
+    assert opening["status"]["government_wage_available_authority"] == 100
     assert not invalid["ok"] and invalid["status"] == opening["status"]
     assert changed["ok"] and changed["status"]["government_wage_level"] == "very_high"
     assert changed["status"]["government_wage_modifier_ppm"] == 300_000
+    assert changed["status"]["government_wage_available_authority"] == 110
     assert not duplicate["ok"] and duplicate["status"] == changed["status"]
     assert saved["ok"] and paid["status"]["date"] == control["date"] == "2000-02-01"
     actual = paid["status"]
@@ -149,8 +151,12 @@ def government_wage_levels_change_payroll_and_survive_save(work):
     assert replay.read_bytes() == direct.read_bytes()
     reduced = panel(f"history-load {after_change}", "government-wages very_low")[-1]["status"]
     assert reduced["government_wage_modifier_ppm"] == -300_000
+    assert reduced["government_wage_available_authority"] == 100
+    high = panel(f"history-load {after_change}", "government-wages high")[-1]["status"]
+    assert high["government_wage_available_authority"] == 105
     reset = panel(f"history-load {after_change}", "government-wages medium")[-1]["status"]
     assert reset["government_wage_level"] == "medium" and reset["government_wage_modifier_ppm"] == 0
+    assert reset["government_wage_available_authority"] == 100
 
 
 def effective_bureaucracy_law_changes_actual_public_wages(work):
