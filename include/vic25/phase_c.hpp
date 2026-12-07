@@ -4463,8 +4463,10 @@ private:
     }
     [[nodiscard]] bool p1_office_funded(const std::string& country,
                                         const std::string& operator_id) const;
-    [[nodiscard]] std::pair<Quantity,Quantity> p1_daily_office_inputs(
-        const P1OfficeEvidence& office,int day,int days_in_month) const;
+    using P1OfficeInputs=std::pair<Quantity,Quantity>;
+    static constexpr Quantity p1_office_days_denominator_=377'580; // lcm(28,29,30,31)
+    [[nodiscard]] std::pair<P1OfficeInputs,P1OfficeInputs> p1_daily_office_inputs(
+        const P1OfficeEvidence& office,int days_in_month) const;
     [[nodiscard]] bool p1_office_inputs_available(
         const std::string& id,const P1OfficeEvidence& office,
         Quantity paper,Quantity phones) const;
@@ -6412,7 +6414,8 @@ private:
     std::map<std::string,bool> p1_incorporation_;
     std::map<std::string,P1OfficeEvidence> p1_offices_;
     std::map<std::string,std::pair<std::int64_t,std::int32_t>>
-        p1_office_consumed_; // day-native actual input-consumption evidence
+        p1_office_consumed_; // last operating day whose inputs were settled
+    std::map<std::string,P1OfficeInputs> p1_office_input_fraction_;
     std::map<std::string,std::uint32_t> p1_public_building_levels_;
     std::map<std::string,P1CommanderEvidence> p1_commanders_;
     // Elected decrees and interest-group measures are policy identities, not

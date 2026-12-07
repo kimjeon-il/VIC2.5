@@ -2278,6 +2278,29 @@ static void office_inputs_scale_with_actual_workforce() {
     }
 }
 
+static void office_fractional_inputs_survive_month_end_and_reload() {
+    for(const auto workers : {1,3}) {
+        auto world=population_bureaucracy_fixture("","","national","",false,
+            true,P1OfficeMethod::switchboards,40,10,workers);
+        const auto stock=[](const auto& w,const char* good) {
+            return w.engine().base().core().core().stock("OFFICE","CORE",good);
+        };
+        for(int i=0;i<31;++i)world.advance_day();
+        check(stock(world,"telephones")==10-workers/2,
+              "incorrect first-month telephone settlement");
+        auto replay=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(world));
+        for(int i=0;i<29;++i) { // February 2000 is a leap month.
+            world.advance_day();
+            replay.advance_day();
+        }
+        check(stock(world,"telephones")==10-workers &&
+              stock(world,"paper")==40-4*workers,
+              "odd staffing lost fractional office demand at month end");
+        check(daily::SnapshotCodec::encode(replay)==daily::SnapshotCodec::encode(world),
+              "fractional office input state was not saved and replayed");
+    }
+}
+
 static void office_shortage_does_not_disappear_on_rounding_days() {
     for(const auto [paper,phones] : {std::pair{40,0},std::pair{0,10},std::pair{0,0}}) {
         auto world=population_bureaucracy_fixture("","","national","",false,
@@ -2799,6 +2822,7 @@ int main(){
         government_office_wage_modifiers_respect_enacted_national_scope();
         inactive_office_does_not_consume_inputs();
         office_inputs_scale_with_actual_workforce();
+        office_fractional_inputs_survive_month_end_and_reload();
         office_shortage_does_not_disappear_on_rounding_days();
         no_colonial_affairs_adds_only_verified_homeland_acceptance();
         canonical_named_acceptance_changes_only_verified_pop_and_country();
