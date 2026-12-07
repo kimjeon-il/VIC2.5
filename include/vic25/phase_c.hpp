@@ -3150,8 +3150,10 @@ public:
         const std::string& country,Id pop_slice)const;
     [[nodiscard]] std::optional<P2AcceptanceLawEffect>
         p2_acceptance_effect(const std::string& country,Id pop_slice)const;
+    enum class MigrationRule { scenario, ordinary_market };
     [[nodiscard]] bool p2_migration_permitted(
-        Id pop_slice,const std::string& destination_region)const;
+        Id pop_slice,const std::string& destination_region,
+        MigrationRule rule=MigrationRule::scenario)const;
     struct MarketJobMigrationRegion {
         std::string market;
         std::optional<int> staple_coverage_bp;

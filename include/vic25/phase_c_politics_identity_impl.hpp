@@ -245,7 +245,7 @@ inline bool IntegratedWorld::p2_citizenship_vote_allowed(
     return true;
 }
 inline bool IntegratedWorld::p2_migration_permitted(
-        Id source,const std::string& destination_region)const {
+        Id source,const std::string& destination_region,MigrationRule rule)const {
     if(!people_.has_slice(source)||destination_region.empty())return false;
     const auto& dem=people_.demographic(
         people_.slice(source).key.demographic);
@@ -279,6 +279,23 @@ inline bool IntegratedWorld::p2_migration_permitted(
     if(departure==std::optional<std::string>("closed_borders")||
        arrival==std::optional<std::string>("closed_borders"))
         return false;
+    if(rule==MigrationRule::ordinary_market) {
+        // Vanilla 1.15.3 applies national restrictiveness to each side's own
+        // acceptance score: enter and leave, never to a domestic move.
+        constexpr auto key="country_migration_restrictiveness_add";
+        const auto permits=[&](const std::string& country,const auto& law) {
+            auto threshold=p2_active_national_enactment_points(
+                country,"amendment_migration_religious_restrictions",key);
+            if(law)threshold=phaseb::add_checked(threshold,static_cast<std::int64_t>(
+                std::llround(p2_catalog_raw_modifier(
+                    p2_catalog_canonical_choice(*law),key)*1'000'000.0)));
+            if(threshold<=0)return true;
+            const auto view=p2_acceptance(country,source);
+            return view&&static_cast<std::int64_t>(view->score)*1'000'000>=threshold;
+        };
+        return permits(home,departure)&&permits(target,arrival);
+    }
+    // The explicit scenario/demography route retains its existing gate.
     if(arrival==std::optional<std::string>("migration_controls")) {
         // Unresolved culture/faith evidence is NOT treated as automatically
         // accepted. Fail closed for new controlled international migration.
@@ -351,7 +368,8 @@ inline void IntegratedWorld::apply_market_job_migration(
             if(budget<=0||remaining<=0)break;
             auto& receiving=observations.at(target);
             if(*receiving.staple_coverage_bp-starting.coverage<min_staple_gain_bp)break;
-            if(receiving.open_jobs<=0||!p2_migration_permitted(starting.slice,target))continue;
+            if(receiving.open_jobs<=0||!p2_migration_permitted(
+                    starting.slice,target,MigrationRule::ordinary_market))continue;
             const auto count=std::min({budget,remaining,receiving.open_jobs});
             auto hh=people_.household(people_.slice(starting.slice).key.household);
             hh.region=target;

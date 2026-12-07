@@ -32,7 +32,9 @@ struct Scenario {
     phaseb::Id foreign_household{};
     explicit Scenario(std::string b_migration="migration_controls",
                       std::string a_citizenship="ethnostate",
-                      bool abolition=true,bool allow_serfdom=true) {
+                      bool abolition=true,bool allow_serfdom=true,
+                      std::string a_migration="no_migration_controls",
+                      bool seed_market_population=false) {
         auto& geo=gh.seed_geography();
         geo.set_dataset("political-identity-fixture");
         geo.seed_province(1,"RA","A");
@@ -86,12 +88,18 @@ struct Scenario {
             demographic("RA","AAA","FAITH_A","serf"),eca,hha,12,4);
         other=pop.seed_population(
             demographic("RB","BBB","FAITH_B","free"),ecb,foreign_household,30,5);
+        if(seed_market_population) {
+            const auto clerk=pop.economic_profile({"RA","clerk","wage","employee",
+                                                  pop.default_education()});
+            (void)pop.seed_population(
+                demographic("RA","AAA","FAITH_A","free"),clerk,hha,20'000,6);
+        }
         c.seed_interest_group("WORKERS");
         c.p3_seed_group({"A","WORKERS","","","",P3GroupType::trade_unions,
                          800'000,0});
         law(c,"A","citizenship",a_citizenship);
         law(c,"A","church_and_state","state_religion");
-        law(c,"A","migration","no_migration_controls");
+        law(c,"A","migration",a_migration);
         law(c,"A","land_reform",allow_serfdom?"serfdom":"tenant_farmers");
         if(abolition)law(c,"A","slavery","slavery_banned");
         law(c,"B","citizenship","multicultural");
@@ -2731,6 +2739,39 @@ static void national_heritage_amendments_change_real_pop_wages() {
     }
 }
 
+static void ordinary_market_law_checks_both_borders() {
+    const auto run=[](bool departure_control,bool arrival_control) {
+        Scenario scenario(arrival_control?"migration_controls":"no_migration_controls",
+                          "ethnostate",true,true,
+                          departure_control?"migration_controls":"no_migration_controls",
+                          true);
+        auto w=daily::World::adopt(std::move(scenario.gh),19);
+        const auto& c=view(w);
+        check(c.p2_acceptance("B",scenario.primary)->score==40&&
+              c.p2_acceptance("B",scenario.foreign)->score==100&&
+              c.p2_acceptance("A",scenario.primary)->score==100&&
+              c.p2_acceptance("A",scenario.foreign)->score<60,
+              "fixture must hold opposite acceptance at each border");
+        phasegh::World::Plan plan;
+        plan[10].push_back([](phasegh::Stage& stage) {
+            stage.phase_c().apply_market_job_migration({
+                {"RA",{"shared",0,0}},{"RB",{"shared",10'000,100}}
+            },500);
+        });
+        w.advance_day(plan);
+        std::map<Id,People> out;
+        for(const auto& e:view(w).people().events())
+            if(e.kind==phaseb::EventKind::migration)out[e.from]+=e.count;
+        check(out[scenario.primary]==(arrival_control?0:30)&&
+              out[scenario.foreign]==(departure_control?0:20),
+              "ordinary moving POPs ignored the originating or receiving border");
+    };
+    run(false,false);
+    run(true,false);
+    run(false,true);
+    run(true,true);
+}
+
 static void opt_in_market_migration_uses_shared_free_slots() {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -2875,6 +2916,7 @@ int main(){
         canonical_citizenship_homeland_allows_actual_border_movement();
         national_heritage_amendments_change_real_pop_wages();
         physical_migration_and_law_block();
+        ordinary_market_law_checks_both_borders();
         opt_in_market_migration_uses_shared_free_slots();
         origin_market_migration_counts_real_unemployment();
         daily_migration_checks_receiving_law_without_an_origin_government();
