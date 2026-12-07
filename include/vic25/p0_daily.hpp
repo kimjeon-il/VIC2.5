@@ -1093,9 +1093,12 @@ inline Quantity local_material_shortfall(const phasec::IntegratedWorld& c,
 // less this firm's existing stock. The primary stock policy is unchanged.
 inline Money projected_operating_revenue(const phasec::IntegratedWorld& c,
         const phasec::ProductionFacility& f,const phased::IndustryRecipe& r,
-        std::int64_t today,Quantity batches=1) {
+        std::int64_t today,Quantity batches=1,
+        const phased::DomainState* domain=nullptr) {
+    const auto yield=domain?phased::recipe_yield_rule(*domain,c,r,f.region):
+                            phased::RecipeYieldRule{};
     const auto& primary=r.outputs.front();
-    Money revenue=times(times(primary.per_unit,batches),
+    Money revenue=times(yield.adjusted(times(primary.per_unit,batches)),
                         c.market(f.region,primary.good).price);
     if(r.outputs.size()==1)return revenue;
     std::map<std::string_view,Quantity> remaining;
@@ -1110,8 +1113,8 @@ inline Money projected_operating_revenue(const phasec::IntegratedWorld& c,
             const auto held=c.stock(f.owner,f.region,extra.good);
             it=remaining.emplace(extra.good,wanted>held?wanted-held:0).first;
         }
-        const auto units=batches>it->second/extra.per_unit?it->second:
-            times(batches,extra.per_unit);
+        const auto units=std::min(it->second,
+            yield.adjusted(times(batches,extra.per_unit)));
         revenue=phaseb::add_checked(revenue,times(units,quote.price));
         it->second-=units;
     }
@@ -1125,14 +1128,23 @@ inline Money projected_operating_revenue(const phasec::IntegratedWorld& c,
 inline Quantity profitable_operating_batches(const phasec::IntegratedWorld& c,
         const phasec::ProductionFacility& f,const phased::IndustryRecipe& r,
         std::int64_t today,Quantity limit,Money input_cost,
-        Money daily_wage,Money monthly_wage,int days) {
+        Money daily_wage,Money monthly_wage,int days,
+        const phased::DomainState* domain=nullptr) {
     if(limit<=0)return 0;
     const auto covers_costs=[&](Quantity batches) {
         return positive_projected_operating_margin(
-            projected_operating_revenue(c,f,r,today,batches),
+            projected_operating_revenue(c,f,r,today,batches,domain),
             times(input_cost,batches),times(r.workers_per_batch,batches),
             daily_wage,monthly_wage,days);
     };
+    // Legal yield rounding can make profitable volumes non-monotonic.
+    // Verify the actual proposed aggregate rather than assume that one
+    // profitable (or unprofitable) batch proves the same for every volume.
+    if(domain&&phased::recipe_yield_rule(*domain,c,r,f.region).multiplier!=1'000'000) {
+        for(Quantity candidate=limit;candidate>0;candidate/=2)
+            if(covers_costs(candidate))return candidate;
+        return 0;
+    }
     if(!covers_costs(1))return 0;
     if(limit==1||r.outputs.size()==1||covers_costs(limit))return limit;
     Quantity low=1,high=limit;
@@ -1220,7 +1232,7 @@ inline std::map<std::string,People> project_operating_factory_slots(
         const Money wage=ceiling_wage(factory.monthly_wage);
         if(wage<=0||batches<=0)continue;
         batches=profitable_operating_batches(c,f,r,daily::to_day_index(next),
-            batches,unit_input_cost,wage,0,dim);
+            batches,unit_input_cost,wage,0,dim,&domain);
         if(batches<=0)continue;
         backed_sites.insert(r.site);
         for(const auto& material:inputs)
@@ -1297,7 +1309,7 @@ inline Quantity available_production(const phased::Stage& d,
     // An explicit scenario wage overrides the ordinary contract projection.
     const Money scheduled=policy.wage_per_worker_per_day;
     return profitable_operating_batches(c,f,r,today,batches,cost_per_batch,
-        scheduled,scheduled>0?0:highest_monthly_contract_wage(c,f.owner),days);
+        scheduled,scheduled>0?0:highest_monthly_contract_wage(c,f.owner),days,&state);
 }
 
 inline phasec::CombatLoss tactical_losses(People victim,
@@ -1752,7 +1764,7 @@ public:
                     recipe.capacity_per_batch;
                 const Quantity batches=profitable_operating_batches(
                     game_c,facility,recipe,world_.day_index(),limit,input_cost,
-                    wage_day,0,dim);
+                    wage_day,0,dim,&industry);
                 if(batches<=0)continue;
                 const People desired=times(batches,recipe.workers_per_batch);
                 const auto site_key=std::make_tuple(
@@ -3257,7 +3269,7 @@ public:
                     if(!priced)continue;
                     const Quantity batches=profitable_operating_batches(
                         c,facility,recipe,today,limit,input_cost,0,
-                        highest_monthly_contract_wage(c,facility.owner),dim);
+                        highest_monthly_contract_wage(c,facility.owner),dim,&domain);
                     if(batches<=0)continue;
                     for(const auto& item:inputs) {
                         const auto key=std::make_tuple(
@@ -4591,7 +4603,7 @@ public:
                         actual_daily_worker_wage(c,f.owner,date.day,dim)),
                         r.workers_per_batch);
                     Money remaining=projected_operating_input_budget(
-                        projected_operating_revenue(c,f,r,today),
+                        projected_operating_revenue(c,f,r,today,1,&domain),
                         r.workers_per_batch,0,highest_monthly_contract_wage(c,f.owner),dim);
                     if(remaining<=0)continue;
                     auto input_units=phased::recipe_input_totals(r);
