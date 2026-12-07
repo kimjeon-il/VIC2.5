@@ -74,9 +74,14 @@ inline bool IntegratedWorld::p1_office_funded(const std::string& country,
 }
 inline std::pair<Quantity,Quantity> IntegratedWorld::p1_daily_office_inputs(
         const P1OfficeEvidence& office,int day,int days_in_month) const {
+    const auto& service=public_institutions_.at(office.institution);
+    const auto needed=phaseb::mul_checked(office.levels,office.workers_per_level);
+    const auto productive=std::min(employed_by(service.operator_id,service.region),needed);
     const auto increment=[&](Quantity unit) {
-        return vic25::daily_budget::increment(
-            phaseb::mul_checked(office.levels,unit),day,days_in_month);
+        // Vanilla scales administration inputs by workforce, like its output.
+        // Apply that ratio before prorating our integer monthly quantities.
+        const auto monthly=phaseb::mul_checked(productive,unit)/office.workers_per_level;
+        return vic25::daily_budget::increment(monthly,day,days_in_month);
     };
     return {increment(office.method==P1OfficeMethod::simple?0:
                       office.method==P1OfficeMethod::horizontal?10:20),

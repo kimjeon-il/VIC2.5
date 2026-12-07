@@ -2182,7 +2182,7 @@ static daily::World population_bureaucracy_fixture(
         const std::string& authority="national",
         const std::string& amendment="",bool preexisting=false,
         bool funded=true,P1OfficeMethod method=P1OfficeMethod::simple,
-        Quantity paper_supply=40,Quantity phone_supply=10) {
+        Quantity paper_supply=40,Quantity phone_supply=10,People local_workers=10) {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
     geo.seed_province(1,"CORE","A");
@@ -2218,8 +2218,8 @@ static daily::World population_bureaucracy_fixture(
             "culture","faith","citizen","free",pop.default_health(),
             phaseb::Service::civilian});
         const auto slice=pop.seed_population(d,e,h,3'000'000);
-        if(std::string_view(region)=="CORE")
-            pop.hire(slice,10,"OFFICE","worker",10,{});
+        if(std::string_view(region)=="CORE"&&local_workers>0)
+            pop.hire(slice,local_workers,"OFFICE","worker",10,{});
     }
     c.seed_public_institution("ADMIN","OFFICE","CORE","paper",100,1);
     c.seed_p1_institution("A","ADMIN",P1InstitutionKind::administration,1);
@@ -2261,6 +2261,20 @@ static void inactive_office_does_not_consume_inputs() {
         check(c.stock("OFFICE","CORE","paper")== (funded?20:40) &&
               c.stock("OFFICE","CORE","telephones")== (funded?5:10),
               "an unfunded administration consumed paper or telephones");
+    }
+}
+
+static void office_inputs_scale_with_actual_workforce() {
+    for(const auto workers : {0,4,10,12}) {
+        auto world=population_bureaucracy_fixture("","","national","",false,
+            true,P1OfficeMethod::switchboards,40,10,workers);
+        for(int i=0;i<31;++i)world.advance_day();
+        const auto& c=world.engine().base().core().core();
+        const auto active=std::min(workers,10);
+        check(c.p1_bureaucracy("A").office_output==10*active &&
+              c.stock("OFFICE","CORE","paper")==40-2*active &&
+              c.stock("OFFICE","CORE","telephones")==10-active/2,
+              "administration's paper and telephone use must follow staffed capacity");
     }
 }
 
@@ -2784,6 +2798,7 @@ int main(){
         national_bureaucracy_amendments_change_only_funded_generation();
         government_office_wage_modifiers_respect_enacted_national_scope();
         inactive_office_does_not_consume_inputs();
+        office_inputs_scale_with_actual_workforce();
         office_shortage_does_not_disappear_on_rounding_days();
         no_colonial_affairs_adds_only_verified_homeland_acceptance();
         canonical_named_acceptance_changes_only_verified_pop_and_country();
