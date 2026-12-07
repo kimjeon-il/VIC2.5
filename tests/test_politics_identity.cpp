@@ -2811,6 +2811,49 @@ static void opt_in_market_migration_uses_shared_free_slots() {
           "market movement did not replay exactly with identical observations");
 }
 
+static void origin_market_migration_counts_real_unemployment() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    auto& seed=geo.seed_core().seed_core();
+    geo.seed_province(1,"HOME","A");
+    geo.seed_province(2,"AWAY","A");
+    geo.seed_unit(1,"A","U1");
+    geo.seed_unit(2,"A","U2");
+    geo.seed_assignment(1,1);
+    geo.seed_assignment(2,2);
+    seed.seed_actor("A",0);
+    seed.seed_actor("EMP",100000);
+    auto& p=seed.seed_population();
+    const auto add=[&](const std::string& livelihood,std::int64_t birthday,People count) {
+        const auto h=p.household_profile({"HOME",livelihood,"shared",0});
+        const auto e=p.economic_profile({"HOME","worker",livelihood,"employee",p.default_education()});
+        const auto d=p.demographic_profile({"HOME",birthday,phaseb::Sex::male,
+            "culture","faith","citizen","free",p.default_health(),phaseb::Service::civilian});
+        seed.seed_actor("HH:"+std::to_string(h),0);
+        return p.seed_population(d,e,h,count);
+    };
+    const auto labor=add("wage",23640,599);
+    const auto farmer=add("subsistence",23640,10000);
+    const auto child=add("wage",23900,9401);
+    auto w=daily::World::adopt(std::move(gh),19);
+    phasegh::World::Plan plan;
+    plan[2].push_back([&](phasegh::Stage& stage){stage.phase_c().hire(labor,199,"EMP",31);});
+    plan[10].push_back([&](phasegh::Stage& stage) {
+        auto& c=stage.phase_c();
+        check(c.people().unemployed_in_slice(labor)==400&&
+              c.people().unemployed_in_slice(farmer)==0&&c.people().unemployed_in_slice(child)==0,
+              "origin unemployment must exclude employed, subsistence and underage people");
+        c.apply_market_job_migration({{"HOME",{"same",0,0}},{"AWAY",{"same",10000,180}}},500);
+    });
+    w.advance_day(plan);
+    const auto& people=view(w).people();
+    People migrated=0;
+    for(const auto& e:people.events())if(e.kind==phaseb::EventKind::migration)
+        migrated+=e.count;
+    check(migrated==120&&people.population()==20000&&people.employed(labor)==199,
+          "origin cap must be 100 plus only 5% of the 400 genuinely unemployed");
+}
+
 int main(){
     try{
         ordinary_police_do_not_receive_home_affairs_operating_discounts();
@@ -2833,6 +2876,7 @@ int main(){
         national_heritage_amendments_change_real_pop_wages();
         physical_migration_and_law_block();
         opt_in_market_migration_uses_shared_free_slots();
+        origin_market_migration_counts_real_unemployment();
         daily_migration_checks_receiving_law_without_an_origin_government();
         effective_receiving_law_opens_actual_daily_migration();
         land_reform_restricts_only_peasant_internal_migration();

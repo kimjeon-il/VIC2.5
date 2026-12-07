@@ -236,6 +236,46 @@ def weekly_job_market_survives_a_fresh_process(work):
         rejected(run("--history", source), message)
 
 
+def unemployed_origin_adds_to_weekly_migration_after_the_clamp(work):
+    for population, destinations, moved in ((19_999, 120, 0),
+                                           (20_000, 99, 99),
+                                           (20_000, 120, 120)):
+        scenario = work / f"migration-{population}-{destinations}.txt"
+        checkpoint = work / f"migration-{population}-{destinations}.sav"
+        rows = [
+            "VIC25-HISTORY-3 MIGRATION_ORIGIN_CAP 2000 1",
+            "land 7 WEST AAA",
+            f"food-start 7 {population} 240 F SAMPLE-CULTURE SAMPLE-FAITH 0 6 0 0",
+            "job-market 7 SHARED workers",
+            "executive-start AAA AAA-HEAD AAA-PM 0 0",
+            "executive-start BBB BBB-HEAD BBB-PM 0 0",
+        ]
+        # One funded vacancy per province, one deters over-booking while
+        # many provinces make the origin cap observable instead of the job cap.
+        for i in range(100, 100 + destinations):
+            rows.extend((f"land {i} EAST{i} BBB",
+                         f"food-start {i} 6 240 F SAMPLE-CULTURE SAMPLE-FAITH 300 6 0 100",
+                         f"food-mill {i} 1 31 62 100 1",
+                         f"job-market {i} SHARED residents"))
+        scenario.write_text("\n".join(rows) + "\n", encoding="ascii")
+        played = run("--panel-stdio", script=(
+            f"history-open {scenario}\nchoose-country BBB\nstep 2\nsave {checkpoint}\n"
+            "step 1\nstep 1\nchoose-country AAA\nquit\n"))
+        success(played)
+        replies = list(map(json.loads, played.stdout.splitlines()))
+        assert all(x["ok"] for x in replies), replies
+        def economy(row):
+            return row["status"]["history"]["economy"]
+        assert economy(replies[2])["people"] == 6 * destinations
+        assert economy(replies[4])["people"] == 6 * destinations + moved
+        assert economy(replies[5])["mill_output_this_month"] == 12 * destinations + 3 * moved
+        assert economy(replies[6])["people"] == population - moved
+        replayed = run("--panel-stdio", script=(
+            f"history-load {checkpoint}\nstep 1\nstep 1\nchoose-country AAA\nquit\n"))
+        success(replayed)
+        assert list(map(json.loads, replayed.stdout.splitlines()))[:4] == replies[3:7]
+
+
 def two_foods_share_one_need(work):
     start = work / "two foods.txt"
     scenario = (FIXTURE.replace("HISTORY-1", "HISTORY-2")
@@ -1438,6 +1478,7 @@ def main():
         rejected(run("--resume-history", tutorial), "does not belong")
         history_panel(start, work, tutorial, saved)
         weekly_job_market_survives_a_fresh_process(work)
+        unemployed_origin_adds_to_weekly_migration_after_the_clamp(work)
         two_foods_share_one_need(work)
         owner_dividend_restores_household_purchase(work)
         private_dividend_tax_uses_the_owner_and_tax_level(work)
