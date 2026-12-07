@@ -3317,13 +3317,20 @@ public:
                 {"BANK:reserves",amount,0},{"BANK:deposit",0,amount}}});
         }
     }
+    [[nodiscard]] static Money operating_account_difference(Money a,Money b) {
+        constexpr auto lo=std::numeric_limits<Money>::min();
+        constexpr auto hi=std::numeric_limits<Money>::max();
+        if((b>0&&a<lo+b)||(b<0&&a>hi+b))
+            throw std::overflow_error("country operating account delta overflow");
+        return a-b;
+    }
     [[nodiscard]] CountryOperatingFlow country_operating_totals(
             const std::string& country) const {
         const auto& treasury=country_treasury(country);
         const auto received=[&](std::string_view category) {
             const auto key=account(treasury,std::string(category));
             return money_.has_account(key)?
-                phaseb::mul_checked(money_.balance(key),-1):Money{};
+                operating_account_difference(0,money_.balance(key)):Money{};
         };
         return {phaseb::add_checked(
                     phaseb::add_checked(received("revenue"),received("minting_revenue")),
@@ -3368,8 +3375,8 @@ public:
         (void)day;
         if(income!=last_income||expense!=last_expense)return std::nullopt;
         return CountryOperatingFlow{
-            phaseb::add_checked(income,phaseb::mul_checked(first_income,-1)),
-            phaseb::add_checked(expense,phaseb::mul_checked(first_expense,-1))};
+            operating_account_difference(income,first_income),
+            operating_account_difference(expense,first_expense)};
     }
     [[nodiscard]] CountryFiscalView country_fiscal(
             const std::string& country)const {
