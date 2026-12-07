@@ -415,6 +415,12 @@ inline P3GroupView IntegratedWorld::p3_group_view_impl(
          "interest_group_ig_landowners_approval_add"}
     };
     std::int64_t named_approval=0;
+    // Apply the civilian wage policy once, to existing domestic groups;
+    // the authored country-level effect does not require cabinet membership.
+    if(view.members>0&&(profile.type==P3GroupType::intelligentsia||
+                        profile.type==P3GroupType::petite_bourgeoisie))
+        named_approval=government_wage_group_approval_points.at(
+            static_cast<std::size_t>(country_government_wage_level(country)));
     if(view.members>0)
         for(const auto& row:rows) {
             if(profile.type!=row.group||
