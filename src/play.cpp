@@ -2272,7 +2272,8 @@ std::string history_panel_status(const p0::DailyGame& game,const std::string& se
                 const auto index=static_cast<std::size_t>(core.country_government_wage_level(selected));
                 out<<",\"government_wage_level\":"<<json_string(phasec::government_wage_level_names.at(index))
                    <<",\"government_wage_modifier_ppm\":"<<phasec::government_wage_modifier_ppm.at(index)
-                   <<",\"government_wage_available_authority\":"<<core.p1_authority_budget(selected).available;
+                   <<",\"government_wage_available_authority\":"<<core.p1_authority_budget(selected).available
+                   <<",\"government_wage_prestige_modifier_ppm\":"<<phasec::government_wage_prestige_modifier_ppm.at(index);
             }
             const auto law=core.p2_taxation_choice(selected);
             if(!law.empty()) {

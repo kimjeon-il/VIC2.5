@@ -80,6 +80,8 @@ inline constexpr std::array<std::string_view,5> government_wage_level_names{
 // Victoria 3 1.15.3, government_wages_*; military pay is a separate policy.
 inline constexpr std::array<int,5> government_wage_modifier_ppm{
     -300'000,-150'000,0,150'000,300'000};
+inline constexpr std::array<int,5> government_wage_prestige_modifier_ppm{
+    -200'000,-100'000,0,0,0};
 
 inline std::optional<GovernmentWageLevel> parse_government_wage_level(std::string_view name) {
     const auto it=std::find(government_wage_level_names.begin(),government_wage_level_names.end(),name);
