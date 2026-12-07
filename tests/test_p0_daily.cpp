@@ -386,6 +386,60 @@ static void civilian_payroll_changes_actual_prestige() {
     require_test(c(game).p1_prestige("A").total==100,"higher wages must remove the prestige penalty");
 }
 
+static void civilian_payroll_changes_only_targeted_interest_group_approval() {
+    using namespace phasec;
+    const auto sample=[](GovernmentWageLevel level) {
+        auto gh=fixture();
+        auto& core=gh.seed_geography().seed_core().seed_core();
+        core.seed_country_treasury("A","TREASURY");
+        core.seed_p1_constitution("A",{P1GovernancePrinciple::monarchy,
+            P1PowerDistribution::autocracy,P1LegislatureKind::none,"test:wage-approval"});
+        core.seed_public_institution("WAGE-ADMIN","TREASURY","R","paper",1,1);
+        core.seed_p1_institution("A","WAGE-ADMIN",P1InstitutionKind::administration,1);
+        core.seed_production_facility("WAGE-OFFICE","TREASURY","R",1);
+        core.p1_register_office({"WAGE-ADMIN","WAGE-OFFICE",P1OfficeMethod::simple,1,1});
+        const auto academic=people(gh,"R",5,"academic");
+        const auto shopkeeper=people(gh,"R",5,"shopkeeper");
+        const auto farmer=people(gh,"R",5,"farmer");
+        for(const auto& [id,type]:std::array{
+                std::pair{"SCHOLARS",P3GroupType::intelligentsia},
+                std::pair{"SHOPKEEPERS",P3GroupType::petite_bourgeoisie},
+                std::pair{"FARMERS",P3GroupType::rural_folk}}) {
+            core.seed_interest_group(id);
+            core.p3_seed_group({"A",id,"","","",type,0,0});
+        }
+        p0::Policies policy;
+        policy.daily_food_units_per_person=0;
+        policy.monthly_clothing_units_per_person=0;
+        p0::DailyGame game(daily::World::adopt(std::move(gh),17),policy);
+        phasegh::World::Plan order;
+        order[9].push_back([=](phasegh::Stage& stage) {
+            auto& daily=stage.phase_c();
+            daily.join_interest_group(academic,"SCHOLARS",5);
+            daily.join_interest_group(shopkeeper,"SHOPKEEPERS",5);
+            daily.join_interest_group(farmer,"FARMERS",5);
+            if(level!=GovernmentWageLevel::medium)
+                daily.set_executive_government_wage_level("A","PM_A",level);
+        });
+        game.advance_day(order);
+        const auto scholars=c(game).p3_group_view("A","SCHOLARS");
+        const auto shopkeepers=c(game).p3_group_view("A","SHOPKEEPERS");
+        const auto farmers=c(game).p3_group_view("A","FARMERS");
+        require_test(scholars.members==5&&shopkeepers.members==5&&farmers.members==5,
+                     "government wage approval must use real interest-group members");
+        return std::array{scholars.approval,shopkeepers.approval,farmers.approval};
+    };
+    const auto neutral=sample(GovernmentWageLevel::medium);
+    for(const auto& [level,points]:std::array{
+            std::pair{GovernmentWageLevel::very_low,-2},std::pair{GovernmentWageLevel::low,-1},
+            std::pair{GovernmentWageLevel::high,1},std::pair{GovernmentWageLevel::very_high,2}}) {
+        const auto actual=sample(level);
+        require_test(actual[0]==neutral[0]+points&&actual[1]==neutral[1]+points&&
+                     actual[2]==neutral[2],
+                     "government wages must adjust only the two named groups' approval");
+    }
+}
+
 static void automatic_wage_withholding_rereads_office_funding() {
     using namespace phasec;
     auto gh=fixture();
@@ -4566,6 +4620,7 @@ int main(){
         small_public_wages_reduce_expense_without_recording_tax_revenue();
         automatic_wage_withholding_rereads_office_funding();
         civilian_payroll_changes_actual_prestige();
+        civilian_payroll_changes_only_targeted_interest_group_approval();
         administration_requires_staff_in_the_office_region();
         country_tariff_ai_respects_each_sovereigns_current_law();
         tariff_ai_skips_stale_or_delegated_authority();
