@@ -79,7 +79,8 @@ inline std::optional<Supply> observed_supply(
     for(const auto& [key,units]:c.physical_inventory())
         if(key.region_id==target && key.good_id==good && units>0 &&
            c.has_actor(key.holder_id))
-            local=phaseb::add_checked(local,units);
+            local=phaseb::add_checked(local,std::max<Quantity>(0,
+                c.phase_d_material_available(key.holder_id,key.region_id,key.good_id)));
     if(local>=needed && c.has_market(target,good))
         return Supply{c.market(target,good).price,0,local,{}};
     if(!spatial.regions.contains(target))return std::nullopt;
@@ -90,6 +91,9 @@ inline std::optional<Supply> observed_supply(
            !spatial.regions.contains(key.region_id)||
            !c.has_market(key.region_id,good)||
            c.sovereignty(target)!=c.sovereignty(key.region_id))continue;
+        const auto free=c.phase_d_material_available(
+            key.holder_id,key.region_id,key.good_id);
+        if(free<needed)continue;
         const auto quote=phasegh::quote_daily_freight_path(
             trade,spatial.regions.at(key.region_id),
             spatial.regions.at(target),c.month(),0,0,nullptr,true);
@@ -106,7 +110,7 @@ inline std::optional<Supply> observed_supply(
         if(!best || priced<phaseb::add_checked(best->price_per_unit,
                                               best->freight_per_unit))
             best=Supply{c.market(key.region_id,good).price,
-                        quote->freight_per_unit,std::min(units,quote->capacity),quote->edges};
+                        quote->freight_per_unit,std::min(free,quote->capacity),quote->edges};
     }
     (void)day;(void)dim;
     return best;
@@ -148,21 +152,41 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
            profile->operation!=building::Operation::recipe||
            archetype->industry!=recipe.industry_class)return q;
     }
-    for(const auto& out:recipe.outputs) {
-        if(!c.has_market(q.region,out.good))return q;
-        q.revenue_per_batch=phaseb::add_checked(q.revenue_per_batch,
-                          positive_mult(c.market(q.region,out.good).price,out.per_unit));
-    }
+    if(std::any_of(recipe.outputs.begin(),recipe.outputs.end(),
+                   [](const phased::Input& row){return row.per_unit<=0;}))
+        return q;
+    const auto yield=phased::recipe_yield_rule(domain,c,recipe,q.region);
     const auto& primary=recipe.outputs.front();
+    const auto primary_units=yield.adjusted(primary.per_unit);
+    if(primary_units<=0 || !c.has_market(q.region,primary.good))return q;
     q.product=primary.good;
     const auto& output_quote=c.market(q.region,primary.good);
+    q.revenue_per_batch=positive_mult(output_quote.price,primary_units);
+    // A coproduct market quote is not a completed sale. Count only an
+    // observed, still-unfilled market gap and share it across duplicate rows,
+    // matching the ordinary operating revenue policy.
+    std::map<std::string_view,Quantity> remaining;
+    for(std::size_t i=1;i<recipe.outputs.size();++i) {
+        const auto& out=recipe.outputs[i];
+        if(out.good==primary.good||!c.has_market(q.region,out.good))continue;
+        const auto& market=c.market(q.region,out.good);
+        const auto prior=investment_today?c.previous_daily_solvent_unmet(
+            q.region,out.good,*investment_today):0;
+        const auto wanted=std::max({market.target_stock,market.unmet,prior});
+        const auto held=c.stock(q.owner,q.region,out.good);
+        auto pos=remaining.try_emplace(out.good,wanted>held?wanted-held:0).first;
+        const auto units=std::min(pos->second,yield.adjusted(out.per_unit));
+        pos->second-=units;
+        q.revenue_per_batch=phaseb::add_checked(q.revenue_per_batch,
+            positive_mult(market.price,units));
+    }
     const auto previous=investment_today?c.previous_daily_solvent_unmet(
         q.region,primary.good,*investment_today):0;
     const Quantity shortage=std::max({
         output_quote.unmet,previous,
         output_quote.target_stock-c.stock(q.owner,q.region,primary.good)});
-    q.demand_batches=shortage/primary.per_unit+
-                     (shortage%primary.per_unit?1:0);
+    q.demand_batches=shortage/primary_units+
+                     (shortage%primary_units?1:0);
     if(q.demand_batches<=0)return q;
     // evaluate also accepts drafts not yet validated by Phase D.
     if(std::any_of(recipe.inputs.begin(),recipe.inputs.end(),
