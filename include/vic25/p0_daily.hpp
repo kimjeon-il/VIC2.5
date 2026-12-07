@@ -1113,8 +1113,9 @@ inline Money projected_operating_revenue(const phasec::IntegratedWorld& c,
             const auto held=c.stock(f.owner,f.region,extra.good);
             it=remaining.emplace(extra.good,wanted>held?wanted-held:0).first;
         }
-        const auto units=std::min(it->second,
-            yield.adjusted(times(batches,extra.per_unit)));
+        const auto units=yield.multiplier==1'000'000?
+            (batches>it->second/extra.per_unit?it->second:times(batches,extra.per_unit)):
+            std::min(it->second,yield.adjusted(times(batches,extra.per_unit)));
         revenue=phaseb::add_checked(revenue,times(units,quote.price));
         it->second-=units;
     }
