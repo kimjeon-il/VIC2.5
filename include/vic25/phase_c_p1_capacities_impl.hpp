@@ -64,9 +64,15 @@ inline P1FlowCapacity IntegratedWorld::p1_authority_capacity(
         phaseb::add_checked(
             phaseb::add_checked(p1power::capacity_base,legal.add/1'000'000),
             popularity));
+    // Victoria 3 1.15.3 applies high civilian wages to the same national
+    // authority multiplier as law and character effects, not to commitments.
+    const auto wage_level=country_government_wage_level(country);
+    const std::int64_t wage_authority_ppm=
+        wage_level==GovernmentWageLevel::very_high?100'000:
+        wage_level==GovernmentWageLevel::high?50'000:0;
     const auto multiplier=std::clamp<std::int64_t>(
         1'000'000+phaseb::add_checked(
-            legal.mult,
+            phaseb::add_checked(legal.mult,wage_authority_ppm),
             p3_trait_modifier_ppm(country,"country_authority_mult")),
         0,5'000'000);
     const auto generated=phaseb::mul_checked(base,multiplier)/1'000'000;
