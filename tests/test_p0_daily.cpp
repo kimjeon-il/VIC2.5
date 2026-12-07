@@ -348,6 +348,44 @@ static void small_public_wages_reduce_expense_without_recording_tax_revenue() {
                      daily::SnapshotCodec::encode(replay.world()),
                  "tax on small public wages must reduce net expense without cash income");
 }
+static void civilian_payroll_changes_actual_prestige() {
+    using namespace phasec;
+    auto gh=fixture();
+    auto& core=gh.seed_geography().seed_core().seed_core();
+    core.seed_country_treasury("A","TREASURY");
+    core.seed_p1_constitution("A",{P1GovernancePrinciple::monarchy,
+        P1PowerDistribution::autocracy,P1LegislatureKind::none,"test:wage-prestige"});
+    core.seed_public_institution("WAGE-ADMIN","TREASURY","R","paper",1,1);
+    core.seed_p1_institution("A","WAGE-ADMIN",P1InstitutionKind::administration,1);
+    core.seed_production_facility("WAGE-OFFICE","TREASURY","R",1);
+    core.p1_register_office({"WAGE-ADMIN","WAGE-OFFICE",P1OfficeMethod::simple,1,1});
+    P1StandingEvidence evidence;
+    evidence.country="A";
+    evidence.source="test:observed-prestige";
+    evidence.observed_day=0;
+    evidence.complete=true;
+    evidence.other_prestige=85; // Kingdom tier contributes the remaining 15.
+    core.p1_record_standing(evidence);
+    p0::Policies policy;
+    policy.daily_food_units_per_person=0;
+    policy.monthly_clothing_units_per_person=0;
+    p0::DailyGame game(daily::World::adopt(std::move(gh),17),policy);
+    require_test(c(game).p1_prestige("A").total==100,"prestige fixture must start at 100");
+    const auto choose=[&](GovernmentWageLevel level) {
+        phasegh::World::Plan order;
+        order[9].push_back([level](phasegh::Stage& stage) {
+            stage.phase_c().set_executive_government_wage_level("A","PM_A",level);
+        });
+        game.advance_day(order);
+    };
+    choose(GovernmentWageLevel::low);
+    require_test(c(game).p1_prestige("A").total==90,"low government wages must reduce prestige by 10%");
+    choose(GovernmentWageLevel::very_low);
+    require_test(c(game).p1_prestige("A").total==80,"very low wages must replace the 10% penalty with 20%");
+    choose(GovernmentWageLevel::high);
+    require_test(c(game).p1_prestige("A").total==100,"higher wages must remove the prestige penalty");
+}
+
 static void automatic_wage_withholding_rereads_office_funding() {
     using namespace phasec;
     auto gh=fixture();
@@ -4527,6 +4565,7 @@ int main(){
         public_employment_pays_net_without_self_tax_revenue();
         small_public_wages_reduce_expense_without_recording_tax_revenue();
         automatic_wage_withholding_rereads_office_funding();
+        civilian_payroll_changes_actual_prestige();
         administration_requires_staff_in_the_office_region();
         country_tariff_ai_respects_each_sovereigns_current_law();
         tariff_ai_skips_stale_or_delegated_authority();
