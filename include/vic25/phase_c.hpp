@@ -82,6 +82,9 @@ inline constexpr std::array<int,5> government_wage_modifier_ppm{
     -300'000,-150'000,0,150'000,300'000};
 inline constexpr std::array<int,5> government_wage_prestige_modifier_ppm{
     -200'000,-100'000,0,0,0};
+// Vanilla 1.15.3: Intelligentsia and Petite Bourgeoisie only.
+inline constexpr std::array<int,5> government_wage_group_approval_points{
+    -2,-1,0,1,2};
 
 inline std::optional<GovernmentWageLevel> parse_government_wage_level(std::string_view name) {
     const auto it=std::find(government_wage_level_names.begin(),government_wage_level_names.end(),name);
