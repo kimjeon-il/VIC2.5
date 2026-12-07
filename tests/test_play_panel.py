@@ -1204,6 +1204,7 @@ def run_history_government_wages(root, panel):
     wait(root, panel)
     assert panel.current["government_wage_level"] == "very_high"
     assert "+30%" in panel.government_wage_status.cget("text")
+    assert "권위 110" in panel.government_wage_status.cget("text")
     panel.history_choice.current(1)
     panel.history_choice.event_generate("<<ComboboxSelected>>")
     wait(root, panel)
