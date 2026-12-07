@@ -350,9 +350,11 @@ inline P1PrestigeView IntegratedWorld::p1_prestige(
             phaseb::add_checked(
                 phaseb::add_checked(view.navy,view.goods),
                 phaseb::add_checked(view.monuments,view.other))));
+    const auto wage_level=static_cast<std::size_t>(country_government_wage_level(country));
+    const auto wage_prestige_ppm=government_wage_prestige_modifier_ppm.at(wage_level);
     const auto mult=std::clamp<std::int64_t>(
         1'000'000+phaseb::add_checked(
-            p2_modifier_ppm(country,"country_prestige_mult"),
+            phaseb::add_checked(p2_modifier_ppm(country,"country_prestige_mult"),wage_prestige_ppm),
             p3_trait_modifier_ppm(country,"country_prestige_mult")),
         0,5'000'000);
     view.partial_total=phaseb::mul_checked(
