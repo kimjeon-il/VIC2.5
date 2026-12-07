@@ -322,7 +322,9 @@ class PlayPanel:
                 self._government_wage_selection = key
             modifier = self.current["government_wage_modifier_ppm"] / 10_000
             authority = self.current["government_wage_available_authority"]
-            self.government_wage_status.configure(text=f"현재 {modifier:+g}% · 남은 권위 {authority}")
+            prestige = self.current["government_wage_prestige_modifier_ppm"] / 10_000
+            penalty = f" · 위신 {prestige:+g}%" if prestige else ""
+            self.government_wage_status.configure(text=f"현재 {modifier:+g}% · 남은 권위 {authority}{penalty}")
         else:
             self.government_wages.grid_remove()
             self._government_wage_selection = None
