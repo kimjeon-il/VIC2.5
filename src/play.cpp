@@ -2268,6 +2268,11 @@ std::string history_panel_status(const p0::DailyGame& game,const std::string& se
         const auto fiscal=core.country_fiscal(selected);
         fiscal_status(out,fiscal,world.engine().commerce());
         if(history_direct_tax(core,selected)) {
+            if(core.p1_has_office(selected)) {
+                const auto index=static_cast<std::size_t>(core.country_government_wage_level(selected));
+                out<<",\"government_wage_level\":"<<json_string(phasec::government_wage_level_names.at(index))
+                   <<",\"government_wage_modifier_ppm\":"<<phasec::government_wage_modifier_ppm.at(index);
+            }
             const auto law=core.p2_taxation_choice(selected);
             if(!law.empty()) {
                 out<<",\"taxation_law\":"<<json_string(law)
@@ -2421,6 +2426,21 @@ void run_panel() {
                     });
                     session->game.advance_day(order);
                     last_status=history_panel_status(session->game,session->tag,session->history,session->works);
+                } else if(command=="government-wages") {
+                    const auto& core=session->game.world().engine().base().core().core();
+                    const auto tag=session->tag;
+                    if(!history_direct_tax(core,tag)||!core.p1_has_office(tag))
+                        throw std::invalid_argument("no editable public payroll for the selected country");
+                    const auto level=phasec::parse_government_wage_level(arg);
+                    if(!level||core.country_government_wage_level(tag)==*level)
+                        throw std::invalid_argument("invalid or unchanged government wage level");
+                    const auto proposer=core.government(tag).prime_minister;
+                    phasegh::World::Plan order;
+                    order[9].push_back([tag,proposer,level=*level](phasegh::Stage& stage) {
+                        stage.phase_c().set_executive_government_wage_level(tag,proposer,level);
+                    });
+                    session->game.advance_day(order);
+                    last_status=history_panel_status(session->game,tag,session->history,session->works);
                 } else if(command=="consumption-tax") {
                     const auto [action,key]=panel_token(arg);
                     const auto& core=session->game.world().engine().base().core().core();

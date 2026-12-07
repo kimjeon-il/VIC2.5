@@ -115,6 +115,44 @@ def staffed_government_offices_use_one_treasury(work):
         rejected(run("--history", source), message)
 
 
+def government_wage_levels_change_payroll_and_survive_save(work):
+    fixture = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-government-offices.txt"
+    after_change = work / "government-wages-selected.sav"
+    direct = work / "government-wages-direct.sav"
+    replay = work / "government-wages-replay.sav"
+
+    def panel(*commands):
+        result = run("--panel-stdio", script="\n".join((*commands, "quit", "")))
+        success(result)
+        return list(map(json.loads, result.stdout.splitlines()))[:-1]
+
+    prefix = (f"history-open {fixture}", "choose-country AAA")
+    control = panel(*prefix, "step 31")[-1]["status"]
+    _, opening, invalid, changed, duplicate, saved, paid, _, peer, forbidden = panel(
+        *prefix, "government-wages nonsense", "government-wages very_high",
+        "government-wages very_high", f"save {after_change}", "step 30",
+        f"save {direct}", "choose-country BBB", "government-wages low")
+    assert opening["status"]["government_wage_level"] == "medium"
+    assert not invalid["ok"] and invalid["status"] == opening["status"]
+    assert changed["ok"] and changed["status"]["government_wage_level"] == "very_high"
+    assert changed["status"]["government_wage_modifier_ppm"] == 300_000
+    assert not duplicate["ok"] and duplicate["status"] == changed["status"]
+    assert saved["ok"] and paid["status"]["date"] == control["date"] == "2000-02-01"
+    actual = paid["status"]
+    assert (control["treasury"], actual["treasury"]) == (407, 380)
+    assert actual["expenditure"] == actual["history"]["economy"]["household_cash"] == 120
+    assert actual["government_office_output"] == control["government_office_output"] == 20
+    assert peer["status"]["treasury"] == 80 and "government_wage_level" not in peer["status"]
+    assert not forbidden["ok"] and forbidden["status"] == peer["status"]
+    loaded, advanced, _ = panel(f"history-load {after_change}", "step 30", f"save {replay}")
+    assert loaded == changed and advanced == paid
+    assert replay.read_bytes() == direct.read_bytes()
+    reduced = panel(f"history-load {after_change}", "government-wages very_low")[-1]["status"]
+    assert reduced["government_wage_modifier_ppm"] == -300_000
+    reset = panel(f"history-load {after_change}", "government-wages medium")[-1]["status"]
+    assert reset["government_wage_level"] == "medium" and reset["government_wage_modifier_ppm"] == 0
+
+
 def effective_bureaucracy_law_changes_actual_public_wages(work):
     dataset = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-government-offices.txt"
     base = dataset.read_text(encoding="ascii").replace(" 31\n", " 100\n")
@@ -1490,6 +1528,7 @@ def main():
         base_minting_reaches_the_real_treasury_and_replays(work)
         staffed_government_offices_use_one_treasury(work)
         effective_bureaucracy_law_changes_actual_public_wages(work)
+        government_wage_levels_change_payroll_and_survive_save(work)
         consumption_tax_panel(work)
         grain_freight(work)
         bundled_trial(work)
