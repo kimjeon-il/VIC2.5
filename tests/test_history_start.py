@@ -60,6 +60,10 @@ base-minting AAA 500
         f"history-open {start}", "choose-country AAA", "step 7", f"save {save}",
         "choose-country BBB", "choose-country AAA", "step 7")
     assert opening["treasury"] == 50 and "minting_revenue" not in opening
+    assert "recent_operating_flow" not in opening
+    assert after["recent_operating_flow"] == {"days": 7, "revenue": 500, "expenditure": 0}
+    assert uninterrupted["recent_operating_flow"] == after["recent_operating_flow"]
+    assert peer["recent_operating_flow"] == {"days": 7, "revenue": 0, "expenditure": 0}
     assert after["treasury"] == 550 and after["revenue"] == after["minting_revenue"] == 500
     assert peer["treasury"] == 80 and peer["revenue"] == 0 and "minting_revenue" not in peer
     assert selected == after
@@ -157,6 +161,30 @@ def government_wage_levels_change_payroll_and_survive_save(work):
     reset = panel(f"history-load {after_change}", "government-wages medium")[-1]["status"]
     assert reset["government_wage_level"] == "medium" and reset["government_wage_modifier_ppm"] == 0
     assert reset["government_wage_available_authority"] == 100
+
+
+def recent_public_finances_follow_the_last_seven_completed_days(work):
+    fixture = Path(__file__).resolve().parents[1] / "data/scenarios/fictional-government-offices.txt"
+    save = work / "recent-fiscal.sav"
+
+    def panel(*commands):
+        result = run("--panel-stdio", script="\n".join((*commands, "quit", "")))
+        success(result)
+        rows = list(map(json.loads, result.stdout.splitlines()))[:-1]
+        assert all(x["ok"] for x in rows), rows
+        return [x["status"] for x in rows]
+
+    _, _, small, first, _, after_raise, second = panel(
+        f"history-open {fixture}", "choose-country AAA", "step 6", "step 1",
+        f"save {save}", "government-wages very_high", "step 6")
+    assert "recent_operating_flow" not in small
+    assert first["recent_operating_flow"] == {"days": 7, "revenue": 0, "expenditure": 21}
+    assert after_raise["recent_operating_flow"]["expenditure"] == after_raise["expenditure"] - 3
+    assert second["recent_operating_flow"]["expenditure"] == (
+        second["expenditure"] - first["expenditure"])
+    assert second["recent_operating_flow"]["expenditure"] > 21
+    restored, changed, replayed = panel(f"history-load {save}", "government-wages very_high", "step 6")
+    assert (restored, changed, replayed) == (first, after_raise, second)
 
 
 def effective_bureaucracy_law_changes_actual_public_wages(work):
@@ -1535,6 +1563,7 @@ def main():
         staffed_government_offices_use_one_treasury(work)
         effective_bureaucracy_law_changes_actual_public_wages(work)
         government_wage_levels_change_payroll_and_survive_save(work)
+        recent_public_finances_follow_the_last_seven_completed_days(work)
         consumption_tax_panel(work)
         grain_freight(work)
         bundled_trial(work)
