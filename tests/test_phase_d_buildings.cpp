@@ -320,6 +320,48 @@ static void national_art_amendment_changes_actual_academy_output() {
     check(run(Rule::ethnostate,10,false)==10,"unbound SERV site inherited academy effect");
 }
 
+static void tooling_methods_consume_their_own_physical_ingredients() {
+    const std::vector<std::vector<Input>> methods{
+        {{"wood",3}},{{"wood",3},{"iron",2}},
+        {{"wood",3},{"steel",2}},{{"steel",3},{"rubber",1}}
+    };
+    for(const auto& inputs:methods) {
+        World w{4200};auto& c=w.seed_core();
+        c.seed_actor("FIRM",50);c.seed_region("R","STATE");
+        w.seed_standard_industries();
+        w.seed_building_facility("TOOLS","FIRM","R",3,
+            "vic3_115.urban.tooling_workshops");
+        IndustryRecipe r;
+        r.id="METHOD";r.site="TOOLS";r.industry_class="MANU";
+        r.inputs=inputs;r.outputs={{"tools",4}};r.workers_per_batch=1;
+        auto invalid=r;invalid.inputs={{"steel",2}};
+        check(rejects([&]{w.seed_building_recipe(invalid);}),
+              "tooling without wood or a complete machined-steel input set");
+        invalid.inputs={{"rubber",1}};
+        check(rejects([&]{w.seed_building_recipe(invalid);}),
+              "rubber alone must not create tools");
+        w.seed_building_recipe(r);
+        for(const auto& row:inputs)c.seed_stock("FIRM","R",row.good,row.per_unit);
+        const auto person=seed_worker(w,1);
+        World::Plan hire;
+        hire[2].push_back([person](Stage& stage) {
+            stage.phase_c().hire(person,1,"FIRM",1);
+        });
+        w.advance(hire);
+        World::Plan manufacture;
+        manufacture[4].push_back([](Stage& stage){stage.manufacture("METHOD",1);});
+        w.advance(manufacture);
+        check(w.core().stock("FIRM","R","tools")==4,
+              "selected tooling method did not produce real tools");
+        for(const auto& row:inputs)
+            check(w.core().stock("FIRM","R",row.good)==0,
+                  "tooling did not consume its declared input");
+        const auto saved=SnapshotCodec::encode(w);
+        check(SnapshotCodec::encode(SnapshotCodec::decode(saved))==saved,
+              "tooling methods did not round-trip");
+    }
+}
+
 static void electrics_recipe_keeps_both_material_contracts() {
     World w{4200};
     auto& core=w.seed_core();
@@ -447,6 +489,7 @@ static void food_industry_distillation_uses_actual_ingredients() {
 int main() {
     try {
         test_native_catalog_and_actual_production();
+        tooling_methods_consume_their_own_physical_ingredients();
         electrics_recipe_keeps_both_material_contracts();
         food_industry_distillation_uses_actual_ingredients();
         national_art_amendment_changes_actual_academy_output();

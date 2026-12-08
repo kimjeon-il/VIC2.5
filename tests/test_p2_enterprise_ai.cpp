@@ -99,6 +99,69 @@ static void quote_requires_real_supply_and_verified_route() {
     check(routed.valid && routed.freight_per_batch==2 &&
           routed.margin_per_batch<local.margin_per_batch,
           "actual route tariff/freight failed to affect enterprise margin");
+    // Reserved stock cannot justify an expansion or a change of recipe.
+    phasegh::World::Plan reserved;
+    reserved[1].push_back([steel](phasegh::Stage& stage) {
+        auto& live=stage.phase_c();
+        live.phase_d_reserve_material("SELLER","R","iron","fixture-reservation",10);
+        check(!enterprise_ai::evaluate(live,stage.phase_d().state(),
+            stage.geography().spatial(),stage.commerce(),steel,1,31).valid,
+            "investment quote counted already reserved local ingredients");
+    });
+    reserved[3].push_back([](phasegh::Stage& stage) {
+        stage.phase_c().phase_g_release_reserved_goods(
+            "SELLER","R","iron","fixture-reservation",10);
+    });
+    gh.advance(reserved);
+}
+static void enacted_yields_change_autonomous_operating_and_investment_margin() {
+    using namespace phasec;
+    for(bool amendment:{false,true}) {
+        phasegh::World gh{24000};
+        auto& geo=gh.seed_geography();
+        geo.seed_province(1,"R","STATE");
+        geo.seed_unit(11,"STATE","STATE-ROOT");geo.seed_assignment(1,11);
+        auto& d=geo.seed_core();auto& c=d.seed_core();
+        c.seed_actor("STATE",0);c.seed_actor("ACADEMY",100);
+        c.seed_government("STATE","HEAD","PM",5,3);
+        c.seed_p1_constitution("STATE",{P1GovernancePrinciple::monarchy,
+            P1PowerDistribution::autocracy,P1LegislatureKind::none,"fixture:constitution"});
+        if(amendment) {
+            P2BaseLaw law;
+            law.id="CITIZENSHIP";law.country="STATE";law.domain="citizenship";
+            law.base_choice="law_ethnostate";law.scope="national";
+            law.legal_basis="fixture:recognized-parent";
+            c.p2_seed_base(law);
+            c.p2_seed_amendment({"amendment_degenerate_art",law.id,"fixture:art","",
+                {{"art-clause","STATE",P2ClauseKind::political_association_allowed,1}}});
+        }
+        c.seed_market("R","fine_art",10,1,100,20);
+        c.seed_market("R","fabric",2,1,10);
+        c.seed_market("R","dye",2,1,10);
+        c.seed_stock("ACADEMY","R","fabric",5);
+        c.seed_stock("ACADEMY","R","dye",5);
+        d.seed_standard_industries();
+        d.seed_building_facility("ART","ACADEMY","R",31,"vic3_115.urban.arts_academy");
+        phased::IndustryRecipe r;
+        r.id="ART";r.site="ART";r.industry_class="SERV";
+        r.inputs={{"fabric",1},{"dye",1}};r.outputs={{"fine_art",10}};
+        r.workers_per_batch=1;
+        d.seed_building_recipe(r);
+        worker(gh,"R","ACADEMY",1,true,31);
+        const auto& core=gh.base().core().core();
+        const auto& state=gh.base().core().state();
+        const auto quote=enterprise_ai::evaluate(core,state,gh.base().spatial(),
+            gh.commerce(),r,1,31);
+        const auto expected=amendment?90:100;
+        check(quote.valid&&quote.revenue_per_batch==expected&&
+              quote.margin_per_batch==expected-5,
+              "enacted art amendment must change real investment forecasts");
+        check(p0::projected_operating_revenue(core,core.facility("ART"),r,0,1,&state)==expected,
+              "operating and investment forecasts disagree on enacted output");
+        check(p0::profitable_operating_batches(core,core.facility("ART"),r,0,
+            1,90,1,0,31,&state)==(amendment?0:1),
+              "legal yield must affect the daily decision to operate");
+    }
 }
 static void construction_collateral_must_cover_the_complete_first_invoice() {
     for(int mode=0;mode<4;++mode){
@@ -1204,6 +1267,7 @@ int main() {
         inactive_producer_leaves_scarce_input_for_real_work(true);
         inactive_producer_leaves_scarce_input_for_real_work(false);
         quote_requires_real_supply_and_verified_route();
+        enacted_yields_change_autonomous_operating_and_investment_margin();
         expansion_quote_respects_real_freight_capacity();
         construction_collateral_must_cover_the_complete_first_invoice();
         collateralized_autonomous_new_factory(false);
