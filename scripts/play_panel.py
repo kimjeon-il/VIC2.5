@@ -578,6 +578,10 @@ class PlayPanel:
         if has_treasury:
             budget = (self.budget.get() + f"\n국고: {status['treasury']} · 국가 부채: {status['debt']}"
                       f"\n누적 세입: {status['revenue']} · 누적 경상 비용: {status['expenditure']}")
+            if recent := status.get("recent_operating_flow"):
+                balance = recent["revenue"] - recent["expenditure"]
+                budget += (f"\n최근 7일: 수입 {recent['revenue']} · 경상 비용 "
+                           f"{recent['expenditure']} · 수지 {balance:+}")
             unpaid = [(label, status[key]) for key, label in (
                 ("unpaid_treasury_wages", "정부 임금"), ("unpaid_bank_interest", "은행 이자")
             ) if status.get(key, 0) > 0]

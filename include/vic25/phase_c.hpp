@@ -135,6 +135,10 @@ inline int canonical_dividend_tax_ppm(std::string_view law,WageTaxLevel level) {
     return 0;
 }
 
+struct CountryOperatingFlow {
+    Money revenue{}, expenditure{};
+};
+
 // A query projection over C's existing financial accounts; not another ledger.
 struct CountryFiscalView {
     std::string country, treasury;
@@ -143,6 +147,7 @@ struct CountryFiscalView {
     Money bond_principal{},unpaid_coupons{};
     Money realized_revenue{},realized_expenditure{},consumption_tax_revenue{},dividend_tax_revenue{},minting_revenue{};
     Money unpaid_bank_interest{}, weekly_base_minting{}, unpaid_treasury_wages{};
+    std::optional<CountryOperatingFlow> recent_seven_days;
     [[nodiscard]] Money total_debt() const {
         return phaseb::add_checked(phaseb::add_checked(bank_debt,bond_principal),
             phaseb::add_checked(unpaid_coupons,unpaid_bank_interest));
@@ -3312,6 +3317,67 @@ public:
                 {"BANK:reserves",amount,0},{"BANK:deposit",0,amount}}});
         }
     }
+    [[nodiscard]] static Money operating_account_difference(Money a,Money b) {
+        constexpr auto lo=std::numeric_limits<Money>::min();
+        constexpr auto hi=std::numeric_limits<Money>::max();
+        if((b>0&&a<lo+b)||(b<0&&a>hi+b))
+            throw std::overflow_error("country operating account delta overflow");
+        return a-b;
+    }
+    [[nodiscard]] CountryOperatingFlow country_operating_totals(
+            const std::string& country) const {
+        const auto& treasury=country_treasury(country);
+        const auto received=[&](std::string_view category) {
+            const auto key=account(treasury,std::string(category));
+            return money_.has_account(key)?
+                operating_account_difference(0,money_.balance(key)):Money{};
+        };
+        return {phaseb::add_checked(
+                    phaseb::add_checked(received("revenue"),received("minting_revenue")),
+                    phaseb::add_checked(received("consumption_tax_revenue"),
+                                        received("dividend_tax_revenue"))),
+                money_.balance(account(treasury,"expense"))};
+    }
+    // Observe the operating accounts without posting or reclassifying money.
+    // Day d is the closing sample; day d-7 is the opening bound of this window.
+    void record_daily_country_operating_totals(std::int64_t day,
+            const std::map<std::string,CountryOperatingFlow>& opening) {
+        require_stage({9});
+        ensure(day>0&&opening.size()<=100'000,"invalid fiscal observation day");
+        std::erase_if(country_operating_samples_,[&](const auto& entry) {
+            return !opening.contains(entry.first)||!has_country_treasury(entry.first);
+        });
+        for(const auto& [country,begin]:opening) {
+            if(!has_country_treasury(country))continue;
+            const auto end=country_operating_totals(country);
+            auto& samples=country_operating_samples_[country];
+            using Sample=std::tuple<std::int64_t,Money,Money>;
+            const Sample boundary{day-1,begin.revenue,begin.expenditure};
+            if(samples.empty()||samples.back()!=boundary) {
+                // Legacy saves, skipped days, and out-of-band legacy postings
+                // have no dated evidence. Start a new window, never backfill.
+                samples.clear();
+                samples.push_back(boundary);
+            }
+            samples.emplace_back(day,end.revenue,end.expenditure);
+            if(samples.size()>8)samples.erase(samples.begin());
+        }
+    }
+    [[nodiscard]] std::optional<CountryOperatingFlow> country_recent_operating_flow(
+            const std::string& country) const {
+        const auto it=country_operating_samples_.find(country);
+        if(it==country_operating_samples_.end()||it->second.size()!=8)
+            return std::nullopt;
+        const auto& [unused,first_income,first_expense]=it->second.front();
+        (void)unused;
+        const auto [income,expense]=country_operating_totals(country);
+        const auto& [day,last_income,last_expense]=it->second.back();
+        (void)day;
+        if(income!=last_income||expense!=last_expense)return std::nullopt;
+        return CountryOperatingFlow{
+            operating_account_difference(income,first_income),
+            operating_account_difference(expense,first_expense)};
+    }
     [[nodiscard]] CountryFiscalView country_fiscal(
             const std::string& country)const {
         const auto& treasury=country_treasury(country);
@@ -3330,15 +3396,13 @@ public:
         // existing policy, not prior receipts or an estimate of GDP.
         const auto base_minting=country_base_minting_.find(country);
         const Money weekly_base_minting=base_minting==country_base_minting_.end()?0:base_minting->second;
-        const auto realized=phaseb::add_checked(
-            phaseb::add_checked(receipts("revenue"),minting),
-            phaseb::add_checked(consumption,dividend_tax));
+        const auto operating=country_operating_totals(country);
         return {country,treasury,cash(treasury),
                 outstanding_loan(treasury),income_tax_ppm(country),
                 sovereign_bond_principal(country),due,
-                realized,money_.balance(account(treasury,"expense")),consumption,dividend_tax,minting,
+                operating.revenue,operating.expenditure,consumption,dividend_tax,minting,
                 receipts("interest_payable"),weekly_base_minting,
-                outstanding_worker_wages(treasury)};
+                outstanding_worker_wages(treasury),country_recent_operating_flow(country)};
     }
     // Scenario-defined civilian funding authority, not a universal
     // appropriation power or a substitute for parliamentary approval.
@@ -6075,6 +6139,17 @@ public:
             ensure(has_country_treasury(country)&&!country_income_tax_.contains(country)&&
                    static_cast<std::size_t>(level)<wage_tax_level_names.size(),
                    "invalid country wage tax level");
+        ensure(country_operating_samples_.size()<=100'000,"oversized country operating observations");
+        for(const auto& [country,samples]:country_operating_samples_) {
+            ensure(!country.empty()&&!samples.empty()&&samples.size()<=8&&
+                   std::get<0>(samples.front())>=0&&
+                   std::get<0>(samples.back())<std::numeric_limits<std::int64_t>::max(),
+                   "invalid country operating observations");
+            for(std::size_t i=1;i<samples.size();++i)
+                ensure(std::get<0>(samples[i])>std::get<0>(samples[i-1])&&
+                       std::get<0>(samples[i])-std::get<0>(samples[i-1])==1,
+                       "nonconsecutive country operating observations");
+        }
         for(const auto& [country,level]:country_government_wage_levels_)
             ensure(has_country_treasury(country)&&level!=GovernmentWageLevel::medium&&
                    static_cast<std::size_t>(level)<government_wage_level_names.size(),
@@ -6534,6 +6609,7 @@ private:
     std::map<std::string,int> country_income_tax_;
     std::map<std::string,WageTaxLevel> country_wage_tax_levels_;
     std::map<std::string,GovernmentWageLevel> country_government_wage_levels_;
+    std::map<std::string,std::vector<std::tuple<std::int64_t,Money,Money>>> country_operating_samples_;
     std::set<std::string> civilian_spending_cap_grants_;
     std::map<std::string,Money> civilian_spending_caps_;
     std::map<std::string,std::pair<std::int64_t,Money>> pending_civilian_spending_caps_;

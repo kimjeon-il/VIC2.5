@@ -4936,6 +4936,16 @@ public:
                 gh.phase_c().apply_market_job_migration(std::move(observed),500);
             });
         }
+        std::map<std::string,phasec::CountryOperatingFlow> fiscal_opening;
+        for(const auto& [country,government]:game_c.governments()) {
+            (void)government;
+            if(game_c.has_country_treasury(country))
+                fiscal_opening.emplace(country,game_c.country_operating_totals(country));
+        }
+        if(!fiscal_opening.empty())plan[9].push_back(
+            [opening=std::move(fiscal_opening),day=world_.day_index()](phasegh::Stage& stage) {
+                stage.phase_c().record_daily_country_operating_totals(day,opening);
+            });
         const auto with_staple_coverage=[&](daily::DayReport report) {
             report.regional_staple_food=std::move(*staple_coverage);
             return report;

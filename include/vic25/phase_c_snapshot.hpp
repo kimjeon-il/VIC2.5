@@ -473,6 +473,10 @@ struct SnapshotCodec {
             ar(std::string("VIC25_PHASEC_COUNTRY_WAGE_TAX_LEVELS_1"));
             ar(w.country_wage_tax_levels_);
         }
+        if(!w.country_operating_samples_.empty()) {
+            ar(std::string("VIC25_PHASEC_COUNTRY_OPERATING_SAMPLES_1"));
+            ar(w.country_operating_samples_);
+        }
         if(!w.country_government_wage_levels_.empty()) {
             ar(std::string("VIC25_PHASEC_COUNTRY_GOVERNMENT_WAGE_LEVELS_1"));
             ar(w.country_government_wage_levels_);
@@ -721,7 +725,7 @@ struct SnapshotCodec {
         all(ar,w);
         bool seen_elections=false,seen_fiscal=false,seen_interest=false,
              seen_civilian_spending=false,seen_wage_tax_levels=false,seen_base_minting=false,
-             seen_government_wage_levels=false,
+             seen_government_wage_levels=false,seen_country_operating_samples=false,
              seen_birth_days=false,seen_wages=false,seen_wage_tax=false,seen_bonds=false,
              seen_armies=false,seen_estates=false,seen_p1=false,
              seen_p1_capacities=false,seen_p1_bureaucracy=false,
@@ -766,6 +770,12 @@ struct SnapshotCodec {
                 ar(w.country_wage_tax_levels_);
                 if(w.country_wage_tax_levels_.empty()||w.country_wage_tax_levels_.size()>100'000)
                     throw std::runtime_error("invalid country wage tax levels extension");
+            } else if(extension=="VIC25_PHASEC_COUNTRY_OPERATING_SAMPLES_1"&&
+                      !seen_country_operating_samples) {
+                seen_country_operating_samples=true;
+                ar(w.country_operating_samples_);
+                if(w.country_operating_samples_.empty()||w.country_operating_samples_.size()>100'000)
+                    throw std::runtime_error("invalid country operating observations extension");
             } else if(extension=="VIC25_PHASEC_COUNTRY_GOVERNMENT_WAGE_LEVELS_1"&&
                       !seen_government_wage_levels) {
                 seen_government_wage_levels=true;
