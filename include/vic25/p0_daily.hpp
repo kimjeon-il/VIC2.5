@@ -4297,10 +4297,13 @@ public:
         // An optional pension pays from actual remaining treasury funds;
         // it never participates in the Stage1 financing demand. Its authored
         // money amount is independent of the catalog's unbound rate modifier.
-        if(!decisions.old_age_pensions.empty())
+        std::shared_ptr<std::map<std::string,Money>> pension_receipts;
+        if(!decisions.old_age_pensions.empty()) {
+            if(decisions.observe_household_need_settlements)
+                pension_receipts=std::make_shared<std::map<std::string,Money>>();
             plan[5].push_back([programs=decisions.old_age_pensions,explicit_envelopes=
                 decisions.national_budget_envelopes,budget_spent_today,public_build_floor,
-                today=world_.day_index()](phasegh::Stage& gh) {
+                pension_receipts,today=world_.day_index()](phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 const auto& pop=c.people();
                 for(const auto& program:programs) {
@@ -4361,12 +4364,19 @@ public:
                     const Money per=std::min(program.daily_per_retired_person,
                                              available/eligible);
                     if(per<=0)continue;
-                    for(const auto& [wallet,n]:recipients)
-                        c.spend_country_budget(country,wallet,times(n,per));
+                    for(const auto& [wallet,n]:recipients) {
+                        const Money payment=times(n,per);
+                        c.spend_country_budget(country,wallet,payment);
+                        if(pension_receipts) {
+                            auto& total=(*pension_receipts)[wallet];
+                            total=phaseb::add_checked(total,payment);
+                        }
+                    }
                     (*budget_spent_today)[country]=phaseb::add_checked(spent,
                         times(eligible,per));
                 }
             });
+        }
         // A 1.15 aristocratic reinvestment law uses actual recorded
         // company-share owners and their available HH cash. Limit this to a
         // monthly decision, not a new parallel daily income stream.
@@ -5015,6 +5025,7 @@ public:
             if(contract_wages)report.household_contract_wages=std::move(*contract_wages);
             if(registered_dividends)
                 report.household_registered_dividends_net=std::move(*registered_dividends);
+            if(pension_receipts)report.household_pensions_paid=std::move(*pension_receipts);
             return report;
         };
         if(jobs.empty())return with_staple_coverage(world_.advance_day(plan));

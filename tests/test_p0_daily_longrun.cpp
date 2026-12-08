@@ -1337,6 +1337,7 @@ static void lawful_old_age_pension_is_funded_per_retiree() {
         p0::Policies policies;
         policies.daily_food_units_per_person=0;
         policies.old_age_pensions.push_back({"A",2});
+        policies.observe_household_need_settlements=true;
         policies.bond_buyer_orders.push_back({"A","BIDDER",90,0,0});
         if(mode==1||saved_cap)policies.public_budget.push_back({"A","PROVIDER",2,0});
         if(mode==6) {
@@ -1389,9 +1390,18 @@ static void lawful_old_age_pension_is_funded_per_retiree() {
                   "coupon control only has new daily interest due");
         const auto saved=daily::SnapshotCodec::encode(game.world());
         p0::DailyGame replay(daily::SnapshotCodec::decode(saved),policies);
-        game.advance_day();closed.advance_day();replay.advance_day();
+        const auto report=game.advance_day(), control=closed.advance_day(), repeated=replay.advance_day();
         const auto& actual=core(game);
         const auto per=mode==0?2:(mode==1||mode==2||mode==5)?1:0;
+        std::map<std::string,Money> expected;
+        if(per>0) {
+            expected["HH:"+std::to_string(mixed)]=3*per;
+            expected["HH:"+std::to_string(elder)]=per;
+        }
+        check(report.household_pensions_paid==expected&&
+              repeated.household_pensions_paid==expected&&
+              control.household_pensions_paid.empty(),
+              "report must count only today's paid pensions, not other government cash");
         if(mode==6) {
             check(actual.cash("A")==3&&actual.cash("PROVIDER")==360&&
                   actual.cash("COUPON-HOLDER")==2&&actual.sovereign_bonds().size()==1&&

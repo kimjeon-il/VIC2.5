@@ -192,6 +192,9 @@ struct DayReport {
     // Net automatic registered-company distributions paid this day only.
     // Neither declarations nor company sales are household cash income.
     std::map<std::string,phasec::Money> household_registered_dividends_net{};
+    // Actual payments from the explicit old-age pension program, not
+    // general public transfers or inferred vanilla welfare income.
+    std::map<std::string,phasec::Money> household_pensions_paid{};
 };
 inline std::int32_t stage_of(Kind kind) {
     switch(kind) {
