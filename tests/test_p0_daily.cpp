@@ -4669,6 +4669,74 @@ static void weekly_market_migration_uses_observed_food_and_funded_local_jobs(boo
     require_test(daily::SnapshotCodec::encode(game.world())==
                  daily::SnapshotCodec::encode(replay->world()),"weekly market migration must replay");
 }
+static void inactive_workers_are_not_recruited_or_moved_by_job_pilot() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    for(const auto& [id,region]:std::map<int,std::string>{
+            {1,"HOME"},{2,"A_DEST"},{3,"Z_DEST"}}) {
+        geo.seed_province(id,region,"A");geo.seed_unit(id,"A",region);
+        geo.seed_assignment(id,id);
+    }
+    auto& seed=geo.seed_core().seed_core();
+    seed.seed_actor("A",0);seed.seed_actor("WORKS",10'000);
+    auto& pop=seed.seed_population();
+    const auto add=[&](const std::string& region,const std::string& profession,
+                       const std::string& livelihood,People count) {
+        const auto h=pop.household_profile({region,profession,livelihood,1});
+        seed.seed_actor("HH:"+std::to_string(h),0);
+        const auto e=pop.economic_profile({region,profession,livelihood,"employee",
+                                           pop.default_education()});
+        const auto d=pop.demographic_profile({region,23640,phaseb::Sex::male,
+            "culture","faith","citizen","free",pop.default_health(),phaseb::Service::civilian});
+        return pop.seed_population(d,e,h,count);
+    };
+    const auto active=add("HOME","worker","wage",10);
+    const auto inactive=add("HOME","worker","inactive",10);
+    add("HOME","clerk","wage",19'980);
+    const auto local_inactive=add("A_DEST","worker","inactive",10);
+    auto world=daily::World::adopt(std::move(gh),19);
+    phasegh::World::Plan move;
+    move[10].push_back([&](phasegh::Stage& stage) {
+        auto& state=stage.phase_c();
+        require_test(state.people().unemployed_in_slice(active)==10&&
+                     state.people().unemployed_in_slice(inactive)==0&&
+                     state.people().unemployed_in_slice(local_inactive)==0,
+                     "fixture must distinguish unemployment from inactivity");
+        state.apply_market_job_migration({
+            {"HOME",{"shared",2000,0}},{"A_DEST",{"shared",6000,20}},
+            {"Z_DEST",{"shared",6000,20}}},500);
+    });
+    world.advance_day(move);
+    p0::Policies options;
+    options.daily_food_units_per_person=0;options.monthly_clothing_units_per_person=0;
+    options.staffing.push_back({"WORKS","A_DEST",30,31,true});
+    p0::DailyGame game(std::move(world),options);
+    const auto& after_move=c(game);
+    People active_moves=0,inactive_moves=0;
+    phaseb::Id arrival{};
+    for(const auto& event:after_move.people().events()) {
+        if(event.kind!=phaseb::EventKind::migration)continue;
+        if(event.from==active){active_moves+=event.count;arrival=event.to;}
+        if(event.from==inactive)inactive_moves+=event.count;
+    }
+    require_test(active_moves==10,"ordinary jobseekers must still move");
+    const auto save=daily::SnapshotCodec::encode(game.world());
+    p0::DailyGame replay(daily::SnapshotCodec::decode(save),options);
+    game.advance_day();replay.advance_day();
+    const auto& live=c(game);
+    const auto& pop_after=live.people();
+    const auto arrival_wallet="HH:"+std::to_string(pop_after.slice(arrival).key.household);
+    const auto local_wallet="HH:"+std::to_string(pop_after.slice(local_inactive).key.household);
+    require_test(inactive_moves==0&&pop_after.employed(local_inactive)==0&&live.cash(local_wallet)==0,
+        ("inactive workers entered the job route: migrated="+std::to_string(inactive_moves)+
+        ", locally hired="+std::to_string(pop_after.employed(local_inactive))+
+        ", local wage="+std::to_string(live.cash(local_wallet))).c_str());
+    require_test(pop_after.employed(arrival)==10&&live.cash(arrival_wallet)==9,
+                 "arrivals should be hired and paid for a real day of work");
+    require_test(daily::SnapshotCodec::encode(game.world())==
+                 daily::SnapshotCodec::encode(replay.world()),"job eligibility must replay exactly");
+}
+
 int main(){
     try{
         fitting_purchase_requires_wages_and_consumes_real_stock();
@@ -4710,6 +4778,7 @@ int main(){
         autonomous_staffing_funds_the_exact_expanded_cohort_wage();
         actual_daily_staple_coverage_uses_household_settlement();
         household_wage_inputs_distinguish_work_from_cash_received();
+        inactive_workers_are_not_recruited_or_moved_by_job_pilot();
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,false,false,10,8);
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(false,false,false,10,8);
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,true,false,10,8);

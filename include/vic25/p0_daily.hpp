@@ -1029,7 +1029,8 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p,
             if(!migrant_arrivals->contains(id))continue;
         }
         const auto& econ=c.people().economic(s.key.economic);
-        if(econ.profession!="worker"&&econ.profession!="unskilled_worker")continue;
+        if(econ.livelihood=="inactive"||
+           (econ.profession!="worker"&&econ.profession!="unskilled_worker"))continue;
         if(!c.people().eligible_for(id,phaseb::JobRequirements{}))continue;
         const People existing=c.people().employed(id);
         People n=std::min(s.count-existing,need);

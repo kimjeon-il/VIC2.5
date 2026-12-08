@@ -341,8 +341,11 @@ inline void IntegratedWorld::apply_market_job_migration(
         counters.population=phaseb::add_checked(counters.population,row.count);
         counters.unemployed=phaseb::add_checked(counters.unemployed,people_.unemployed_in_slice(id));
         const auto unemployed=row.count-people_.employed(id);
-        const auto& profession=people_.economic(row.key.economic).profession;
-        if(unemployed>0&&(profession=="worker"||profession=="unskilled_worker")&&
+        const auto& economic=people_.economic(row.key.economic);
+        // Occupation survives inactivity; a stored worker title does not
+        // put an inactive cohort into this job-seeking migration pilot.
+        if(unemployed>0&&economic.livelihood!="inactive"&&
+           (economic.profession=="worker"||economic.profession=="unskilled_worker")&&
            people_.household(row.key.household).region==dem.region&&
            people_.eligible_for(id,phaseb::JobRequirements{}))
             starting_population.push_back({id,unemployed,*origin->second.staple_coverage_bp});
