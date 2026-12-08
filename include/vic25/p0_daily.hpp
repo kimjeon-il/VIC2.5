@@ -3263,12 +3263,19 @@ public:
                         }
                         missing+=remaining;
                     }
-                    if(need_settlements)observe_need(region,household,good,need.quantity,
-                        need.quantity-missing,opening-(c.has_actor(wallet)?c.cash(wallet):0),
-                        from_stock,(from_stock==need.quantity||
-                            (!need.flexible_food&&!need.fabric_allowance))?
-                            c.household_cash_quote(wallet,region,good,need.quantity-from_stock):
-                            std::nullopt);
+                    if(need_settlements) {
+                        // Report the full outstanding order if it has only one
+                        // priced good. Flexible food with no alternate market
+                        // follows the same single-order route as an exact need.
+                        const bool can_mix_food=need.flexible_food>0&&
+                            c.has_market(region,other_basic_food(good));
+                        observe_need(region,household,good,need.quantity,
+                            need.quantity-missing,opening-(c.has_actor(wallet)?c.cash(wallet):0),
+                            from_stock,(from_stock==need.quantity||
+                                (!can_mix_food&&!need.fabric_allowance))?
+                                c.household_cash_quote(wallet,region,good,need.quantity-from_stock):
+                                std::nullopt);
+                    }
                     if(staple_food(good)) {
                         observe_staple(region,need.quantity,need.quantity-missing);
                         if(missing>0)c.phase_time_record_food_need_gap(region,missing);

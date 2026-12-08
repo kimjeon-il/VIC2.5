@@ -195,6 +195,26 @@ struct DayReport {
     // Actual payments from the explicit old-age pension program, not
     // general public transfers or inferred vanilla welfare income.
     std::map<std::string,phasec::Money> household_pensions_paid{};
+
+    // Cost of this day's configured needs after actually consumed stock,
+    // independent of cash on hand. Never return a partial basket as a
+    // complete quote. This is not a vanilla wealth-tier buy package.
+    [[nodiscard]] std::optional<phasec::Money> configured_household_basket_cash_quote(
+            const std::string& region,phaseb::Id household) const {
+        const auto end=household_need_settlements.end();
+        auto it=household_need_settlements.lower_bound({region,household,{}});
+        if(it==end||std::get<0>(it->first)!=region||
+                    std::get<1>(it->first)!=household)return std::nullopt;
+        phasec::Money total=0;
+        for(;it!=end&&std::get<0>(it->first)==region&&
+                    std::get<1>(it->first)==household;++it) {
+            const auto quote=it->second.required_cash_quote;
+            if(!quote||*quote<0||*quote>std::numeric_limits<phasec::Money>::max()-total)
+                return std::nullopt;
+            total+=*quote;
+        }
+        return total;
+    }
 };
 inline std::int32_t stage_of(Kind kind) {
     switch(kind) {

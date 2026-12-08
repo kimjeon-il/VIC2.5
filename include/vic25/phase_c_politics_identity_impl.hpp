@@ -339,12 +339,12 @@ inline void IntegratedWorld::apply_market_job_migration(
            !destinations.contains(origin->second.market))continue;
         auto& counters=outflow[dem.region];
         counters.population=phaseb::add_checked(counters.population,row.count);
-        counters.unemployed=phaseb::add_checked(counters.unemployed,people_.unemployed_in_slice(id));
-        const auto unemployed=row.count-people_.employed(id);
+        // The outflow bonus and jobseeker pool use the same labor census.
+        // No payroll contract does not make self-employment unemployment.
+        const auto unemployed=people_.unemployed_in_slice(id);
+        counters.unemployed=phaseb::add_checked(counters.unemployed,unemployed);
         const auto& economic=people_.economic(row.key.economic);
-        // Occupation survives inactivity; a stored worker title does not
-        // put an inactive cohort into this job-seeking migration pilot.
-        if(unemployed>0&&economic.livelihood!="inactive"&&
+        if(unemployed>0&&
            (economic.profession=="worker"||economic.profession=="unskilled_worker")&&
            people_.household(row.key.household).region==dem.region&&
            people_.eligible_for(id,phaseb::JobRequirements{}))

@@ -1487,7 +1487,7 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
     auto& geo=gh.seed_geography();
     geo.seed_unit(11,"A","ROOT");
     int province=1;
-    for(const std::string region:{"SMALL","LARGE","NO_NEED","EXPLICIT","NONFOOD"}) {
+    for(const std::string region:{"SMALL","LARGE","NO_NEED","EXPLICIT","NONFOOD","SINGLE","COSTLIER"}) {
         geo.seed_province(province,region,"A");geo.seed_assignment(province++,11);
     }
     auto& c=geo.seed_core().seed_core();
@@ -1509,6 +1509,14 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
         return std::pair{h,slice};
     };
     const auto stock_holder=seed("SMALL","cash_and_kind",80,80).first;
+    const auto single=seed("SINGLE","single_staple",10,0).first;
+    c.seed_market("SINGLE","food",3,3,3);
+    c.seed_stock("HH:"+std::to_string(single),"SINGLE","food",2);
+    c.seed_market("SINGLE","services",3,3,3);
+    const auto costlier=seed("COSTLIER","higher_nonfood_price",10,0).first;
+    c.seed_market("COSTLIER","food",3,3,3);
+    c.seed_market("COSTLIER","services",6,6,6);
+    c.seed_stock("HH:"+std::to_string(costlier),"COSTLIER","food",2);
     seed("SMALL","insolvent",20,0);
     seed("LARGE","large_household",1000,2000);
     c.seed_stock("HH:"+std::to_string(stock_holder),"SMALL","food",40);
@@ -1534,6 +1542,19 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
     const auto repeated=replay.advance_day();
     const auto service_key=std::tuple{std::string("NONFOOD"),nonfood,std::string("services")};
     const auto& services=day.household_need_settlements.at(service_key);
+    const auto& single_food=day.household_need_settlements.at({"SINGLE",single,"food"});
+    require_test(single_food.required==10&&single_food.fulfilled==2&&single_food.cash_paid==0&&
+                 single_food.in_kind_fulfilled==2&&single_food.required_cash_quote==24,
+        "only one priced staple: must quote eight outstanding units even with an empty wallet");
+    require_test(!day.household_need_settlements.at({"SMALL",stock_holder,"food"}).required_cash_quote,
+        "a substitute mix must not produce a single-staple price quote");
+    require_test(day.configured_household_basket_cash_quote("SINGLE",single)==54&&
+                 day.configured_household_basket_cash_quote("COSTLIER",costlier)==84,
+        "full basket quote must reflect nonfood price even with identical staple coverage and zero cash");
+    require_test(!day.configured_household_basket_cash_quote("NONFOOD",nonfood)&&
+                 !day.configured_household_basket_cash_quote("SMALL",stock_holder)&&
+                 !day.configured_household_basket_cash_quote("NO_NEED",single),
+        "missing price, unresolved substitution and absent needs are not zero-cost complete baskets");
     require_test(services.in_kind_fulfilled==1&&services.required_cash_quote==27,
         "full service need must be quoted before affordability cuts, after actual in-kind use");
     require_test(services.required==10&&services.fulfilled==4&&services.cash_paid==9,
@@ -4692,7 +4713,9 @@ static void inactive_workers_are_not_recruited_or_moved_by_job_pilot() {
     };
     const auto active=add("HOME","worker","wage",10);
     const auto inactive=add("HOME","worker","inactive",10);
-    add("HOME","clerk","wage",19'980);
+    const auto self_employed=add("HOME","worker","self_employed",10);
+    const auto subsistence=add("HOME","worker","subsistence",10);
+    add("HOME","clerk","wage",19'960);
     const auto local_inactive=add("A_DEST","worker","inactive",10);
     auto world=daily::World::adopt(std::move(gh),19);
     phasegh::World::Plan move;
@@ -4700,6 +4723,8 @@ static void inactive_workers_are_not_recruited_or_moved_by_job_pilot() {
         auto& state=stage.phase_c();
         require_test(state.people().unemployed_in_slice(active)==10&&
                      state.people().unemployed_in_slice(inactive)==0&&
+                     state.people().unemployed_in_slice(self_employed)==0&&
+                     state.people().unemployed_in_slice(subsistence)==0&&
                      state.people().unemployed_in_slice(local_inactive)==0,
                      "fixture must distinguish unemployment from inactivity");
         state.apply_market_job_migration({
@@ -4718,6 +4743,8 @@ static void inactive_workers_are_not_recruited_or_moved_by_job_pilot() {
         if(event.kind!=phaseb::EventKind::migration)continue;
         if(event.from==active){active_moves+=event.count;arrival=event.to;}
         if(event.from==inactive)inactive_moves+=event.count;
+        require_test(event.from!=self_employed&&event.from!=subsistence,
+            "jobseeker migration and unemployment must agree on self-employed or subsistence workers");
     }
     require_test(active_moves==10,"ordinary jobseekers must still move");
     const auto save=daily::SnapshotCodec::encode(game.world());
