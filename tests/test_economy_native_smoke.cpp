@@ -663,6 +663,7 @@ static void registered_household_dividend(DividendTrial trial) {
     if(trial!=DividendTrial::no_title)c.seed_shares("company:SELLER",owner_actor,1);
     p0::Policies p;p.monthly_clothing_units_per_person=0;
     p.allow_endogenous_debt_repayment=false;
+    p.observe_household_need_settlements=true;
     if(trial!=DividendTrial::disabled)
         p.registered_dividend_reserves["SELLER"]=trial==DividendTrial::reserve?10:4;
     p0::DailyGame game(daily::World::adopt(std::move(engine),8),p);
@@ -685,14 +686,23 @@ static void registered_household_dividend(DividendTrial trial) {
     p0::DailyGame restored(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),p);
     const Quantity initial_sales=payer_open>0?1:0;
     check(get().stock("SELLER","R","food")==2-initial_sales,"new funds or food were fabricated before month close");
-    game.advance_day();restored.advance_day();
+    const auto report=game.advance_day();
+    const auto replay=restored.advance_day();
     const auto extra=trial==DividendTrial::enabled?1:0;
+    const auto& receipts=report.household_registered_dividends_net;
+    check(receipts==replay.household_registered_dividends_net,
+          "paid registered dividends must replay at exactly the same net amount");
+    check(extra?(receipts.size()==1&&receipts.contains(owner_actor)&&
+                  receipts.at(owner_actor)==5):receipts.empty(),
+          "report must show paid dividends, not untitled sales, reserves, loans or support");
     check(get().stock("SELLER","R","food")==2-initial_sales-extra,
           "real share dividend should fund exactly one extra purchase");
     check(daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(restored.world()),
           "automatic payout changed across save and replay");
     check(get().cash("SELLER")+get().cash(payer_actor)+get().cash(owner_actor)==
           4+payer_open+(support_only?10:0)+borrowing,"dividend or purchase minted money");
+    check(game.advance_day().household_registered_dividends_net.empty(),
+          "last day's net dividend must never be counted a second time");
     if(trial==DividendTrial::enabled) {
         // The February purchase earned one new real receipt. The next
         // payout can transfer that receipt, but the idle fourth month

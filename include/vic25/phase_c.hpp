@@ -1258,7 +1258,8 @@ public:
     // The first automatic slice is a sole registered household owner,
     // not a proxy for all public or mixed forms of building ownership.
     void phase_time_share_private_goods_surplus(
-            const std::map<std::string,Money>& firm_reserves) {
+            const std::map<std::string,Money>& firm_reserves,
+            const std::function<void(const std::string&,Money)>& observe_net={}) {
         require_stage({5});
         // Resolve live owners, not the location of the firm or its customers.
         // A pooled wallet can be taxed only if all of its resident slices
@@ -1268,7 +1269,7 @@ public:
         std::optional<P1PopulationTotals> population;
         for(const auto& [firm,reserve]:firm_reserves)
             phase_time_pay_private_goods_surplus(firm,reserve,living_households,
-                                                 collectible_rates,population);
+                                                 collectible_rates,population,observe_net);
     }
 private:
     // Preserve all living wallets for the dividend eligibility check. A
@@ -1295,7 +1296,8 @@ private:
             const std::string& firm,Money reserve,
             const std::map<std::string,std::string>& living_households,
             std::map<std::string,int>& collectible_rates,
-            std::optional<P1PopulationTotals>& population) {
+            std::optional<P1PopulationTotals>& population,
+            const std::function<void(const std::string&,Money)>& observe_net) {
         ensure(reserve>=0,"negative firm operating reserve");
         const auto asset="company:"+firm;
         if(!actors_.contains(firm)||!is_private_registered_company(firm)||
@@ -1341,6 +1343,7 @@ private:
             if(holder!=treasury)tax=p4_scaled(distributable,rate->second,1'000'000);
         }
         post_paid_dividend(firm,holder,distributable,treasury,tax);
+        if(observe_net&&distributable>tax)observe_net(holder,distributable-tax);
         events_.push_back("automatic-registered-household-dividend-paid");
     }
 public:

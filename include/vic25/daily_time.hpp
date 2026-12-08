@@ -189,6 +189,9 @@ struct DayReport {
     // Ordinary contract payroll only. Dividends and other income keep their
     // existing ledgers; an accrued wage is not a cash inflow.
     std::map<std::string,HouseholdContractWageReceipt> household_contract_wages{};
+    // Net automatic registered-company distributions paid this day only.
+    // Neither declarations nor company sales are household cash income.
+    std::map<std::string,phasec::Money> household_registered_dividends_net{};
 };
 inline std::int32_t stage_of(Kind kind) {
     switch(kind) {

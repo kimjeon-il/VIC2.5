@@ -2298,10 +2298,24 @@ public:
             } else c.phase_time_settle_wage_arrears(today);
             c.phase_time_settle_bankrupt_reparations();
         });
-        if(date.day==1&&!decisions.registered_dividend_reserves.empty())
-            plan[5].push_back([firms=decisions.registered_dividend_reserves](phasegh::Stage& gh) {
-                gh.phase_c().phase_time_share_private_goods_surplus(firms);
+        std::shared_ptr<std::map<std::string,Money>> registered_dividends;
+        if(date.day==1&&!decisions.registered_dividend_reserves.empty()) {
+            if(decisions.observe_household_need_settlements)
+                registered_dividends=std::make_shared<std::map<std::string,Money>>();
+            plan[5].push_back([firms=decisions.registered_dividend_reserves,
+                    registered_dividends](phasegh::Stage& gh) {
+                auto& c=gh.phase_c();
+                if(!registered_dividends) {
+                    c.phase_time_share_private_goods_surplus(firms);
+                    return;
+                }
+                c.phase_time_share_private_goods_surplus(firms,
+                    [&](const auto& wallet,Money net) {
+                        auto& total=(*registered_dividends)[wallet];
+                        total=phaseb::add_checked(total,net);
+                    });
             });
+        }
         if(date.day==1 && decisions.autonomous_tax_step_ppm>0)
             plan[9].push_back(
                 [step=decisions.autonomous_tax_step_ppm,
@@ -4999,6 +5013,8 @@ public:
             report.regional_staple_food=std::move(*staple_coverage);
             if(need_settlements)report.household_need_settlements=std::move(*need_settlements);
             if(contract_wages)report.household_contract_wages=std::move(*contract_wages);
+            if(registered_dividends)
+                report.household_registered_dividends_net=std::move(*registered_dividends);
             return report;
         };
         if(jobs.empty())return with_staple_coverage(world_.advance_day(plan));
