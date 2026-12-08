@@ -157,6 +157,12 @@ struct StapleFoodCoverage {
     Quantity fulfilled{};
     auto operator<=>(const StapleFoodCoverage&)const=default;
 };
+using HouseholdNeedSettlementKey = std::tuple<std::string,phaseb::Id,std::string>;
+struct HouseholdNeedSettlement {
+    Quantity required{},fulfilled{};
+    phasec::Money cash_paid{};
+    auto operator<=>(const HouseholdNeedSettlement&) const = default;
+};
 struct DayReport {
     Date executed{};
     Date next{};
@@ -167,6 +173,9 @@ struct DayReport {
     // Population-economy observation for this tick only; no requirement
     // observed means no entry. Food coverage is not a living-standard score.
     std::map<std::string,StapleFoodCoverage> regional_staple_food{};
+    // Optional same-day physical need and expenditure observation. In-kind
+    // fulfillment has zero cash cost; this is not itself a wealth score.
+    std::map<HouseholdNeedSettlementKey,HouseholdNeedSettlement> household_need_settlements{};
 };
 inline std::int32_t stage_of(Kind kind) {
     switch(kind) {

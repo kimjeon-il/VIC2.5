@@ -371,6 +371,7 @@ struct Policies {
     // Optional demand classes and autonomous hiring; old campaign aggregates
     // remain source compatible because new fields are append-only.
     std::vector<HouseholdBasketRule> household_basket;
+    bool observe_household_need_settlements{false};
     bool allow_endogenous_staffing{true};
     Money staffing_cash_reserve{};
     bool allow_endogenous_investment_credit{true};
@@ -3076,8 +3077,19 @@ public:
             view.required=phaseb::add_checked(view.required,due);
             view.fulfilled=phaseb::add_checked(view.fulfilled,fulfilled);
         };
+        using NeedSettlements = std::map<daily::HouseholdNeedSettlementKey,
+            daily::HouseholdNeedSettlement>;
+        auto need_settlements=decisions.observe_household_need_settlements?
+            std::make_shared<NeedSettlements>():nullptr;
+        const auto observe_need=[need_settlements](const std::string& region,Id household,
+                const std::string& good,Quantity due,Quantity fulfilled,Money cash_paid) {
+            auto& out=(*need_settlements)[{region,household,good}];
+            out.required=phaseb::add_checked(out.required,due);
+            out.fulfilled=phaseb::add_checked(out.fulfilled,fulfilled);
+            out.cash_paid=phaseb::add_checked(out.cash_paid,cash_paid);
+        };
         for(const auto& b:decisions.buyers) {
-            plan[7].push_back([b,observe_staple](phasegh::Stage& gh){
+            plan[7].push_back([b,observe_staple,need_settlements,observe_need](phasegh::Stage& gh){
                 auto& c=gh.phase_c();
                 if(!c.people().has_slice(b.population_slice))return;
                 const auto& row=c.people().slice(b.population_slice);
@@ -3085,8 +3097,11 @@ public:
                 if(d.region!=b.region)return;
                 const Quantity demand=times(row.count,b.units_per_person_per_day);
                 if(demand>0) {
+                    const auto opening=need_settlements?c.cash(b.household_actor):0;
                     const Quantity purchased=c.clear_consumer_market(
                         b.seller,b.household_actor,b.region,b.good,demand);
+                    if(need_settlements)observe_need(b.region,row.key.household,b.good,
+                        demand,purchased,opening-c.cash(b.household_actor));
                     if(purchased>0)c.consume(b.household_actor,b.region,b.good,purchased);
                     // Household deprivation is NOT the same as solvent unmet
                     // demand: cash-poor POP also generate a real food grievance.
@@ -3106,7 +3121,7 @@ public:
         for(const auto& buyer:decisions.buyers)
             explicitly_managed_demand.insert({buyer.population_slice,buyer.good});
         plan[7].push_back(
-            [explicitly_managed_demand,date,dim,observe_staple,
+            [explicitly_managed_demand,date,dim,observe_staple,need_settlements,observe_need,
              food_units=decisions.daily_food_units_per_person,
              clothing_monthly=decisions.monthly_clothing_units_per_person,
              basket=decisions.household_basket]
@@ -3125,6 +3140,7 @@ public:
                 for(const auto& [key,need]:ordered) {
                     const auto& [region,household,good]=key;
                     const std::string wallet="HH:"+std::to_string(household);
+                    const auto opening=need_settlements&&c.has_actor(wallet)?c.cash(wallet):0;
                     const auto in_kind=[&](const std::string& product,Quantity due) {
                         const auto n=std::min(due,
                             c.phase_d_material_available(wallet,region,product));
@@ -3193,6 +3209,8 @@ public:
                         }
                         missing+=remaining;
                     }
+                    if(need_settlements)observe_need(region,household,good,need.quantity,
+                        need.quantity-missing,opening-(c.has_actor(wallet)?c.cash(wallet):0));
                     if(staple_food(good)) {
                         observe_staple(region,need.quantity,need.quantity-missing);
                         if(missing>0)c.phase_time_record_food_need_gap(region,missing);
@@ -4948,6 +4966,7 @@ public:
             });
         const auto with_staple_coverage=[&](daily::DayReport report) {
             report.regional_staple_food=std::move(*staple_coverage);
+            if(need_settlements)report.household_need_settlements=std::move(*need_settlements);
             return report;
         };
         if(jobs.empty())return with_staple_coverage(world_.advance_day(plan));

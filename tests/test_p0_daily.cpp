@@ -1487,7 +1487,7 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
     auto& geo=gh.seed_geography();
     geo.seed_unit(11,"A","ROOT");
     int province=1;
-    for(const std::string region:{"SMALL","LARGE","NO_NEED","EXPLICIT"}) {
+    for(const std::string region:{"SMALL","LARGE","NO_NEED","EXPLICIT","NONFOOD"}) {
         geo.seed_province(province,region,"A");geo.seed_assignment(province++,11);
     }
     auto& c=geo.seed_core().seed_core();
@@ -1517,7 +1517,14 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
     const auto [managed,managed_slice]=seed("EXPLICIT","explicit_buyer",10,6);
     const auto buyer="HH:"+std::to_string(managed);
     c.seed_stock("SELLER","EXPLICIT","food",20);
+    auto [nonfood,nonfood_slice]=seed("NONFOOD","priced_services",10,9);
+    const auto nonfood_actor="HH:"+std::to_string(nonfood);
+    c.seed_market("NONFOOD","services",3,3,3);
+    c.seed_stock("SELLER","NONFOOD","services",20);
+    c.seed_stock(nonfood_actor,"NONFOOD","services",1);
     p0::Policies policy;
+    policy.household_basket.push_back({"services","",31,2});
+    policy.observe_household_need_settlements=true;
     policy.buyers.push_back({managed_slice,buyer,"SELLER","EXPLICIT","food",1});
     policy.monthly_clothing_units_per_person=0;
     p0::DailyGame game(daily::World::adopt(std::move(gh),17),policy);
@@ -1525,6 +1532,12 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
     p0::DailyGame replay(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),policy);
     const auto day=game.advance_day();
     const auto repeated=replay.advance_day();
+    const auto service_key=std::tuple{std::string("NONFOOD"),nonfood,std::string("services")};
+    const auto& services=day.household_need_settlements.at(service_key);
+    require_test(services.required==10&&services.fulfilled==4&&services.cash_paid==9,
+        "measure actual nonfood demand, in-kind use and settled spending, not cash balance");
+    require_test(day.household_need_settlements==repeated.household_need_settlements,
+        "nonfood need observations must replay without mutating the simulation");
     const auto& staple=day.regional_staple_food;
     require_test(staple.contains("SMALL")&&staple.at("SMALL")==daily::StapleFoodCoverage{100,80},
         "daily staple coverage must count 40 in-kind and 40 substitutes, not just solvent orders");
@@ -1537,6 +1550,9 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
     require_test(daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(replay.world()),
         "observing staple coverage must not change replay");
     const auto tomorrow=game.advance_day();
+    const auto& next_services=tomorrow.household_need_settlements.at(service_key);
+    require_test(next_services.required==10&&next_services.fulfilled==0&&next_services.cash_paid==0,
+        "next-day observations must not carry yesterday's needs or payment");
     require_test(tomorrow.regional_staple_food.at("SMALL")==daily::StapleFoodCoverage{100,0},
         "next-day observation must not include prior days, even with persistent deprivation");
 }
