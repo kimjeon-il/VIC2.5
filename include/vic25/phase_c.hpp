@@ -2504,6 +2504,19 @@ public:
         // Signed quotes and a surcharge <= quote sum safely in uint64_t.
         return static_cast<std::uint64_t>(quote.price)+static_cast<std::uint64_t>(surcharge);
     }
+    [[nodiscard]] std::optional<Money> household_cash_quote(const std::string& buyer,
+            const std::string& region,const std::string& good,Quantity requested)const {
+        if(requested==0)return Money{0};
+        if(requested<0||!has_market(region,good))return std::nullopt;
+        const auto& quote=market(region,good);
+        constexpr auto limit=std::numeric_limits<Money>::max();
+        if(quote.price<=0||requested>limit/quote.price)return std::nullopt;
+        const auto base=requested*quote.price;
+        const auto tax=p4_scaled(base,household_consumption_tax(region,good,quote,buyer).ppm,
+            1'000'000);
+        if(tax>limit-base)return std::nullopt;
+        return base+tax;
+    }
     [[nodiscard]] Quantity affordable_household_quantity(const std::string& buyer,
             const std::string& region,const std::string& good,Quantity requested)const {
         const auto& quote=market(region,good);
@@ -4132,7 +4145,8 @@ private:
         events_.push_back("earned-daily-wages-owed");
     }
 public:
-    void phase_time_settle_wage_arrears(std::int64_t today=-1) {
+    void phase_time_settle_wage_arrears(std::int64_t today=-1,
+            const std::function<void(const WageArrearsClaim&,Money)>& observe_settlement={}) {
         require_stage({5});
         std::map<std::string,std::int32_t> country_enforcement;
         std::map<std::string,int> country_collectible_rate;
@@ -4221,6 +4235,7 @@ public:
             }
             money_.post({unique("wage-claim-paid"),
                          "settlement of previously earned wages",journal});
+            if(observe_settlement)observe_settlement(claim,net);
             const Money remainder=fraction%wage_tax_denominator_;
             if(remainder)wage_tax_fraction_.insert_or_assign(tax_key,remainder);
             else if(prior!=wage_tax_fraction_.end())wage_tax_fraction_.erase(prior);

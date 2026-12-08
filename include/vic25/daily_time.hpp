@@ -15,6 +15,8 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
+#include <tuple>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -161,7 +163,15 @@ using HouseholdNeedSettlementKey = std::tuple<std::string,phaseb::Id,std::string
 struct HouseholdNeedSettlement {
     Quantity required{},fulfilled{};
     phasec::Money cash_paid{};
+    Quantity in_kind_fulfilled{};
+    // One quoted market purchase of all units still needed after in-kind.
+    // No quote is recorded for mixed substitution or an unavailable price.
+    std::optional<phasec::Money> required_cash_quote;
     auto operator<=>(const HouseholdNeedSettlement&) const = default;
+};
+struct HouseholdContractWageReceipt {
+    phasec::Money earned_gross{},newly_paid_net{},arrears_paid_net{};
+    auto operator<=>(const HouseholdContractWageReceipt&) const = default;
 };
 struct DayReport {
     Date executed{};
@@ -176,6 +186,9 @@ struct DayReport {
     // Optional same-day physical need and expenditure observation. In-kind
     // fulfillment has zero cash cost; this is not itself a wealth score.
     std::map<HouseholdNeedSettlementKey,HouseholdNeedSettlement> household_need_settlements{};
+    // Ordinary contract payroll only. Dividends and other income keep their
+    // existing ledgers; an accrued wage is not a cash inflow.
+    std::map<std::string,HouseholdContractWageReceipt> household_contract_wages{};
 };
 inline std::int32_t stage_of(Kind kind) {
     switch(kind) {

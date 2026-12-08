@@ -2275,11 +2275,27 @@ public:
         // Earned wages are accrued by the preceding Stage5 employer
         // commands. Creditors are now paid before optional public transfers,
         // dividends or other discretionary local business expenditures.
-        plan[5].push_back([new_wage_reservations,today=world_.day_index()](phasegh::Stage& gh) {
+        auto contract_wages=decisions.observe_household_need_settlements?
+            std::make_shared<std::map<std::string,daily::HouseholdContractWageReceipt>>():nullptr;
+        plan[5].push_back([new_wage_reservations,contract_wages,
+                today=world_.day_index()](phasegh::Stage& gh) {
+            auto& c=gh.phase_c();
             for(const auto& [owner,purpose,amount]:*new_wage_reservations)
-                gh.phase_c().phase_d_release_cash(owner,purpose,amount);
-            gh.phase_c().phase_time_settle_wage_arrears(today);
-            gh.phase_c().phase_time_settle_bankrupt_reparations();
+                c.phase_d_release_cash(owner,purpose,amount);
+            if(contract_wages) {
+                for(const auto& [id,claim]:c.wage_arrears()) {
+                    if(claim.issued_day!=today||!claim.worker.starts_with("HH:"))continue;
+                    auto& row=(*contract_wages)[claim.worker];
+                    row.earned_gross=phaseb::add_checked(row.earned_gross,claim.accrued);
+                }
+                c.phase_time_settle_wage_arrears(today,[&](const auto& claim,Money net){
+                    if(!claim.worker.starts_with("HH:"))return;
+                    auto& row=(*contract_wages)[claim.worker];
+                    auto& total=claim.issued_day==today?row.newly_paid_net:row.arrears_paid_net;
+                    total=phaseb::add_checked(total,net);
+                });
+            } else c.phase_time_settle_wage_arrears(today);
+            c.phase_time_settle_bankrupt_reparations();
         });
         if(date.day==1&&!decisions.registered_dividend_reserves.empty())
             plan[5].push_back([firms=decisions.registered_dividend_reserves](phasegh::Stage& gh) {
@@ -3082,8 +3098,15 @@ public:
         auto need_settlements=decisions.observe_household_need_settlements?
             std::make_shared<NeedSettlements>():nullptr;
         const auto observe_need=[need_settlements](const std::string& region,Id household,
-                const std::string& good,Quantity due,Quantity fulfilled,Money cash_paid) {
+                const std::string& good,Quantity due,Quantity fulfilled,Money cash_paid,
+                Quantity in_kind,std::optional<Money> required_cash_quote) {
             auto& out=(*need_settlements)[{region,household,good}];
+            if(!out.required)out.required_cash_quote=required_cash_quote;
+            else if(out.required_cash_quote&&required_cash_quote&&
+                    *required_cash_quote<=std::numeric_limits<Money>::max()-*out.required_cash_quote)
+                *out.required_cash_quote+=*required_cash_quote;
+            else out.required_cash_quote.reset();
+            out.in_kind_fulfilled=phaseb::add_checked(out.in_kind_fulfilled,in_kind);
             out.required=phaseb::add_checked(out.required,due);
             out.fulfilled=phaseb::add_checked(out.fulfilled,fulfilled);
             out.cash_paid=phaseb::add_checked(out.cash_paid,cash_paid);
@@ -3101,7 +3124,8 @@ public:
                     const Quantity purchased=c.clear_consumer_market(
                         b.seller,b.household_actor,b.region,b.good,demand);
                     if(need_settlements)observe_need(b.region,row.key.household,b.good,
-                        demand,purchased,opening-c.cash(b.household_actor));
+                        demand,purchased,opening-c.cash(b.household_actor),0,
+                        c.household_cash_quote(b.household_actor,b.region,b.good,demand));
                     if(purchased>0)c.consume(b.household_actor,b.region,b.good,purchased);
                     // Household deprivation is NOT the same as solvent unmet
                     // demand: cash-poor POP also generate a real food grievance.
@@ -3141,10 +3165,12 @@ public:
                     const auto& [region,household,good]=key;
                     const std::string wallet="HH:"+std::to_string(household);
                     const auto opening=need_settlements&&c.has_actor(wallet)?c.cash(wallet):0;
+                    Quantity from_stock=0;
                     const auto in_kind=[&](const std::string& product,Quantity due) {
                         const auto n=std::min(due,
                             c.phase_d_material_available(wallet,region,product));
                         if(n>0)c.consume(wallet,region,product,n);
+                        if(need_settlements)from_stock+=n;
                         return n;
                     };
                     const auto buy=[&](const std::string& product,Quantity due) {
@@ -3210,7 +3236,11 @@ public:
                         missing+=remaining;
                     }
                     if(need_settlements)observe_need(region,household,good,need.quantity,
-                        need.quantity-missing,opening-(c.has_actor(wallet)?c.cash(wallet):0));
+                        need.quantity-missing,opening-(c.has_actor(wallet)?c.cash(wallet):0),
+                        from_stock,(from_stock==need.quantity||
+                            (!need.flexible_food&&!need.fabric_allowance))?
+                            c.household_cash_quote(wallet,region,good,need.quantity-from_stock):
+                            std::nullopt);
                     if(staple_food(good)) {
                         observe_staple(region,need.quantity,need.quantity-missing);
                         if(missing>0)c.phase_time_record_food_need_gap(region,missing);
@@ -4967,6 +4997,7 @@ public:
         const auto with_staple_coverage=[&](daily::DayReport report) {
             report.regional_staple_food=std::move(*staple_coverage);
             if(need_settlements)report.household_need_settlements=std::move(*need_settlements);
+            if(contract_wages)report.household_contract_wages=std::move(*contract_wages);
             return report;
         };
         if(jobs.empty())return with_staple_coverage(world_.advance_day(plan));

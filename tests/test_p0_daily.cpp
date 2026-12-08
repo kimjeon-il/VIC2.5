@@ -1534,6 +1534,8 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
     const auto repeated=replay.advance_day();
     const auto service_key=std::tuple{std::string("NONFOOD"),nonfood,std::string("services")};
     const auto& services=day.household_need_settlements.at(service_key);
+    require_test(services.in_kind_fulfilled==1&&services.required_cash_quote==27,
+        "full service need must be quoted before affordability cuts, after actual in-kind use");
     require_test(services.required==10&&services.fulfilled==4&&services.cash_paid==9,
         "measure actual nonfood demand, in-kind use and settled spending, not cash balance");
     require_test(day.household_need_settlements==repeated.household_need_settlements,
@@ -1551,10 +1553,49 @@ static void actual_daily_staple_coverage_uses_household_settlement() {
         "observing staple coverage must not change replay");
     const auto tomorrow=game.advance_day();
     const auto& next_services=tomorrow.household_need_settlements.at(service_key);
+    require_test(next_services.in_kind_fulfilled==0&&next_services.required_cash_quote==30,
+        "the full next-day quote must not depend on the empty household wallet");
     require_test(next_services.required==10&&next_services.fulfilled==0&&next_services.cash_paid==0,
         "next-day observations must not carry yesterday's needs or payment");
     require_test(tomorrow.regional_staple_food.at("SMALL")==daily::StapleFoodCoverage{100,0},
         "next-day observation must not include prior days, even with persistent deprivation");
+}
+
+static void household_wage_inputs_distinguish_work_from_cash_received() {
+    auto w=fixture();
+    auto& core=w.seed_geography().seed_core().seed_core();
+    core.seed_actor("FUNDED",1000);core.seed_actor("UNFUNDED",0);
+    const auto paid=people(w,"R",11,"paid-worker"),unpaid=people(w,"R",12,"unpaid-worker");
+    auto& pop=core.seed_population();
+    const auto paid_wallet="HH:"+std::to_string(pop.slice(paid).key.household);
+    const auto unpaid_wallet="HH:"+std::to_string(pop.slice(unpaid).key.household);
+    core.seed_actor(paid_wallet,100);core.seed_actor(unpaid_wallet,100);
+    pop.hire(paid,1,"FUNDED","paid-worker",3100,{});
+    pop.hire(unpaid,1,"UNFUNDED","unpaid-worker",3100,{});
+    auto clock=daily::World::adopt(std::move(w),17);
+    phasegh::World::Plan previous;
+    previous[5].push_back([today=clock.day_index(),paid_wallet](phasegh::Stage& stage){
+        stage.phase_c().phase_time_accrue_contract_wage(
+            "old-wage","FUNDED",paid_wallet,"A","A",50,today);
+    });
+    clock.advance_day(previous);
+    p0::Policies opts;
+    opts.daily_food_units_per_person=0;
+    opts.monthly_clothing_units_per_person=0;
+    opts.observe_household_need_settlements=true;
+    p0::DailyGame g(std::move(clock),opts);
+    p0::DailyGame replay(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(g.world())),opts);
+    const auto current=g.advance_day(),same=replay.advance_day();
+    const auto& receipt=current.household_contract_wages;
+    const auto funded=receipt.at(paid_wallet),empty=receipt.at(unpaid_wallet);
+    require_test(funded.earned_gross==100&&funded.newly_paid_net==90&&funded.arrears_paid_net==45,
+        "funded regular salary and older receivable collection must remain distinct");
+    require_test(empty.earned_gross==100&&empty.newly_paid_net==0&&empty.arrears_paid_net==0,
+        "100 earned but unpaid is not a cash inflow, even with an opening balance");
+    require_test(c(g).cash(paid_wallet)==235&&c(g).cash(unpaid_wallet)==100
+                 &&current.household_contract_wages==same.household_contract_wages
+                 &&daily::SnapshotCodec::encode(g.world())==daily::SnapshotCodec::encode(replay.world()),
+        "wage receipts should reflect the settled ledger and replay without new balances");
 }
 
 static void native_autonomous_extraction_physical_flow() {
@@ -4668,6 +4709,7 @@ int main(){
         autonomous_staffing_shares_an_employers_cash();
         autonomous_staffing_funds_the_exact_expanded_cohort_wage();
         actual_daily_staple_coverage_uses_household_settlement();
+        household_wage_inputs_distinguish_work_from_cash_received();
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,false,false,10,8);
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(false,false,false,10,8);
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,true,false,10,8);

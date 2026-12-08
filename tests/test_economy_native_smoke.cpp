@@ -1251,8 +1251,13 @@ static void paid_consumption_tax(bool explicit_buyer) {
     check(rejected&&daily::SnapshotCodec::encode(replay.world())==replay_before,
           "duplicate consumption tax was accepted or partly committed");
     phasegh::World::Plan plan;
-    plan[7].push_back([](phasegh::Stage& s) {
+    plan[7].push_back([wallet](phasegh::Stage& s) {
         auto& c=s.phase_c();
+        check(c.household_cash_quote(wallet,"R","groceries",3)==37&&
+              c.household_purchase_unit_quote("R","groceries")==12&&
+              c.household_cash_quote("TAX","R","groceries",3)==30&&
+              !c.household_cash_quote(wallet,"R","missing",3),
+              "full quote must round tax once per order, ignore funds, and retain buyer exemption");
         check(c.clear_household_market("FACTORY","R","groceries",1,{"S2"})==1,
               "factory was charged the consumer surcharge");
     });
