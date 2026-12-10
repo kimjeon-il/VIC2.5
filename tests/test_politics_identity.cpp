@@ -2852,6 +2852,60 @@ static void opt_in_market_migration_uses_shared_free_slots() {
           "market movement did not replay exactly with identical observations");
 }
 
+static void equal_food_market_destinations_use_observed_labor_pressure(bool target_aa_has_subsistence) {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    auto& seed=geo.seed_core().seed_core();
+    const std::array<std::string,3> regions{"HOME","AA","ZZ"};
+    for(std::size_t i=0;i<regions.size();++i) {
+        geo.seed_province(i+1,regions[i],"A");
+        geo.seed_unit(i+1,"A","LABOR-"+regions[i]);
+        geo.seed_assignment(i+1,i+1);
+    }
+    seed.seed_actor("A",0);
+    seed.seed_actor("EMP",1000000);
+    auto& p=seed.seed_population();
+    const auto add=[&](const std::string& region,const std::string& livelihood,
+                       std::int64_t birthday,People count) {
+        const auto h=p.household_profile({region,livelihood+"-"+std::to_string(birthday),"shared",0});
+        const auto e=p.economic_profile({region,"worker",livelihood,"employee",p.default_education()});
+        const auto d=p.demographic_profile({region,birthday,phaseb::Sex::male,
+            "culture","faith","citizen","free",p.default_health(),phaseb::Service::civilian});
+        seed.seed_actor("HH:"+std::to_string(h),0);
+        return p.seed_population(d,e,h,count);
+    };
+    (void)add("HOME","wage",23640,5);
+    (void)add("HOME","wage",23900,19995);
+    const auto busy=add("AA","wage",23640,180);
+    const auto quiet=add("ZZ","wage",23640,100);
+    (void)add("ZZ","subsistence",23640,5000);
+    if(target_aa_has_subsistence)(void)add("AA","subsistence",23640,5000);
+    auto w=daily::World::adopt(std::move(gh),19);
+    auto replay=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(w));
+    phasegh::World::Plan plan;
+    plan[2].push_back([=](phasegh::Stage& stage){
+        stage.phase_c().hire(busy,100,"EMP",31);
+        stage.phase_c().hire(quiet,100,"EMP",31);
+    });
+    plan[10].push_back([](phasegh::Stage& stage) {
+        stage.phase_c().apply_market_job_migration({
+            {"HOME",{"same",0,0}},{"AA",{"same",10000,20}},{"ZZ",{"same",10000,10}}
+        },500);
+    });
+    for(auto* world:{&w,&replay})world->advance_day(plan);
+    const auto& people=view(w).people();
+    People arrivals=0;
+    for(const auto& e:people.events())if(e.kind==phaseb::EventKind::migration){
+        const auto& d=people.demographic(people.slice(e.to).key.demographic);
+        check(d.region==(target_aa_has_subsistence?"AA":"ZZ"),
+              "equal-food ranking used the wrong labor denominator");
+        arrivals+=e.count;
+    }
+    check(arrivals==5&&people.population()==(target_aa_has_subsistence?30280:25280)&&view(w).financial().balanced()&&
+          daily::SnapshotCodec::encode(w)==daily::SnapshotCodec::encode(replay),
+          "labor tie-break lost migration, population, cash or deterministic replay");
+}
+
 static void origin_market_migration_counts_real_unemployment() {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -2919,6 +2973,8 @@ int main(){
         ordinary_market_law_checks_both_borders();
         opt_in_market_migration_uses_shared_free_slots();
         origin_market_migration_counts_real_unemployment();
+        equal_food_market_destinations_use_observed_labor_pressure(false);
+        equal_food_market_destinations_use_observed_labor_pressure(true);
         daily_migration_checks_receiving_law_without_an_origin_government();
         effective_receiving_law_opens_actual_daily_migration();
         land_reform_restricts_only_peasant_internal_migration();

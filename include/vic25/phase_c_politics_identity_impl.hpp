@@ -321,15 +321,10 @@ inline void IntegratedWorld::apply_market_job_migration(
         if(row.staple_coverage_bp&&row.open_jobs>0)destinations[row.market].push_back(region);
     }
     if(destinations.empty())return;
-    for(auto& [market,regions]:destinations) {
-        (void)market;
-        // The incoming map is already in stable region order for ties.
-        std::stable_sort(regions.begin(),regions.end(),[&](const auto& a,const auto& b) {
-            return observations.at(a).staple_coverage_bp>observations.at(b).staple_coverage_bp;
-        });
-    }
     struct Origin { People population{}, unemployed{}, remaining{}; };
+    struct ReceivingLabor { People paid_or_self_employed{}, total_employed{}, unemployed{}; };
     std::map<std::string,Origin> outflow;
+    std::map<std::string,ReceivingLabor> labor;
     struct Candidate { Id slice; People unemployed; int coverage; };
     std::vector<Candidate> starting_population;
     for(const auto& [id,row]:people_.slices()) {
@@ -339,16 +334,64 @@ inline void IntegratedWorld::apply_market_job_migration(
            !destinations.contains(origin->second.market))continue;
         auto& counters=outflow[dem.region];
         counters.population=phaseb::add_checked(counters.population,row.count);
-        // The outflow bonus and jobseeker pool use the same labor census.
-        // No payroll contract does not make self-employment unemployment.
         const auto unemployed=people_.unemployed_in_slice(id);
         counters.unemployed=phaseb::add_checked(counters.unemployed,unemployed);
         const auto& economic=people_.economic(row.key.economic);
+        if(origin->second.open_jobs>0&&people_.labor_participates(id)) {
+            auto& dest=labor[dem.region];
+            dest.unemployed=phaseb::add_checked(dest.unemployed,unemployed);
+            const bool subsistence=economic.livelihood=="subsistence";
+            const auto employed=subsistence||economic.livelihood=="self_employed"
+                ?row.count:people_.employed(id);
+            dest.total_employed=phaseb::add_checked(dest.total_employed,employed);
+            if(!subsistence)
+                dest.paid_or_self_employed=phaseb::add_checked(dest.paid_or_self_employed,employed);
+        }
         if(unemployed>0&&
            (economic.profession=="worker"||economic.profession=="unskilled_worker")&&
            people_.household(row.key.household).region==dem.region&&
            people_.eligible_for(id,phaseb::JobRequirements{}))
             starting_population.push_back({id,unemployed,*origin->second.staple_coverage_bp});
+    }
+    // Sourced labor component only, in hundredths of an attraction point.
+    // Keep this opt-in pilot's food eligibility and ordering separate from
+    // Victoria 3 living standard. Unknown labor denominators leave ties
+    // unresolved rather than inventing a score.
+    const auto scaled_ratio=[](People n,People d,int limit) {
+        if(n>=d)return limit;
+        if(n<=std::numeric_limits<People>::max()/limit)
+            return static_cast<int>(n*limit/d);
+        People remainder=0;
+        int q=0;
+        for(int i=0;i<limit;++i) {
+            if(remainder>=d-n){remainder-=d-n;++q;}
+            else remainder+=n;
+        }
+        return q;
+    };
+    for(auto& [market,regions]:destinations) {
+        (void)market;
+        std::set<int> unknown_coverage;
+        std::map<std::string,int> score;
+        for(const auto& region:regions) {
+            const auto& obs=observations.at(region);
+            const auto sample=labor.find(region);
+            if(sample==labor.end()||sample->second.paid_or_self_employed==0) {
+                unknown_coverage.insert(*obs.staple_coverage_bp);
+                continue;
+            }
+            const auto& census=sample->second;
+            // The 1.15.3 defines use non-subsistence employment for vacancies,
+            // but all employment for the unemployment penalty.
+            score.emplace(region,scaled_ratio(obs.open_jobs,census.paid_or_self_employed,3000)-
+                                 scaled_ratio(census.unemployed,census.total_employed,5000));
+        }
+        std::stable_sort(regions.begin(),regions.end(),[&](const auto& a,const auto& b) {
+            const auto ac=*observations.at(a).staple_coverage_bp;
+            const auto bc=*observations.at(b).staple_coverage_bp;
+            if(ac!=bc)return ac>bc;
+            return !unknown_coverage.contains(ac)&&score.at(a)>score.at(b);
+        });
     }
     for(auto& [region,counters]:outflow) {
         (void)region;
