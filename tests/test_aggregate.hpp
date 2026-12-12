@@ -1,6 +1,7 @@
 #pragma once
 #include "vic25/aggregate_campaign.hpp"
 #include <iostream>
+#include "test_aggregate_balance.hpp"
 static const aggregate::Nation& economy_of(const daily::World& w) {
     return w.engine().base().core().core().national_economy().value();
 }
@@ -56,11 +57,13 @@ static void check_aggregate(){
     const auto cash=opening.cash("A")+opening.cash("SECTOR");
     const auto population=opening.people().population();
     std::string checkpoint;
+    balance_test::Annual first;
     ag::Q automated_days=0;
     for(int d=1;d<=366;++d){
         world.advance_day();
         const auto& c=world.engine().base().core().core();
         const auto& n=economy_of(world);
+        first.add(n);
         check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money(),"lost sector cash");
         check(c.people().population()==population+n.births-n.deaths,"lost population");
         for(int k=0;k<2;++k)for(int i=ag::mill;i<=ag::bakery;++i){
@@ -72,7 +75,7 @@ static void check_aggregate(){
         check(c.physical_inventory().empty()&&c.facilities().empty(),"detailed path ran");
         check(c.p3_attitudes().size()==c.people().slices().size(),"POP political projection");
         ag::Q imports=0;
-        for(int i=0;i<ag::goods;++i)imports+=n.market[i].imports*ag::partner_price(i);
+        for(int i=0;i<ag::goods;++i)imports+=n.market[i].imports*n.trade_price(i);
         check(world.engine().trade_influence("B","A").bilateral_imports==imports,
               "unsettled foreign exposure");
         check(n.market[ag::power].imports==0&&n.market[ag::power].exports==0,"nonlocal electricity");
@@ -103,6 +106,7 @@ static void check_aggregate(){
         }
     }
     const auto& end=economy_of(world);
+    balance_test::project(world,first);
     {
         ag::Nation test;
         test.public_work={0,ag::mill,ag::state,0};

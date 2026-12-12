@@ -40,8 +40,20 @@ constexpr Amount throughput(Amount previous,Amount fill) {
 constexpr Amount gold_reference(Amount daily_value){
     return std::max<Amount>(1000,73*std::clamp<Amount>(daily_value,0,1'000'000'000'000LL));
 }
-constexpr Amount equity_share(Amount pool){
-    return pool<60'000?75:pool<180'000?50:25;
+constexpr int review_days=28;
+constexpr Amount capital_seed=4'000;
+constexpr Amount working_days=7;
+constexpr Amount trade_float=900'000;
+constexpr Amount equity_share(Amount pool,Amount liquidity,Amount savings,bool project){
+    if(!project||pool>=120'000||liquidity<12'000+savings/5)return 0;
+    return pool<40'000?60:25;
+}
+// A cash-poor overseas market offers its goods more cheaply. Repricing
+// changes the terms of new orders only, never the existing cash balance.
+constexpr Amount trade_index(Amount funds){
+    if(funds<trade_float/2)return 45+55*funds/(trade_float/2);
+    if(funds>trade_float*3/2)return 100+std::min<Amount>(40,(funds-trade_float*3/2)/10'000);
+    return 100;
 }
 constexpr Amount births(Amount wealth){
     return 4500-260*std::clamp<Amount>(wealth-10,0,15);

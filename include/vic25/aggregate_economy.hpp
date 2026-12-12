@@ -66,11 +66,13 @@ struct Quote {
 struct Cohort {
     phaseb::Id id{};
     Q cash{},standard{12},income{},spent{},needs{},birth_credit{},death_credit{},education_credit{};
+    Q week_income{},week_spent{},week_needs{},week_next{};
 };
 struct Building {
     int owner{};
     Q levels{},wage{26},revenue{},cost{},margin{},loss_days{},produced{},efficiency{100};
     bool advanced{};
+    Q idle_days{}; // positive while a failed business awaits acquisition
 };
 inline Q job_capacity(int i,const Building& s){
     return s.levels*jobs_per_level(i,s.advanced);
@@ -120,6 +122,17 @@ struct Fiscal {
     Q receipts()const{return wages_tax+dividend_tax+consumption+poll+land+tariff+dividends;}
     Q expenses()const{return civil+army+welfare+procurement+construction_paid+interest+subsidies;}
 };
+struct Activity {
+    Q made{},sold{},orders{},revenue{},expense{};
+    void add(const Activity& v){
+        made+=v.made;sold+=v.sold;orders+=v.orders;revenue+=v.revenue;expense+=v.expense;
+    }
+};
+struct Observation {
+    // Constant opening prices for goods, actual partner payments for trade.
+    Q output{},consumption{},added{},population{},workforce{},jobless{},investment{},imports{},exports{};
+    std::array<std::array<Activity,construction>,2> plants{};
+};
 struct Nation {
     // Keep the regional books out of every legacy World stack frame.
     std::vector<Region> states=std::vector<Region>(regions.size());
@@ -127,6 +140,23 @@ struct Nation {
     std::array<Quote,goods> market{};
     Route inland{180},sea{460};
     Project investment{},public_work{};
+    std::vector<Observation> history=std::vector<Observation>(policy::review_days);
+    Q observations{},acquisitions{},partner_index{100};
+    Q trade_price(int g)const{return std::max<Q>(1,(partner_price(g)*partner_index+50)/100);}
+    const Observation& recent(Q ago=0)const{
+        check(ago>=0&&ago<observations,"unobserved economic day");
+        return history.at(static_cast<std::size_t>((days-1-ago)%policy::review_days));
+    }
+    Activity activity(int k,int i)const{
+        Activity x;
+        for(Q d=0;d<observations;++d)x.add(recent(d).plants.at(k).at(i));
+        return x;
+    }
+    Q average_added()const{
+        Q total=0;
+        for(Q d=0;d<observations;++d)total+=recent(d).added;
+        return observations?total/observations:value_added;
+    }
     Fiscal flow{};
     Q pool{},liquidity{},foreign{},domestic{},external{},rate{400},coupon{},due{},limit{},crisis{};
     Q days{},defaults{},failed{},founded{},completed{},public_done{},capacity{},share{},private_paid{};
@@ -187,6 +217,19 @@ inline void Nation::validate(const phaseb::World& b,Q balance)const {
           (priority==-1||(priority>=0&&priority<=shipping&&!(priority>=subsistence&&priority<railway)))&&
           location>=0&&location<2&&rate>=0&&rate<=5000&&coupon>=0&&coupon<=5000,
           "invalid national policy or credit");
+    check(history.size()==policy::review_days&&observations>=0&&observations<=policy::review_days&&
+          observations<=days&&partner_index>=45&&partner_index<=140&&acquisitions>=0&&acquisitions<=days,
+          "invalid economy observation window");
+    for(const auto& h:history){
+        constexpr Q bound=10'000'000'000'000LL;
+        for(auto v:{h.output,h.consumption,h.population,h.workforce,h.jobless,h.investment,h.imports,h.exports})
+            check(v>=0&&v<=bound,"invalid economic series");
+        check(h.added>=-bound&&h.added<=bound&&h.jobless<=h.workforce&&h.workforce<=h.population,
+              "invalid economic totals");
+        for(const auto& row:h.plants)for(const auto& v:row)
+            check(v.made>=v.sold&&v.sold>=0&&v.made<=1'000'000&&v.orders>=0&&v.orders<=bound&&
+                  v.expense>=0&&v.expense<=bound&&v.revenue>=0&&v.revenue<=bound,"invalid plant history");
+    }
     check(states.size()==regions.size()&&days>=0&&days<=100'000'000&&study>=0&&study<=7&&
           innovation>=0&&innovation<=10'000'000&&crisis>=0&&crisis<=90,"invalid economic calendar");
     std::set<phaseb::Id> ids;
@@ -200,6 +243,8 @@ inline void Nation::validate(const phaseb::World& b,Q balance)const {
         for(int i=0;i<groups;++i){
             const auto& p=r.pop[i];
             const auto& s=b.slice(p.id);
+            for(auto v:{p.week_income,p.week_spent,p.week_needs,p.week_next})
+                check(v>=0&&v<=100'000'000'000'000LL,"invalid weekly budget");
             check(b.grouped(p.id)&&p.birth_credit>=0&&p.birth_credit<1'000'000&&
                   p.death_credit>=0&&p.death_credit<1'000'000&&p.education_credit>=0&&p.education_credit<1'000'000&&
                   ids.insert(p.id).second&&b.demographic(s.key.demographic).region==regions[k]&&
@@ -208,6 +253,8 @@ inline void Nation::validate(const phaseb::World& b,Q balance)const {
         }
         for(int i=0;i<=subsistence;++i){
             const auto& s=r.sites[i];
+            check(s.idle_days>=0&&s.idle_days<=days&&(!s.idle_days||
+                 (s.levels>0&&i<=trade&&i!=construction&&!b.employed(r.pop[i].id))),"invalid idle business");
             check(s.owner>=0&&s.owner<companies&&s.margin>=-1'000'000'000&&s.margin<=1'000'000'000&&
                   s.loss_days>=0&&s.loss_days<=days&&s.produced>=0&&s.produced<=1'000'000&&
                   s.wage>=1&&s.wage<=1000&&s.efficiency>=0&&s.efficiency<=100&&r.remaining(i)>=0,

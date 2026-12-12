@@ -287,11 +287,13 @@ void fields(Archive& a,T& x) {
     } else if constexpr(std::is_same_v<X,aggregate::Cohort>){
         V(id);V(cash);V(standard);V(income);V(spent);V(needs);
         V(birth_credit);V(death_credit);V(education_credit);
+        if(a.aggregate_version>=3){V(week_income);V(week_spent);V(week_needs);V(week_next);}
     } else if constexpr(std::is_same_v<X,aggregate::Building>){
         V(owner);V(levels);V(wage);V(revenue);V(cost);
-        if(!a.initial_aggregate_layout){V(margin);}
+        if(a.aggregate_version>=2){V(margin);}
         V(loss_days);
         V(produced);V(efficiency);V(advanced);
+        if(a.aggregate_version>=3){V(idle_days);}
     } else if constexpr(std::is_same_v<X,aggregate::Region>){
         V(pop);V(sites);V(market);V(arable);V(timber);V(iron);
         V(petroleum);V(fishing);V(survey);V(rail);V(roads);V(ports);
@@ -299,7 +301,7 @@ void fields(Archive& a,T& x) {
         V(relief);V(vacant);V(attraction);
     } else if constexpr(std::is_same_v<X,aggregate::Firm>){
         V(cash);V(debt);V(revenue);V(cost);V(profit);
-        if(!a.initial_aggregate_layout){V(retained);}
+        if(a.aggregate_version>=2){V(retained);}
         V(dividend);
         V(interest);V(limit);V(distress);V(generation);V(parent);V(public_pct);
         V(worker_pct);V(parent_pct);V(active);
@@ -311,6 +313,11 @@ void fields(Archive& a,T& x) {
         V(wages_tax);V(dividend_tax);V(consumption);V(poll);V(land);V(tariff);
         V(dividends);V(civil);V(army);V(welfare);V(procurement);V(construction_paid);
         V(interest);V(subsidies);V(raised);V(redeemed);V(unfunded);
+    } else if constexpr(std::is_same_v<X,aggregate::Activity>){
+        V(made);V(sold);V(orders);V(revenue);V(expense);
+    } else if constexpr(std::is_same_v<X,aggregate::Observation>){
+        V(output);V(consumption);V(added);V(population);V(workforce);V(jobless);
+        V(investment);V(imports);V(exports);V(plants);
     } else if constexpr(std::is_same_v<X,aggregate::Nation>){
         // Two fixed regions on disk, even though the live storage is heap-backed.
         for(auto& state:x.states)a(state);
@@ -322,6 +329,10 @@ void fields(Archive& a,T& x) {
         V(migrated);V(innovation);V(study);V(savings);V(credit_losses);V(duty);
         V(military);V(subsidy);V(value_added);V(transport_income);V(priority);V(location);
         V(focus);V(defaulted);V(blockaded);V(mechanized);V(prospecting);
+        if(a.aggregate_version>=3){
+            V(observations);V(acquisitions);V(partner_index);
+            for(auto& row:x.history)a(row);
+        }
     } else {
         static_assert(sizeof(X)==0,"SnapshotCodec needs an explicit struct layout");
     }
@@ -330,7 +341,7 @@ void fields(Archive& a,T& x) {
 
 struct BinaryWriter {
     std::ostream& os;
-    static constexpr bool initial_aggregate_layout=false;
+    int aggregate_version{3};
     template<class T>void operator()(const T& x){
         if constexpr(std::is_same_v<T,std::string>){
             (*this)(static_cast<std::uint64_t>(x.size()));
@@ -369,7 +380,7 @@ struct BinaryWriter {
 
 struct BinaryReader {
     std::istream& is;
-    bool initial_aggregate_layout{};
+    int aggregate_version{3};
     template<class T>void operator()(T& x){
         if constexpr(std::is_same_v<T,std::string>){
             std::uint64_t count{};(*this)(count);
@@ -602,7 +613,7 @@ struct SnapshotCodec {
             ar(w.completed_liquidations_);
         }
         if(w.aggregate_) {
-            ar(std::string("VIC25_PHASEC_AGGREGATE_2"));
+            ar(std::string("VIC25_PHASEC_AGGREGATE_3"));
             ar(*w.aggregate_);
         }
         if(!w.cabinets_.empty()) {
@@ -820,10 +831,11 @@ struct SnapshotCodec {
         while(is.peek()!=std::char_traits<char>::eof()) {
             std::string extension;
             ar(extension);
-            if((extension=="VIC25_PHASEC_AGGREGATE_1"||extension=="VIC25_PHASEC_AGGREGATE_2")&&!w.aggregate_){
-                ar.initial_aggregate_layout=extension=="VIC25_PHASEC_AGGREGATE_1";
+            if((extension=="VIC25_PHASEC_AGGREGATE_1"||extension=="VIC25_PHASEC_AGGREGATE_2"||
+                extension=="VIC25_PHASEC_AGGREGATE_3")&&!w.aggregate_){
+                ar.aggregate_version=extension.back()-'0';
                 ar(w.aggregate_.emplace());
-                ar.initial_aggregate_layout=false;
+                ar.aggregate_version=3;
             } else if(extension=="VIC25_PHASEC_LIVING_1"&&!seen_living) {
                 seen_living=true;
                 ar(w.living_);

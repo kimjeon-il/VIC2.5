@@ -3,12 +3,8 @@
 #include "vic25/aggregate_cycle.hpp"
 
 namespace vic25::phasegh {
-// Called inside the same staged transaction as the cabinet, foreign policy
-// and Phase B. No secondary economic tick on load or month rollover.
-inline void Stage::national_cycle(bool population_only) {
-    auto& c=phase_c();
-    require(phase_==(population_only?10:8)&&c.aggregate_,"invalid national cycle");
-    auto& n=*c.aggregate_;
+inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const aggregate::Nation& n,
+                                       const phased::DomainState& knowledge,bool population_only){
     const auto law=[&](const char* key){return c.p2_selected_law("A",key).value_or("");};
     const auto taxation=law("taxation"),welfare=law("welfare"),system=law("economic_system");
     const auto level=c.country_wage_tax_level("A").value_or(phasec::WageTaxLevel::medium);
@@ -36,7 +32,6 @@ inline void Stage::national_cycle(bool population_only) {
     rules.waste=admin.tax_waste_ppm;
     rules.construction_bonus=admin.construction_bonus_ppm;
     rules.office_bonus=c.office_bonus("A",*phasec::portfolio("finance"));
-    const auto& knowledge=phase_d().state();
     rules.mechanized=knowledge.level("A","mechanization")==phased::KnowledgeLevel::usable;
     rules.discovery=knowledge.level("A","surveying")==phased::KnowledgeLevel::usable;
     using K=phasec::P1InstitutionKind;
@@ -48,6 +43,16 @@ inline void Stage::national_cycle(bool population_only) {
         if(population_only)rules.migration[k]=c.p2_migration_permitted(
             n.states[k].pop[aggregate::seekers].id,aggregate::regions[1-k]);
     }
+    return rules;
+}
+
+// Called inside the same staged transaction as the cabinet, foreign policy
+// and Phase B. No secondary economic tick on load or month rollover.
+inline void Stage::national_cycle(bool population_only) {
+    auto& c=phase_c();
+    require(phase_==(population_only?10:8)&&c.aggregate_,"invalid national cycle");
+    auto& n=*c.aggregate_;
+    auto rules=domestic_rules(c,n,phase_d().state(),population_only);
     if(population_only){aggregate::population_close(n,c.people_,rules);return;}
     for(const auto& [id,war]:diplomacy_.wars){
         (void)id;

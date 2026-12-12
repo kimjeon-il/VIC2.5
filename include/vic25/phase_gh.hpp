@@ -1893,7 +1893,7 @@ public:
                 const auto& q=national->market[g];
                 const auto units=target=="A"?q.imports:q.exports;
                 view.target_total_imports=phaseb::add_checked(view.target_total_imports,
-                    phaseb::mul_checked(units,aggregate::partner_price(g)));
+                    phaseb::mul_checked(units,national->trade_price(g)));
             }
             if((target=="A"&&source=="B")||(target=="B"&&source=="A"))
                 view.bilateral_imports=view.target_total_imports;

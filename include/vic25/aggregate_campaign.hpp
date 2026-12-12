@@ -9,6 +9,7 @@ struct Opening {
     Q cash{260000},funds{180000},bank{150000},foreign{900000};
     bool blockade{},disconnected{},scarcity{},failure{};
     int rail{};
+    phasec::WageTaxLevel taxes{phasec::WageTaxLevel::low};
     std::string economic_system{"interventionism"},taxation{"proportional_taxation"},
                 land{"tenant_farmers"},welfare{"old_age_pension"};
 };
@@ -45,7 +46,7 @@ inline daily::World start(const Opening& opening={}) {
     statute("land_reform",opening.land);
     statute("trade_policy","protectionism");
     statute("migration","no_migration_controls");
-    c.seed_country_wage_tax_level("A",phasec::WageTaxLevel::medium);
+    c.seed_country_wage_tax_level("A",opening.taxes);
     d.seed_administrative_studies();
     d.seed_technology({"mechanization",{"statistics"},false});
     d.seed_technology({"surveying",{"mechanization"},false});
