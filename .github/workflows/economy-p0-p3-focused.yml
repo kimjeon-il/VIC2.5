@@ -11,5 +11,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile one headless native economic scenario (no package install)
         run: g++ -std=c++20 -O0 -Iinclude tests/test_economy_native_smoke.cpp -o /tmp/vic25-economy-smoke
-      - name: Check priority demand and real-funded new construction
+      - name: Check industrial year, real-funded construction and household demand
         run: /tmp/vic25-economy-smoke
+      - name: Compile the existing daily fiscal and continuity regressions
+        run: g++ -std=c++20 -O0 -g0 -Iinclude tests/test_p0_daily_longrun.cpp -o /tmp/vic25-economy-longrun
+      - name: Check pension caps, debt service and year-long replay
+        run: /tmp/vic25-economy-longrun
