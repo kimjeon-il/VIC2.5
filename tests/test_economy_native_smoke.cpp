@@ -1495,7 +1495,7 @@ static void method_catalogue() {
           "legacy non-grid byte replay");
 }
 
-static void power_trial(Quantity transfer,bool fuel) {
+static void power_trial(Quantity transfer,bool fuel,bool local_purchase=false) {
     phasegh::World engine(24000);
     auto& geo=engine.seed_geography();
     geo.seed_province(1,"R","A");
@@ -1527,13 +1527,15 @@ static void power_trial(Quantity transfer,bool fuel) {
     d.seed_technology({"steam_turbine",{},false});
     d.seed_knowledge("GRID","steam_turbine",phased::KnowledgeLevel::usable);
     d.seed_power_grid("R",{"station","turbine",transfer,1,3});
+    if(local_purchase)c.seed_actor("LOCAL",1);
     for(const auto& row:phased::generator("turbine").materials)
-        if(fuel||row.good!="coal")c.seed_stock("GRID","R",row.good,row.per_unit);
+        if(fuel||row.good!="coal")c.seed_stock(
+            local_purchase&&row.good=="copper"?"LOCAL":"GRID","R",row.good,row.per_unit);
     d.seed_technology({"electric_arc_process",{},false});
     p0::Policies policy;
     policy.daily_food_units_per_person=0;
     policy.monthly_clothing_units_per_person=0;
-    policy.allow_endogenous_input_procurement=false;
+    policy.allow_endogenous_input_procurement=local_purchase;
     policy.allow_endogenous_staffing=false;
     for(const std::string site:{"Z","M"}) { // deliberately reversed policy order
         staff(site,10);
@@ -1575,7 +1577,9 @@ static void power_trial(Quantity transfer,bool fuel) {
     check(live.stock("Z","R","iron")==20&&live.stock("Z","R","steel")==0&&
           live.stock("M","R","steel")==(run?30:0)&&live.stock("M","R","iron")==(run?0:20)&&
           live.stock("GRID","R","engines")==(run?0:2),"unbacked conversion or phantom fuel");
-    check(live.cash("GRID")==seller-p0::daily_increment(62,1,29)+bill.paid&&
+    const auto fuel_payment=local_purchase&&run?1:0;
+    if(local_purchase)check(live.cash("LOCAL")==1+fuel_payment,"fuel supplier receipt");
+    check(live.cash("GRID")==seller-p0::daily_increment(62,1,29)+bill.paid-fuel_payment&&
           live.cash("M")==buyer-p0::daily_increment(310,1,29)-bill.paid&&
           live.financial().balanced(),"fee debits and payroll do not reconcile");
     auto gdp=live.p1_gdp("A",24001,24001);
@@ -1647,8 +1651,11 @@ static void industrial_year() {
     for(int day=15;day<92;++day) {
         const auto report=game.advance_day();
         distributed|=!report.household_registered_dividends_net.empty();
-        if(day==33)check(!game.world().engine().base().core().state().deliveries.empty(),
-                         "no power order in first panel month");
+        if(day==33) {
+            const auto& meters=game.world().engine().base().core().state().deliveries;
+            check(std::any_of(meters.begin(),meters.end(),[](const auto& m){return m.paid>0;}),
+                  "no power order in first panel month");
+        }
     }
     check(distributed,"household shareholder received no operating surplus");
     check(core(game).income_tax_ppm("A")==150'000&&core(game).sovereign_bond_principal("A")==0&&
@@ -1676,6 +1683,7 @@ static void industrial_year() {
 int main() {
     method_catalogue();
     power_trial(6,true);
+    power_trial(6,true,true);
     power_trial(5,true);
     power_trial(10,false);
     realized_welfare_breaks_vacancy_tie();

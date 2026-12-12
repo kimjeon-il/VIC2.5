@@ -33,38 +33,23 @@ inline void Stage::reserve_power(PowerBook& book,CrewUse& busy,const std::string
         lots=std::min(lots,c_.phase_d_material_available(f.owner,f.region,row.good)/row.per_unit);
     if(lots<=0)return;
 
-    auto runs=std::min(grid.runs_for(phaseb::add_checked(bill.delivered,product(lots,units))),
-        d_.generator_capacity(c_,grid,day,days,busy[plant.owner]-product(bill.runs,unit.crew)));
-    const auto ticket="D-GRID:"+id;
-    for(const auto& row:unit.materials) {
-        const auto available=[&] {
-            return c_.phase_d_material_available(plant.owner,f.region,row.good);
-        };
-        auto gap=product(runs-bill.runs,row.per_unit)-available();
-        if(gap>0&&procure&&c_.has_market(f.region,row.good)) {
-            const Money price=c_.market(f.region,row.good).price;
-            std::set<std::string> sellers;
-            for(const auto& [key,stock]:c_.physical_inventory())
-                if(stock>0&&key.region_id==f.region&&key.good_id==row.good&&
-                   key.holder_id!=plant.owner&&key.holder_id!=f.owner&&c_.has_actor(key.holder_id))
-                    sellers.insert(key.holder_id);
-            for(const auto& seller:sellers) {
-                const auto qty=std::min({gap,c_.phase_d_cash_available(plant.owner)/price,
-                    c_.phase_d_material_available(seller,f.region,row.good)});
-                if(qty<=0)continue;
-                c_.trade(seller,plant.owner,f.region,row.good,qty,price);
-                gap-=qty;
-                if(!gap)break;
-            }
-        }
-        runs=std::min(runs,phaseb::add_checked(bill.runs,available()/row.per_unit));
-    }
+    const auto limit=d_.generator_capacity(c_,grid,day,days,
+        busy[plant.owner]-product(bill.runs,unit.crew));
+    const auto wanted=grid.runs_for(phaseb::add_checked(bill.delivered,product(lots,units)));
+    const auto plan=plan_fuel(c_,grid,f.owner,std::min(limit,wanted)-bill.runs,procure);
+    const auto runs=phaseb::add_checked(bill.runs,plan.runs);
     lots=std::min(lots,(product(runs,grid.net())-bill.delivered)/units);
     if(lots<=0)return;
+    const auto ticket="D-GRID:"+id;
     bill.draws.back().batches=lots;
     bill.delivered=phaseb::add_checked(bill.delivered,product(lots,units));
     const auto extra=grid.runs_for(bill.delivered)-bill.runs;
     if(extra>0) {
+        // A partially served factory can need fewer runs after lot rounding.
+        const auto fuel=extra==plan.runs?plan:plan_fuel(c_,grid,f.owner,extra,procure);
+        require(fuel.runs==extra,"generation plan changed before delivery");
+        for(const auto& p:fuel.purchases)
+            c_.trade(p.seller,plant.owner,f.region,p.good,p.amount,p.price);
         for(const auto& row:unit.materials)
             c_.phase_d_reserve_material(plant.owner,f.region,row.good,"D-GEN:"+grid.site,
                                         product(extra,row.per_unit));

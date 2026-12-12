@@ -1691,7 +1691,8 @@ public:
                 }
                 const auto quote=enterprise_ai::evaluate(
                     game_c,industry,world_.engine().base().spatial(),
-                    world_.engine().commerce(),recipe,date.day,dim);
+                    world_.engine().commerce(),recipe,date.day,dim,nullptr,std::nullopt,false,
+                    decisions.allow_endogenous_input_procurement);
                 if(quote.valid && (quote.margin_per_batch>best_margin ||
                    (quote.margin_per_batch==best_margin &&
                     (chosen.empty()||id<chosen)))) {
@@ -1719,7 +1720,8 @@ public:
                    std::none_of(options.begin(),options.end(),[&](const auto& id){
                        return phased::production_method(industry.recipes.at(id))!=nullptr;
                    }))continue;
-                plan[9].push_back([site,options,date,dim](phasegh::Stage& gh) {
+                plan[9].push_back([site,options,date,dim,
+                         procure=decisions.allow_endogenous_input_procurement](phasegh::Stage& gh) {
                     const auto& c=gh.phase_c();
                     const auto& ds=gh.phase_d().state();
                     const auto& f=c.facility(site);
@@ -1734,7 +1736,7 @@ public:
                     for(const auto& id:options) {
                         const auto& r=ds.recipes.at(id);
                         const auto q=enterprise_ai::evaluate(c,ds,gh.geography().spatial(),
-                            gh.commerce(),r,date.day,dim,nullptr,std::nullopt,true);
+                            gh.commerce(),r,date.day,dim,nullptr,std::nullopt,true,procure);
                         if(!q.valid)continue;
                         if(ds.operable(c,r,f.owner,f.region))
                             installed=std::max(installed,q.margin_per_batch);
@@ -4616,8 +4618,8 @@ public:
                 std::map<std::string_view,std::vector<const RecipeEntry*>> recipes_by_site;
                 for(const auto& entry:domain.recipes) {
                     const auto& r=entry.second;
-                    if((!r.tech_id.empty()&&!phased::production_method(r))||r.outputs.empty()||r.needs_retrofit||
-                       r.requires_same_stage_nonstorable_energy)continue;
+                    if((!r.tech_id.empty()&&!phased::production_method(r))||
+                       r.outputs.empty()||r.needs_retrofit)continue;
                     recipes_by_site[r.site].push_back(&entry);
                 }
                 std::map<std::string,Candidate> best_by_owner;

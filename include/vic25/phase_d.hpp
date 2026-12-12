@@ -158,18 +158,26 @@ inline const std::vector<Method>& industry_methods() {
         {"studio","arts_academy","",{{"fabric",1},{"dye",1}},{"fine_art",2},4,25},
         {"gallery","arts_academy","photography",{{"fabric",1},{"dye",1},{"paper",2}},{"fine_art",4},4,45},
         // Financial lots for the remaining abstract procurement categories.
-        {"orders_a","arms_industries","",{{"steel",2},{"tools",1}},{"small_arms",3},10,0},
-        {"orders_b","artillery_foundry","",{{"steel",2},{"tools",1}},{"artillery",3},10,0},
-        {"orders_c","munition_plants","",{{"lead",2},{"explosives",1}},{"ammunition",3},10,0},
-        {"orders_d","explosives_factory","",{{"fertilizer",2},{"sulfur",1}},{"explosives",3},10,0}
+        {"small_arms_contract","arms_industries","",{{"steel",2},{"tools",1}},{"small_arms",3},10,0},
+        {"artillery_contract","artillery_foundry","",{{"steel",2},{"tools",1}},{"artillery",3},10,0},
+        {"ammunition_contract","munition_plants","",{{"lead",2},{"explosives",1}},{"ammunition",3},10,0},
+        {"explosives_contract","explosives_factory","",{{"fertilizer",2},{"sulfur",1}},{"explosives",3},10,0}
     };
     return catalogue;
 }
 inline const Method* production_method(const IndustryRecipe& r) {
     if(!r.id.starts_with("method/"))return nullptr;
-    for(const auto& m:industry_methods())
-        if(r.id=="method/"+r.site+"/"+m.key)return &m;
-    return nullptr;
+    const std::string_view id=r.id;
+    const auto prefix=std::string_view("method/").size();
+    if(!id.substr(prefix).starts_with(r.site)||id.size()<=prefix+r.site.size()||
+       id[prefix+r.site.size()]!='/')return nullptr;
+    static const auto by_key=[] {
+        std::map<std::string_view,const Method*> index;
+        for(const auto& m:industry_methods())index.emplace(m.key,&m);
+        return index;
+    }();
+    const auto it=by_key.find(id.substr(prefix+r.site.size()+1));
+    return it==by_key.end()?nullptr:it->second;
 }
 inline bool method_matches(const std::string& binding,const IndustryRecipe& r) {
     const auto* m=production_method(r);
@@ -394,9 +402,20 @@ struct DomainState {
     [[nodiscard]] Quantity generator_capacity(const phasec::IntegratedWorld& c,
             const LocalGrid& grid,int day,int days,People committed=0)const {
         const auto& plant=c.facility(grid.site);
-        const auto labor=std::max<People>(0,c.phase_d_workforce(plant.owner)-committed);
-        auto slots=daily_budget::increment(plant.capacity-plant.damaged,day,days);
-        return std::min(slots,labor/generator(grid.technique).crew);
+        const auto& unit=generator(grid.technique);
+        const auto& pop=c.people();
+        People labor=0,qualified=0;
+        for(const auto& [id,job]:pop.jobs()) {
+            if(job.employer!=plant.owner||job.count<=0||job.wage_per_month<=0)continue;
+            const auto& key=pop.slice(id).key;
+            if(pop.demographic(key.demographic).region!=plant.region)continue;
+            labor=phaseb::add_checked(labor,job.count);
+            if(pop.education(pop.economic(key.economic).education).occupational_skill>=unit.skill)
+                qualified=phaseb::add_checked(qualified,job.count);
+        }
+        const auto slots=daily_budget::increment(plant.capacity-plant.damaged,day,days);
+        return std::max<Quantity>(0,std::min({slots,(labor-committed)/unit.crew,
+                                               qualified-committed}));
     }
     [[nodiscard]] bool operable(const phasec::IntegratedWorld& c,
             const IndustryRecipe& r,const std::string& owner,const std::string& region)const {
@@ -588,6 +607,10 @@ struct DomainState {
                 "invalid local power contract");
     }
     void check_deliveries(const phasec::IntegratedWorld& c)const {
+        if(grids.empty()&&deliveries.empty()&&
+           std::none_of(recipes.begin(),recipes.end(),[](const auto& entry){
+               return entry.second.requires_same_stage_nonstorable_energy;
+           }))return;
         for(const auto& [region,grid]:grids) {
             check_grid(c,region,grid);
             require(!c.has_market(region,"electricity"),"grid power cannot be warehoused");
@@ -1149,7 +1172,6 @@ public:
            !old->second.commissioned||old->second.permit_required||
            old->second.inspection_required||old->second.allow_accrued_invoice_commission||
            (!ri->second.tech_id.empty()&&!production_method(ri->second))||ri->second.needs_retrofit||
-           ri->second.requires_same_stage_nonstorable_energy||
            ri->second.site!=old->second.target_site||
            c_.firm_bankrupt(old->second.client)||
            c_.firm_bankrupt(old->second.contractor))return false;
@@ -1170,8 +1192,8 @@ public:
         const auto& output=recipe.outputs.front();
         const auto units=recipe_yield_rule(d_,c_,recipe,model.region).adjusted(output.per_unit);
         const Money revenue=product(units,quote.price);
-        Money inputs=0;
-        for(const auto& item:recipe.inputs) {
+        Money inputs=d_.power_cost(recipe,model.region);
+        for(const auto& item:recipe_input_totals(recipe)) {
             if(!c_.has_market(model.region,item.good))return false;
             inputs=phaseb::add_checked(inputs,
                 product(item.per_unit,
@@ -2114,8 +2136,6 @@ public:
         seed_construction(std::move(p));
         domain_.site_archetypes.emplace(site,archetype_id);
     }
-    // Site-bound recipes use original Stage4 transforms and declared tech.
-    // There are deliberately no fictional fixed Vic3 per-level coefficients.
     void seed_power_grid(const std::string& region,LocalGrid grid) {
         require(core_.commit_id()==0&&!domain_.grids.contains(region),"grid after start or duplicate");
         domain_.check_grid(core_,region,grid);
@@ -2186,7 +2206,7 @@ public:
     // Forecast from the *same* existing physical site, POP workforce and
     // actual delivered inventory; this is not a second capacity ledger.
     [[nodiscard]] ProductionCapacityView building_production_capacity(
-            const std::string& recipe_id) const {
+            const std::string& recipe_id,int day=0,int days=0) const {
         const auto& r=domain_.recipes.at(recipe_id);
         ProductionCapacityView v;
         const auto facility_it=core_.facilities().find(r.site);
@@ -2227,6 +2247,17 @@ public:
                  core_.stock(f.owner,f.region,input.good)/input.per_unit);
         v.feasible_batches=std::min({v.equipment_batches,
                                     v.labor_batches,v.input_batches});
+        if(r.requires_same_stage_nonstorable_energy) {
+            // A monthly-only query cannot promise a same-day service.
+            if(day==0){v.feasible_batches=0;return v;}
+            const auto& grid=domain_.grids.at(f.region);
+            const auto slots=domain_.generator_capacity(core_,grid,day,days);
+            const auto fuel=plan_fuel(core_,grid,f.owner,slots,false);
+            v.feasible_batches=std::min({v.feasible_batches,
+                std::min(product(fuel.runs,grid.net()),grid.transfer_limit)/power_units(r),
+                core_.phase_d_cash_available(f.owner)/domain_.power_cost(r,f.region),
+                daily_budget::remaining(f.capacity-f.damaged,consumed,day,days)/r.capacity_per_batch});
+        }
         return v;
     }
     struct ResourceCapacityView {

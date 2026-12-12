@@ -502,6 +502,16 @@ static void actual_methods_and_enacted_law() {
         c.p2_seed_base(act);
         w.seed_standard_industries();
         w.seed_building_facility("SM","MILL","R",3,"vic3_115.urban.steel_mills");
+        w.seed_building_facility("ENG","MILL","R",1,"vic3_115.urban.motor_industries");
+        w.seed_building_facility("PAPER","MILL","R",1,"vic3_115.urban.paper_mills");
+        for(const auto& m:industry_methods()) {
+            if(m.key=="steam_engines"||m.key=="pulp") {
+                const auto r=m.recipe(m.key=="pulp"?"PAPER":"ENG");
+                w.seed_building_recipe(r);
+                check(w.state().permits(w.core(),r,"R")==(m.key=="pulp"||law=="interventionism"),
+                      "heavy industry restriction leaked into light industry");
+            }
+        }
         w.seed_building_facility("IM","MINE","R",12,"vic3_115.rural.iron_mines");
         ResourceSite mine;
         mine.id="ore";mine.site="IM";mine.region="R";mine.owner="MINE";

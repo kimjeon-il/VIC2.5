@@ -66,7 +66,8 @@ inline daily::World start(bool failed_harvest=false) {
     phaseb::Id serial=1;
     const auto staff=[&](const std::string& owner,phaseb::People n) {
         const auto home=pop.household_profile({district,owner,"shared",n});
-        const auto technicians=owner.starts_with("WORKS:")&&owner!="WORKS:furniture"?n/10:0;
+        const auto technicians=owner=="UTILITY"?n/2:
+            owner.starts_with("WORKS:")&&owner!="WORKS:furniture"?n/10:0;
         const auto resident=pop.seed_population(demo,employee,home,n-technicians,serial++);
         c.seed_actor("HH:"+std::to_string(home),n*40);
         if(owner=="SEEKERS")return;
@@ -75,7 +76,7 @@ inline daily::World start(bool failed_harvest=false) {
             c.seed_shares("company:"+owner,"HH:"+std::to_string(home),100);
         pop.hire(resident,n-technicians,owner,"worker",310,{});
         if(technicians) {
-            const auto profession=owner=="WORKS:steel"?"engineer":"machinist";
+            const auto profession=owner=="WORKS:steel"||owner=="UTILITY"?"engineer":"machinist";
             const auto specialist=pop.economic_profile(
                 {district,profession,"wage","employee",pop.education_profile(training)});
             const auto crew=pop.seed_population(demo,specialist,home,technicians,serial++);
