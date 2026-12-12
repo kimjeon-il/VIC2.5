@@ -654,6 +654,7 @@ private:
         // after P5 warning changes so crisis notifications are not missed.
         real_actions[9].push_back([today=day_](phasegh::Stage& gh) {
             gh.phase_c().p1_advance_political_policies(today);
+            gh.phase_c().advance_careers(today);
         });
         // Revolution readiness uses only actual unit manpower, arms and IG
         // support. A full clock without rebel assets cannot spawn an army.

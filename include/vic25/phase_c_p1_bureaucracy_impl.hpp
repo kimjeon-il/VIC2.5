@@ -300,7 +300,7 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             phaseb::mul_checked(nominal%needed,productive)/needed);
         // Existing tax and dividend collection use this office output.
         const auto output=has_cabinet(country)?
-            p4_scaled(supply,minister_efficiency(country,*portfolio("finance")),1'000'000):supply;
+            phaseb::add_checked(supply,p4_scaled(supply,office_bonus(country,*portfolio("finance")),1'000'000)):supply;
         v.office_output=phaseb::add_checked(v.office_output,output);
     }
     // Distinct P1 institutions are only charged once per legal family, not
@@ -311,11 +311,14 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         if(link.country!=country||
            link.kind==P1InstitutionKind::administration||
            link.kind==P1InstitutionKind::elections)continue;
-        institutions[link.kind]=has_cabinet(country)&&service_portfolio(link.kind)?
-            5:std::max(institutions[link.kind],link.level);
+        if(has_cabinet(country)&&service_portfolio(link.kind))continue;
+        institutions[link.kind]=std::max(institutions[link.kind],link.level);
     }
-    // Here "investment" means the recurring bureaucracy committed by the
-    // existing institution level, not an upgrade fee or a treasury outlay.
+    // A national mandate creates workload even if facilities are vacant.
+    if(has_cabinet(country))for(const auto& p:portfolios)
+        if(p.service!=P1InstitutionKind::administration&&policy_active(country,p)&&
+           !responsible(country,p).empty())institutions.emplace(p.service,0);
+    std::int64_t remainder=0;
     std::int64_t general_institution_cost_ppm=0;
     if(!institutions.empty()) {
         constexpr std::string_view key=
@@ -387,9 +390,8 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             default:break;
         }
         auto cost=phaseb::mul_checked(rate,level);
-        if(has_cabinet(country)&&service_portfolio(kind))
-            cost=p4_scaled(cost,service_operation(country,kind),1'000'000);
-        if(law_key||general_institution_cost_ppm!=0) {
+        const auto* work=has_cabinet(country)?service_portfolio(kind):nullptr;
+        if(work||law_key||general_institution_cost_ppm!=0) {
             // Welfare's two workhouse discounts have exact national
             // poor-law parents. Generic same-ID attachments cannot reduce
             // real operating commitments; leave other cost paths intact.
@@ -425,9 +427,18 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             // clamp and integer rounding, not sequential rounded discounts.
             const auto factor=std::clamp<std::int64_t>(
                 phaseb::add_checked(1'000'000,phaseb::add_checked(
-                    general_institution_cost_ppm,specific)),
+                    general_institution_cost_ppm,phaseb::add_checked(specific,
+                        work?administrative_adjustment(country,*work):0))),
                 0,5'000'000);
-            cost=phaseb::add_checked(
+            if(work) {
+                // 10 per 100,000 covered residents. Carry fractional costs
+                // across policies, never across countries or calendar days.
+                constexpr std::int64_t unit=10'000'000'000LL;
+                const auto n=service_targets(country,kind);
+                const auto tail=phaseb::add_checked(remainder,phaseb::mul_checked(n%unit,factor));
+                cost=phaseb::add_checked(phaseb::mul_checked(n/unit,factor),tail/unit);
+                remainder=tail%unit;
+            } else cost=phaseb::add_checked(
                 phaseb::mul_checked(cost/1'000'000,factor),
                 phaseb::mul_checked(cost%1'000'000,factor)/1'000'000);
         }
@@ -464,8 +475,8 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
     }
     if(has_cabinet(country)&&v.commander_cost>0) {
         const auto gap=1'000'000-office_operation_ppm(country,"defence");
-        v.commander_cost=phaseb::add_checked(v.commander_cost,
-            p4_scaled(v.commander_cost,gap,1'000'000));
+        v.commander_cost=phaseb::add_checked(v.commander_cost,gap>=0?
+            p4_scaled(v.commander_cost,gap,1'000'000):-p4_scaled(v.commander_cost,-gap,1'000'000));
     }
     constexpr const char* bureaucracy_key="country_bureaucracy_add";
     auto legal=phaseb::add_checked(

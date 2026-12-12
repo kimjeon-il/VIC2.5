@@ -13,11 +13,6 @@ inline bool IntegratedWorld::separate_executive(const std::string& country)const
 inline const std::string& IntegratedWorld::executive_head(const std::string& country)const {
     return separate_executive(country)?governments_.at(country).prime_minister:state_head(country);
 }
-inline bool IntegratedWorld::ministry_enabled(const std::string& country,const Portfolio& p)const {
-    if(p.service==P1InstitutionKind::administration)return true;
-    const auto law=p2_selected_law(country,std::string(p.domain));
-    return law&&*law!=p.abolished;
-}
 inline bool IntegratedWorld::can_confirm_cabinet(const std::string& country,
                                                   std::int64_t today)const {
     if(!has_cabinet(country)||!p1_coalition(country).caretaker||
@@ -65,8 +60,6 @@ inline MinisterChoice IntegratedWorld::rate_candidate(const std::string& country
         const Portfolio& p,const std::string& person)const {
     const auto& profile=cabinets_.at(country).candidates.at(person);
     const auto& character=p1_characters_.at(person);
-    const auto& e=people_.economic(people_.slice(person_anchors_.at(person)).key.economic);
-    const auto& education=people_.education(e.education);
     MinisterChoice v;
     v.person=person;v.group=character.interest_group;v.party=profile.party;
     if(v.party.empty()&&!v.group.empty()) {
@@ -78,26 +71,12 @@ inline MinisterChoice IntegratedWorld::rate_candidate(const std::string& country
         return !key.empty()&&std::find(list.begin(),list.end(),key)!=list.end();
     };
     v.allied=member(coalition.ruling_parties,v.party)||member(coalition.ruling_groups,v.group);
-    v.skill=std::clamp((2*static_cast<int>(education.occupational_skill)+
-        static_cast<int>(education.literacy))/3+(profile.specialty==p.id?20:0),0,100);
     const auto policy=p2_selected_law(country,std::string(p.domain));
     const auto preferred=character.law_preferences.find(std::string(p.domain));
     if(policy&&preferred!=character.law_preferences.end())
         v.alignment=politics::bare_law(preferred->second)==*policy?1:-1;
-    // Existing staff keep the service running even when the post is vacant.
-    // Specialization and direction never lift it above its physical ceiling.
-    v.efficiency_ppm=std::clamp(740'000+v.skill*2'400+v.alignment*20'000,700'000,1'000'000);
     return v;
 }
-inline int IntegratedWorld::minister_efficiency(const std::string& country,const Portfolio& p)const {
-    if(!has_cabinet(country))return 1'000'000;
-    if(!ministry_enabled(country,p))return 0;
-    const auto& holders=cabinets_.at(country).ministers;
-    const auto it=holders.find(std::string(p.id));
-    if(it==holders.end()||!cabinet_candidate(country,it->second))return 700'000;
-    return rate_candidate(country,p,it->second).efficiency_ppm;
-}
-
 inline void IntegratedWorld::refresh_cabinet(const std::string& country,bool reform) {
     auto& cabinet=cabinets_.at(country);
     auto& g=governments_.at(country);
@@ -132,7 +111,9 @@ inline void IntegratedWorld::refresh_cabinet(const std::string& country,bool ref
             if(taken.contains(id)||!cabinet_candidate(country,id)||
                (specialists&&profile.specialty!=p.id))continue;
             const auto v=rate_candidate(country,p,id);
-            const auto score=v.efficiency_ppm+(v.allied?80'000:0)+
+            const auto score=500'000+(has_trait(id,department(p).trait)?150'000:0)+
+                (v.allied?80'000:0)+v.alignment*10'000+
+                (has_trait(id,"administrator")?20'000:0)-(has_trait(id,"corrupt")?40'000:0)+
                 p1_characters_.at(id).popularity_ppm/50;
             if(score>best){chosen=id;best=score;}
         }
@@ -162,6 +143,7 @@ inline void IntegratedWorld::seed_cabinet(const std::string& country,
                 p4_parties_.at(profile.party).country==country)),"unbacked cabinet profile");
     }
     cabinets_.emplace(country,Cabinet{separate,std::move(profiles),{}});
+    initialize_careers(country);
     refresh_cabinet(country,true);
 }
 inline void IntegratedWorld::appoint_minister(const std::string& country,
@@ -179,6 +161,8 @@ inline void IntegratedWorld::appoint_minister(const std::string& country,
     }
     const auto tomorrow=phaseb::add_checked(today,1);
     const OfficeKey key{country,office};
+    ensure(!department_orders_.contains(tomorrow)||!department_orders_.at(tomorrow).contains(key),
+           "department reorganization pending");
     auto& orders=appointments_[tomorrow];
     ensure(!orders.contains(key)&&std::none_of(orders.begin(),orders.end(),
         [&](const auto& row){return row.second.person==person;}),"duplicate minister order");
@@ -217,6 +201,41 @@ inline void IntegratedWorld::retire_ineligible_ministers() {
 }
 inline void IntegratedWorld::open_cabinets(std::int64_t today) {
     require_stage({0});
+    // A statutory closure precedes voluntary reorganization and all appointments.
+    const auto close=[&](const OfficeKey& key) {
+        const auto& [country,id]=key;
+        cabinets_.at(country).ministers.erase(id);
+        const auto label=office_name(country,p1_constitution(country).governance,
+                                     static_cast<int>(month()/12),*portfolio(id));
+        events_.push_back("department-closed:"+country+":"+id+":"+label.ministry);
+    };
+    std::erase_if(independent_,[&](const OfficeKey& key) {
+        if(permits_department(key.first,*portfolio(key.second))&&usable_studies_.contains(key))return false;
+        close(key);
+        return true;
+    });
+    if(auto batch=department_orders_.find(today);batch!=department_orders_.end()) {
+        for(const auto& [key,order]:batch->second) {
+            const auto& [country,id]=key;
+            const auto& p=*portfolio(id);
+            if(order.executive!=executive_head(country)||order.revision!=government(country).revision||
+               cabinet_locked(country)||order.establish==independent_.contains(key)||
+               !permits_department(country,p)||!usable_studies_.contains(key)) {
+                events_.push_back("department-order-lapsed:"+country+":"+id);
+                continue;
+            }
+            if(order.establish) {
+                independent_.insert(key);
+                const auto label=office_name(country,p1_constitution(country).governance,
+                                             static_cast<int>(month()/12),p);
+                events_.push_back("department-opened:"+country+":"+id+":"+label.ministry);
+            } else {
+                independent_.erase(key);
+                close(key);
+            }
+        }
+        department_orders_.erase(batch);
+    }
     auto due=appointments_.find(today);
     // Honour lawful pending choices before assigning the remaining pool
     // to unrelated vacancies created overnight.
@@ -233,7 +252,9 @@ inline void IntegratedWorld::open_cabinets(std::int64_t today) {
             continue;
         }
         holders[office]=a.person;
-        events_.push_back("minister-effective:"+country+":"+office+":"+a.person);
+        events_.push_back("minister-effective:"+country+":"+office+":"+a.person+":"+
+            office_name(country,p1_constitution(country).governance,
+                        static_cast<int>(month()/12),*portfolio(office)).short_title);
     }
     if(due!=appointments_.end())appointments_.erase(due);
     for(const auto& [country,cabinet]:cabinets_){
@@ -256,14 +277,28 @@ inline int IntegratedWorld::service_operation(const std::string& country,
                 employed_by(service.operator_id,service.region)));
         }
     } else {
+        const auto targets=service_population(country,kind);
+        std::map<std::string,People> usable;
         for(const auto& [id,link]:p1_institutions_) {
             if(link.country!=country||link.kind!=kind)continue;
             const auto& service=public_institutions_.at(id);
             const auto incorporated=p1_region_incorporated(service.region);
             if(!incorporated||*incorporated==(kind==P1InstitutionKind::colonies))continue;
             capacity=phaseb::add_checked(capacity,service.monthly_slots);
-            served=phaseb::add_checked(served,p1_institution_capacity(id).usable_slots);
+            auto& here=usable[service.region];
+            here=phaseb::add_checked(here,p1_institution_capacity(id).usable_slots);
         }
+        People reached=0,eligible=0;
+        for(const auto& [region,count]:targets) {
+            eligible=phaseb::add_checked(eligible,count);
+            reached=phaseb::add_checked(reached,std::min(count,usable[region]));
+        }
+        for(const auto& [region,count]:usable) {
+            (void)region;
+            served=phaseb::add_checked(served,count);
+        }
+        if(view){view->capacity=capacity;view->served=served;view->eligible=eligible;}
+        return eligible?static_cast<int>(p4_scaled(1'000'000,reached,eligible)):0;
     }
     if(view){view->capacity=capacity;view->served=served;}
     if(!capacity||!served)return 0;
@@ -276,6 +311,47 @@ inline int IntegratedWorld::service_operation(const std::string& country,
     return lo;
 }
 
+inline std::string IntegratedWorld::describe_traits(const std::string& id)const {
+    std::string label;
+    if(const auto* record=career(id))for(const auto& trait:record->traits) {
+        if(!label.empty())label+=", ";
+        label+=trait_label(trait);
+    }
+    return label;
+}
+inline std::string IntegratedWorld::describe_effects(const std::string& country,
+        const Portfolio& office,const std::string& id)const {
+    std::string text;
+    const auto append=[&](const std::string& value) {
+        if(!text.empty())text+=" · ";
+        text+=value;
+    };
+    bool admin=false;
+    for(const auto& p:portfolios) {
+        if(!policy_active(country,p)||responsible(country,p)!=office.id)continue;
+        if(p.service!=P1InstitutionKind::administration)admin=true;
+        if(!has_trait(id,department(p).trait))continue;
+        if(p.id=="finance")append("관청 산출 +10%");
+        if(p.id=="foreign")append("외교 행정력 공급 +10%");
+        if(p.id=="defence")append("지휘 행정비 최대 −10%");
+        if(p.id=="education")append("교육 접근성 최대 +2.5%p");
+        if(p.id=="health")append("사망률 보정 최대 −1%p");
+        if(p.id=="police")append("차별에 따른 급진화 최대 −1%p");
+        if(p.id=="interior")append("운동 급진성 최대 −1%p");
+        if(p.id=="labor"&&p2_selected_law(country,"labor_rights")=="worker_protections")
+            append("최저임금 보정 최대 +1%p");
+        if(p.id=="colonies"&&p2_selected_law(country,"colonization")=="internal_colonization")
+            append("이주 유인 최대 +2%p");
+        if(p.id=="welfare") {
+            const auto law=p2_selected_law(country,"welfare");
+            if(law=="old_age_pension")append("연금 집행 한도 최대 +5%p");
+            if(law=="wage_subsidies")append("최저임금 보정 최대 +1%p");
+        }
+    }
+    if(admin&&has_trait(id,"administrator"))append("담당 행정 비용 −10%");
+    if(admin&&has_trait(id,"corrupt"))append("담당 행정 비용 +10%");
+    return text.empty()?"기본 효과":text;
+}
 inline MinistryView IntegratedWorld::ministry(const std::string& country,
                                              const std::string& office)const {
     const auto* p=portfolio(office);
@@ -285,7 +361,31 @@ inline MinistryView IntegratedWorld::ministry(const std::string& country,
     v.id=office;
     v.law=p2_selected_law(country,std::string(p->domain)).value_or("");
     v.enabled=ministry_enabled(country,*p);
+    const auto& rule=department(*p);
+    const auto regime=p1_constitution(country).governance;
+    const int year=static_cast<int>(month()/12);
+    v.name=office_name(country,regime,year,*p);
+    v.has_work=policy_active(country,*p);
+    v.law_ok=permits_department(country,*p);
+    v.researched=rule.parent.empty()||usable_studies_.contains({country,office});
+    v.study=rule.study;
+    v.parent=rule.parent;
+    v.owner=responsible(country,*p);
+    for(const auto& [day,batch]:department_orders_) {
+        (void)day;
+        if(auto it=batch.find({country,office});it!=batch.end())
+            v.organization=it->second.establish?"form":"merge";
+    }
+    v.can_organize=!rule.parent.empty()&&v.law_ok&&v.researched&&
+                   v.organization.empty()&&!cabinet_locked(country);
+    if(v.has_work||v.enabled)v.operation_ppm=service_operation(country,
+        p->id=="interior"?P1InstitutionKind::administration:p->service,&v);
     if(!v.enabled)return v;
+    for(const auto& work:portfolios) {
+        if(work.id==p->id||responsible(country,work)!=office)continue;
+        if(!v.duties.empty())v.duties+=", ";
+        v.duties+=department(work).subject;
+    }
     if(const auto it=cabinet.ministers.find(office);it!=cabinet.ministers.end()&&
        cabinet_candidate(country,it->second))v.holder=it->second;
     std::set<std::string> occupied;
@@ -298,35 +398,46 @@ inline MinistryView IntegratedWorld::ministry(const std::string& country,
             occupied.insert(a.person);
         }
     }
-    v.efficiency_ppm=minister_efficiency(country,*p);
-    v.operation_ppm=service_operation(country,p->service,&v);
-    if(p->service==P1InstitutionKind::administration)
-        v.operation_ppm=static_cast<int>(p4_scaled(v.operation_ppm,v.efficiency_ppm,1'000'000));
+    v.traits=describe_traits(v.holder);
+    v.effects=describe_effects(country,*p,v.holder);
+    const int current=cabinet_penalty(country);
+    if(!v.pending.empty())v.can_organize=false;
     for(const auto& [id,profile]:cabinet.candidates) {
         (void)profile;
-        if(!occupied.contains(id)&&cabinet_candidate(country,id))
-            v.choices.push_back(rate_candidate(country,*p,id));
+        (void)profile;
+        if(!occupied.contains(id)&&cabinet_candidate(country,id)) {
+            auto choice=rate_candidate(country,*p,id);
+            choice.traits=describe_traits(id);
+            choice.effects=describe_effects(country,*p,id);
+            choice.legitimacy_delta=current-cabinet_penalty(country,office,id);
+            v.choices.push_back(std::move(choice));
+        }
     }
-    v.can_replace=!cabinet_locked(country)&&v.pending.empty()&&!v.choices.empty();
+    v.can_replace=!cabinet_locked(country)&&v.organization.empty()&&v.pending.empty()&&!v.choices.empty();
     return v;
 }
 
-// The catalogue maximum sets a scale, never a player-controlled level.
-// Subtracting the zero-service projection keeps flat law effects separate.
-inline std::int64_t IntegratedWorld::institutional_effect_ppm(
-        const std::string& country,P1InstitutionKind kind,std::string_view key)const {
-    const auto* p=service_portfolio(kind);
-    if(!p||!has_cabinet(country)||!ministry_enabled(country,*p))return 0;
-    const auto law=p2_selected_law(country,std::string(p->domain));
-    if(!law)return 0;
-    const auto source=p2_catalog_canonical_choice(*law);
-    const auto delta=p2_catalog_raw_modifier(source,std::string(key),5)-
-                     p2_catalog_raw_modifier(source,std::string(key),0);
-    if(!delta)return 0;
-    return static_cast<std::int64_t>(std::llround(delta*service_operation(country,kind)));
-}
-
 inline void IntegratedWorld::validate_cabinets()const {
+    const auto valid=[&](const OfficeKey& key){
+        const auto* p=portfolio(key.second);
+        return has_cabinet(key.first)&&p&&!department(*p).parent.empty();
+    };
+    for(const auto& key:independent_)ensure(valid(key)&&permits_department(key.first,*portfolio(key.second)),
+           "invalid independent department");
+    for(const auto& [day,batch]:department_orders_) {
+        ensure(day>=0&&!batch.empty(),"invalid organization date");
+        for(const auto& [key,o]:batch)
+            ensure(valid(key)&&!o.executive.empty()&&
+                   !(appointments_.contains(day)&&appointments_.at(day).contains(key)),
+                   "invalid department order");
+    }
+    for(const auto& [id,record]:careers_) {
+        ensure(p1_characters_.contains(id)&&has_cabinet(p1_characters_.at(id).country),
+               "career lacks political person");
+        for(const auto& t:record.traits)ensure(!trait_label(t).empty(),"unknown character trait");
+        for(const auto& [office,days]:record.days)
+            ensure(portfolio(office)&&days>0,"invalid portfolio tenure");
+    }
     for(const auto& id:retired_candidates_) {
         const auto& person=p1_characters_.at(id);
         ensure(!person.active&&person_anchors_.contains(id)&&has_cabinet(person.country)&&
@@ -351,7 +462,7 @@ inline void IntegratedWorld::validate_cabinets()const {
                     p4_parties_.at(profile.party).country==country)),"invalid cabinet candidate");
         std::set<std::string> seen;
         for(const auto& [key,id]:cabinet.ministers)
-            ensure(portfolio(key)&&cabinet.candidates.contains(id)&&seen.insert(id).second&&
+            ensure(portfolio(key)&&ministry_enabled(country,*portfolio(key))&&cabinet.candidates.contains(id)&&seen.insert(id).second&&
                    id!=state_head(country)&&id!=executive_head(country),
                    "duplicate or invalid minister");
     }

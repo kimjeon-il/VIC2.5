@@ -182,6 +182,7 @@ inline void IntegratedWorld::p1_resolve_political_event(
             // procedural chances of the bill; no invented support points.
             if(const auto it=p2_negotiated_.find(event.source);
                it!=p2_negotiated_.end()&&!it->second.empty()) {
+                if(has_cabinet(event.country))change_trait(executive_head(event.country),"negotiator",true);
                 auto& process=p2_enactments_.at(event.source);
                 process.success_bonus_ppm=std::min(500'000,
                                         process.success_bonus_ppm+25'000);

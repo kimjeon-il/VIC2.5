@@ -279,6 +279,17 @@ def main():
                 actions[4]["status"]["politics"]["ministries"]["finance"]["holder"] == "A-C11" and
                 actions[2]["status"] == actions[5]["status"] and actions[4]["status"] == actions[6]["status"],
                 "pending cabinet identity, executive or replay mismatch")
+        organization = d / "사회부 설립.sav"
+        trial = panel("new ECONOMY-A", "form-ministry welfare", "step 62", "form-ministry welfare",
+                      f"save {organization}", "step 1", f"load ECONOMY-A {organization}", "step 1",
+                      "merge-ministry welfare", "step 1", "quit")
+        def welfare(index):
+            return trial[index]["status"]["politics"]["ministries"]["welfare"]
+        require(not trial[1]["ok"] and welfare(0)["owner"] == "interior" and
+                welfare(2)["can_organize"] and not welfare(2)["enabled"] and
+                welfare(3)["organization"] == "form" and welfare(5)["holder"] == "A-C5" and
+                trial[5]["status"] == trial[7]["status"] and welfare(9)["owner"] == "interior" and
+                not welfare(9)["holder"], "social insurance research or organization replay failed")
         poll = panel("new LAW-A", "step 2", "minister finance A-C11", "confirm-cabinet", "step 1", "quit")
         assembly = poll[1]["status"]["politics"]
         require(assembly["separate"] and assembly["head"] != assembly["executive"] and
@@ -715,8 +726,11 @@ def main():
                 actual["politics"]["caretaker"] and
                 actual["politics"]["ministries"]["education"]["holder"] == "" and
                 actual["education"]["usable_slots"] ==
-                    actual["politics"]["ministries"]["education"]["served"] == 7 and
-                actual["education"]["school_primary"] > actual["education"]["comparison_primary"] > 0 and
+                    actual["politics"]["ministries"]["education"]["served"] == 10 and
+                actual["politics"]["ministries"]["education"]["owner"] == "interior" and
+                0 < actual["education"]["access_ppm"] < 125000 and
+                actual["education"]["comparison_access_ppm"] == inactive["education"]["access_ppm"] == 0 and
+                actual["education"]["school_primary"] >= actual["education"]["comparison_primary"] > 0 and
                 inactive["education"]["usable_slots"] == 0 and
                 inactive["education"]["school_primary"] == inactive["education"]["comparison_primary"] ==
                     actual["education"]["comparison_primary"] and

@@ -28,5 +28,7 @@ inline void seed_campaign_cabinet(IntegratedWorld& c,const std::string& tag,
             reform?majority:other});
     }
     c.seed_cabinet(tag,std::move(roster));
+    if(count>=11)c.seed_character_trait(tag+"-C11","administrator");
+    if(count>=12)c.seed_character_trait(tag+"-C12","corrupt");
 }
 } // namespace vic25::phasec

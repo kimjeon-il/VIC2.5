@@ -254,16 +254,13 @@ class PlayPanel:
         self.selector.focus_set()
         root.after(30, self._poll)
 
-    _portfolios = {
-        "interior": "내무부", "police": "경찰부", "education": "교육부", "health": "보건부",
-        "welfare": "사회복지부", "labor": "노동부", "colonies": "식민부", "finance": "재무부",
-        "foreign": "외교부", "defence": "국방부",
-    }
     _laws = {
         "old_age_pension": "노령 연금", "proportional_taxation": "비례 과세",
         "no_schools": "학교 없음", "public_schools": "공립학교", "private_schools": "사립학교",
         "religious_schools": "종교 학교", "no_social_security": "사회보장 없음",
-        "no_home_affairs": "내무 조직 없음", "no_police": "경찰 없음",
+        "wage_subsidies": "임금 보조", "poor_laws": "구빈법", "chiefs_distribute_aid": "전통적 구호",
+        "no_workers_rights": "노동권 없음", "regulatory_bodies": "규제 기관", "worker_protections": "노동자 보호",
+        "no_home_affairs": "내무 치안법 없음", "no_police": "경찰 없음",
         "no_health_system": "의료 제도 없음", "no_colonial_affairs": "식민 행정 없음",
     }
 
@@ -288,12 +285,12 @@ class PlayPanel:
         self.confidence_button = ttk.Button(box, text="현 연정 신임 확인 후 하루 진행",
                                             command=lambda: self._send("confirm-cabinet"))
         self.confidence_button.grid(row=2, sticky="w", pady=(0, 8))
-        cols = ("office", "law", "minister", "efficiency", "capacity", "operation", "pending")
+        cols = ("office", "law", "minister", "title", "capacity", "operation", "pending")
         table = self.cabinet_table = ttk.Treeview(box, columns=cols, show="headings",
                                                   height=10, selectmode="browse")
-        for key, heading, width in zip(cols, ("부처", "시행 법률", "각료", "집행 효율",
-                                            "가용 / 전체", "운영률", "임명 대기"),
-                                       (108, 154, 86, 88, 104, 84, 96)):
+        for key, heading, width in zip(cols, ("부처", "시행 법률", "각료 · 담당", "직함",
+                                            "가용 / 전체", "대상 충족률", "발효 대기"),
+                                       (104, 130, 108, 132, 96, 92, 88)):
             table.heading(key, text=heading)
             table.column(key, width=width, anchor="center")
         table.tag_configure("off", foreground="#747474")
@@ -308,9 +305,11 @@ class PlayPanel:
         self.nominate_button = ttk.Button(controls, text="임명 제청 후 하루 진행",
                                           command=self._nominate)
         self.nominate_button.pack(side="left")
+        self.organize_button = ttk.Button(controls, command=self._organize)
+        self.organize_button.pack(side="right")
         self.forecast = ttk.Label(box, justify="left", wraplength=750)
         self.forecast.grid(row=5, sticky="ew", pady=4)
-        ttk.Label(box, text="운영률은 법과 실제 자원으로 가능한 공급 비율입니다. 임명은 다음 날 시작 시 발효됩니다."
+        ttk.Label(box, text="서비스는 지역별 대상 인구, 기본 부처는 관청 인력 기준입니다. 인사와 조직 개편은 다음 날 다시 심사합니다."
                   ).grid(row=6, sticky="w", pady=(4, 0))
         ttk.Label(box, textvariable=self.notice, wraplength=750).grid(row=7, sticky="w")
         self._update_controls()
@@ -355,14 +354,16 @@ class PlayPanel:
         else:
             self.confidence_button.grid_remove()
         table = self.cabinet_table
-        for key, name in self._portfolios.items():
-            m = info["ministries"][key]
+        for key, m in info["ministries"].items():
             active = m["enabled"]
             law = self._laws.get(m["law"], m["law"]) or ("기본 행정" if active else "—")
-            row = (name, law, (m["holder"] or "공석") if active else "미설치",
-                   f"{m['efficiency']/10000:.1f}%" if active else "—",
-                   f"{m['served']} / {m['capacity']}" if active else "—",
-                   f"{m['operation']/10000:.1f}%" if active else "—", m["pending"] or "—")
+            owner = info["ministries"].get(m["owner"], {}).get("name", "")
+            assigned = f"{owner} 소관" if owner else "전통 구호" if m["work"] else "업무 없음"
+            pending = {"form": "설립", "merge": "통폐합"}.get(m["organization"], m["pending"])
+            row = (m["name"] if active else f"{m['name']} 업무", law,
+                   (m["holder"] or "공석") if active else assigned, m["title"] if active else "—",
+                   f"{m['served']} / {m['capacity']}" if active or m["work"] else "—",
+                   f"{m['operation']/10000:.1f}%" if active or m["work"] else "—", pending or "—")
             if not table.exists(key):
                 table.insert("", "end", iid=key)
             table.item(key, values=row, tags=() if active else ("off",))
@@ -387,8 +388,22 @@ class PlayPanel:
         self.nominate_button.state(["!disabled"] if enabled else ["disabled"])
         self.nominee.configure(state="readonly" if enabled else "disabled")
         choice = next((p for p in row["choices"] if p["id"] == self.nominee.get()), None)
-        if not row["enabled"]:
-            message = "현재 법률과 시나리오에는 이 부처가 설치되어 있지 않습니다."
+        editable = row["can_organize"] and not (self.busy or self.closing or self.disconnected)
+        self.organize_button.configure(text=("통폐합" if row["enabled"] else "독립 설립") + " 제청 후 하루 진행")
+        self.organize_button.state(["!disabled"] if editable else ["disabled"])
+        if row["organization"]:
+            message = "설립 대기 중" if row["organization"] == "form" else "통폐합 대기 중"
+        elif not row["enabled"]:
+            owner = info["ministries"].get(row["owner"], {}).get("name")
+            law = "임금보조 또는 노령연금" if key == "welfare" else "관련 법률 시행"
+            research = "연구 완료" if row["researched"] else "연구 필요"
+            message = (f"{row['name']} 독립 조건    {law} {'충족' if row['law_ok'] else '필요'}"
+                       f"   ·   {row['study']} {research}\n"
+                       + (f"현재 {owner} 담당" if owner else "전통적 구호 유지" if row["work"] else "시행 업무 없음"))
+            if editable:
+                message += f"   ·   설립 시 {row['title']} 한 자리 신설"
+            elif row["law_ok"] and row["researched"]:
+                message += "   ·   열람 전용" if info["read_only"] else "   ·   정부 개편 제한"
         elif row["pending"]:
             message = f"{row['pending']} 임명 대기 중입니다. 하루를 더 진행하면 발효 여부를 확인할 수 있습니다."
         elif not row["can_replace"]:
@@ -399,13 +414,26 @@ class PlayPanel:
             relation = "연정 소속" if choice["allied"] else "연정 외부" if choice["party"] else "무소속"
             stance = {-1: "현행법과 이견", 0: "입장 미확인", 1: "현행법 지지"}[choice["aligned"]]
             ideology = {"reform": "개혁", "traditional": "전통"}.get(choice["ideology"], choice["ideology"])
-            message = (f"{self._portfolios[key]}    예상 집행 효율 {row['efficiency']/10000:.1f}% → "
-                       f"{choice['efficiency']/10000:.1f}%    역량 {choice['skill']}/100    {stance}\n"
+            message = (f"예상 정책    {choice['traits'] or '특성 없음'} → {choice['effects']}   ·   "
+                       f"정통성 {choice['legitimacy_delta']:+d}   ·   {stance}\n"
                        f"{relation}  ·  {choice['party'] or '당적 없음'}  ·  {choice['group'] or '소속 집단 없음'}"
                        f"  ·  {ideology}  ·  인기도 {choice['popularity']/10000:+.1f}%")
         else:
             message = "후보를 선택하세요."
+        if row["enabled"]:
+            duties = f"   ·   겸관 {row['duties']}" if row["duties"] else ""
+            message = (f"{row['title']}   {row['holder'] or '공석'}   ·   {row['traits'] or '특성 없음'}"
+                       f"   ·   {row['effects']}{duties}\n" + message)
+            if row["parent"]:
+                message += f"\n통폐합 시 {info['ministries'][row['parent']]['name']}로 이관하고 현 직책을 폐지합니다."
         self.forecast.configure(text=message)
+
+    def _organize(self):
+        key = self.cabinet_table.selection()[0]
+        row = self.current["politics"]["ministries"][key]
+        if row["can_organize"]:
+            action = "merge-ministry" if row["enabled"] else "form-ministry"
+            self._send(f"{action} {key}")
 
     def _nominate(self):
         key = self.cabinet_table.selection()[0]

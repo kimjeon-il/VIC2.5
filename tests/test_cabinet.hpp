@@ -33,7 +33,13 @@ static void check_cabinet() {
         if(workers)c.seed_population().hire(residents,20,"SCHOOL","worker",31,{});
         c.seed_public_institution("S","SCHOOL","R","paper",100,5);
         c.seed_p1_institution("A","S",P1InstitutionKind::education,1);
-        if(modern)seed_campaign_cabinet(c,"A",residents);
+        if(modern) {
+            seed_campaign_cabinet(c,"A",residents);
+            auto& d=geo.seed_core();
+            d.seed_administrative_studies();
+            d.seed_knowledge("A","education_administration",phased::KnowledgeLevel::usable);
+            c.seed_department("A","education");
+        }
         return daily::World::adopt(std::move(gh),77);
     };
     const auto core=[](const daily::World& w)->const auto& {
@@ -166,6 +172,37 @@ static void check_cabinet() {
               core(republic).p4_contest("MAYOR").next_poll_day==day+20,
               "national executive turnover rewrote a local term or kept the old mandate");
     }
+    {
+        auto trial=opening(G::presidential_republic,true,true,true);
+        const auto request=[&](bool establish) {
+            phasegh::World::Plan order;
+            order[9].push_back([establish,day=trial.day_index()](phasegh::Stage& s){
+                s.phase_c().order_department("A","H","education",establish,day);
+            });
+            trial.advance_day(order);
+        };
+        request(false);
+        check(core(trial).ministry("A","education").enabled,"merged on the proposal day");
+        auto copy=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(trial));
+        trial.advance_day();copy.advance_day();
+        const auto unit=core(trial).ministry("A","education");
+        check(!unit.enabled&&unit.owner=="interior"&&unit.can_organize&&unit.served==100&&
+              core(trial).regional_effect_ppm("A",P1InstitutionKind::education,"state_education_access_add","R")==125'000&&
+              daily::SnapshotCodec::encode(trial)==daily::SnapshotCodec::encode(copy),
+              "merge lost mandate or service on replay");
+        request(true);
+        trial.advance_day();
+        check(core(trial).ministry("A","education").holder=="A-C3"&&
+              core(trial).career("A-C3")->days.at("education")==2,"split invented tenure");
+        const auto welfare=core(trial).ministry("A","welfare");
+        check(!welfare.enabled&&!welfare.can_organize&&!welfare.has_work&&welfare.owner.empty(),
+              "welfare department exists without a statute");
+        const auto& f=*portfolio("foreign");
+        check(office_name("KOR",G::monarchy,1895,f).title=="외부대신"&&
+              office_name("KOR",G::presidential_republic,1895,f).title=="외교부장관"&&
+              office_name("JAP",G::monarchy,1895,f).title=="외무대신"&&
+              office_name("A",G::council_republic,1895,f).short_title=="외교위원","office title rules");
+    }
     auto w=opening(G::presidential_republic,true,true,true);
     const auto& c=core(w);
     const auto m=c.ministry("A","education");
@@ -175,7 +212,7 @@ static void check_cabinet() {
              "state_education_access_add")>0&&!c.ministry("A","police").enabled,
           "presidency or continuous school service failed");
     const auto school=c.p2_catalog_modifier_value("A","state_education_access_add",5);
-    check(std::abs(school-0.625*m.operation_ppm/1'000'000)<0.000001&&
+    check(std::abs(school-0.150*m.operation_ppm/1'000'000)<0.000001&&
           school==c.p2_catalog_modifier_value("A","state_education_access_add",1),
           "flat/legacy/institutional school effect counted twice");
     const auto nominate=[&](std::string actor,std::string person) {
@@ -199,9 +236,10 @@ static void check_cabinet() {
     auto resumed=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(w));
     w.advance_day();resumed.advance_day();
     check(core(w).ministry("A","education").holder=="A-C11"&&
-          core(w).ministry("A","education").served<m.served&&
+          core(w).ministry("A","education").served==m.served&&
+          core(w).institutional_effect_ppm("A",P1InstitutionKind::education,"state_education_access_add")==125'000&&
           daily::SnapshotCodec::encode(w)==daily::SnapshotCodec::encode(resumed),
-          "appointment lost on reload or skill ignored");
+          "appointment lost on reload or trait altered seat capacity");
     phasegh::World::Plan exile;
     exile[9].push_back([](phasegh::Stage& s){
         s.phase_c().p1_set_political_exile("A-C11",true);

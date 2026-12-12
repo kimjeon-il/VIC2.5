@@ -1875,6 +1875,10 @@ void law_status(std::ostringstream& out,const phasec::IntegratedWorld& c,bool ed
         for(const auto& wallet:staff_wallets)staff_cash+=c.cash(wallet);
         const auto capacity=c.p1_institution_capacity(education_school);
         out<<",\"education\":{\"usable_slots\":"<<capacity.usable_slots
+           <<",\"access_ppm\":"<<c.regional_effect_ppm("A",phasec::P1InstitutionKind::education,
+                                                        "state_education_access_add",education_home)
+           <<",\"comparison_access_ppm\":"<<c.regional_effect_ppm("A",phasec::P1InstitutionKind::education,
+                                                        "state_education_access_add",education_compare)
            <<",\"local_staff\":"<<capacity.employed_staff
            <<",\"school_primary\":"<<primary<<",\"comparison_primary\":"<<comparison
            <<",\"operator_cash\":"<<c.cash(law_employer)<<",\"staff_cash\":"<<staff_cash<<"}}";
@@ -2148,7 +2152,16 @@ void politics_status(std::ostringstream& out,const daily::World& w,const std::st
            <<R"(,"enabled":)"<<flag(v.enabled)<<R"(,"holder":)"<<json_string(v.holder)
            <<R"(,"pending":)"<<json_string(v.pending)
            <<R"(,"can_replace":)"<<flag(player&&v.can_replace)
-           <<R"(,"efficiency":)"<<v.efficiency_ppm<<R"(,"operation":)"<<v.operation_ppm
+           <<R"(,"name":)"<<json_string(v.name.ministry)
+           <<R"(,"title":)"<<json_string(v.name.title)
+           <<R"(,"short_title":)"<<json_string(v.name.short_title)
+           <<R"(,"work":)"<<flag(v.has_work)<<R"(,"law_ok":)"<<flag(v.law_ok)
+           <<R"(,"researched":)"<<flag(v.researched)<<R"(,"study":)"<<json_string(v.study)
+           <<R"(,"parent":)"<<json_string(v.parent)<<R"(,"owner":)"<<json_string(v.owner)
+           <<R"(,"duties":)"<<json_string(v.duties)<<R"(,"organization":)"<<json_string(v.organization)
+           <<R"(,"can_organize":)"<<flag(player&&v.can_organize)
+           <<R"(,"traits":)"<<json_string(v.traits)<<R"(,"effects":)"<<json_string(v.effects)
+           <<R"(,"eligible":)"<<v.eligible<<R"(,"operation":)"<<v.operation_ppm
            <<R"(,"served":)"<<v.served<<R"(,"capacity":)"<<v.capacity
            <<R"(,"choices":[)";
         bool comma=false;
@@ -2157,11 +2170,12 @@ void politics_status(std::ostringstream& out,const daily::World& w,const std::st
             if(comma)out<<',';
             comma=true;
             out<<R"({"id":)"<<json_string(person.person)<<R"(,"party":)"<<json_string(person.party)
-               <<R"(,"group":)"<<json_string(person.group)<<R"(,"skill":)"<<person.skill
+               <<R"(,"group":)"<<json_string(person.group)<<R"(,"traits":)"<<json_string(person.traits)
                <<R"(,"ideology":)"<<json_string(profile.ideology)
                <<R"(,"popularity":)"<<profile.popularity_ppm
                <<R"(,"aligned":)"<<person.alignment<<R"(,"allied":)"<<flag(person.allied)
-               <<R"(,"efficiency":)"<<person.efficiency_ppm<<'}';
+               <<R"(,"effects":)"<<json_string(person.effects)
+               <<R"(,"legitimacy_delta":)"<<person.legitimacy_delta<<'}';
         }
         out<<"]}";
     }
@@ -2695,7 +2709,7 @@ void run_panel() {
                     p0::DailyGame(std::move(next),std::move(policy))});
                 last_status=panel_status(replacement->game,replacement->tag);
                 session=std::move(replacement);
-            } else if(command=="minister"||command=="confirm-cabinet") {
+            } else if(command=="minister"||command=="confirm-cabinet"||command=="form-ministry"||command=="merge-ministry") {
                 if(!session)throw std::invalid_argument("start or load a trial first");
                 const auto tag=session->tag;
                 const auto& w=session->game.world();
@@ -2705,7 +2719,12 @@ void run_panel() {
                 const auto today=w.day_index();
                 const auto actor=core.executive_head(tag);
                 phasegh::World::Plan order;
-                if(command=="minister") {
+                if(command=="form-ministry"||command=="merge-ministry") {
+                    order[9].push_back([tag,actor,today,office=std::string(arg),form=command=="form-ministry"]
+                                       (phasegh::Stage& s){
+                        s.phase_c().order_department(tag,actor,office,form,today);
+                    });
+                } else if(command=="minister") {
                     const auto [name,id]=panel_token(arg);
                     if(name.empty()||id.empty()||id.find(' ')!=std::string_view::npos)
                         throw std::invalid_argument("minister requires office and candidate");

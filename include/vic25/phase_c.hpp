@@ -3091,9 +3091,31 @@ public:
     void appoint_minister(const std::string&,const std::string&,const std::string&,
                           const std::string&,std::int64_t today);
     void open_cabinets(std::int64_t today);
+    void advance_careers(std::int64_t today);
+    void order_department(const std::string&,const std::string&,const std::string&,
+                          bool establish,std::int64_t today);
+    void seed_department(const std::string&,const std::string&);
+    void seed_character_trait(const std::string&,const std::string&);
+    [[nodiscard]] const Career* career(const std::string& person)const {
+        auto it=careers_.find(person);
+        return it==careers_.end()?nullptr:&it->second;
+    }
+    // Non-persistent projection of Phase D knowledge. Only a government or
+    // a completed public commission can supply evidence for its own country.
+    template<class Known> void project_public_research(Known known) {
+        usable_studies_.clear();
+        for(const auto& [country,cabinet]:cabinets_) {
+            (void)cabinet;
+            for(const auto& d:departments)
+                if(!d.technology.empty()&&known(country,std::string(d.technology)))
+                    usable_studies_.emplace(country,std::string(d.id));
+        }
+    }
+    [[nodiscard]] std::int64_t regional_effect_ppm(const std::string&,P1InstitutionKind,
+                                                  std::string_view,const std::string&)const;
     void retire_ineligible_ministers();
     [[nodiscard]] bool cabinet_due(std::int64_t day)const {
-        return appointments_.contains(day);
+        return !cabinets_.empty()||appointments_.contains(day)||department_orders_.contains(day);
     }
     [[nodiscard]] std::int64_t institutional_effect_ppm(
         const std::string&,P1InstitutionKind,std::string_view)const;
@@ -3102,22 +3124,22 @@ public:
         if(!has_cabinet(country))return 1'000'000;
         const auto* p=portfolio(office);
         ensure(p&&p->service==P1InstitutionKind::administration,"not a core office");
-        return static_cast<int>(p4_scaled(service_operation(country,p->service),
-            minister_efficiency(country,*p),1'000'000));
+        const auto base=service_operation(country,p->service);
+        return base+static_cast<int>(p4_scaled(base,office_bonus(country,*p),1'000'000));
     }
     [[nodiscard]] Money executable_daily_pension(
             const std::string& country,Money ceiling,People eligible)const {
         if(!has_cabinet(country))return ceiling;
         MinistryView view;
-        const auto operation=service_operation(country,P1InstitutionKind::welfare,&view);
-        if(!operation||eligible<=0)return 0;
-        // Equal shares, including when the bureau can serve only part of
-        // the eligible population. The programme's money ceiling still binds.
-        const auto rate=std::clamp<std::int64_t>(phaseb::add_checked(operation,
-            institutional_effect_ppm(country,P1InstitutionKind::welfare,
-                                      "state_welfare_payments_add")),0,1'000'000);
-        const auto authorized=p4_scaled(ceiling,rate,1'000'000);
-        return p4_scaled(authorized,std::min(eligible,view.served),eligible);
+        if(eligible<=0||p2_selected_law(country,"welfare")!="old_age_pension")return 0;
+        (void)service_operation(country,P1InstitutionKind::welfare,&view);
+        if(!view.served)return 0;
+        // Processing is capped by actual slots. A statutory payment and a
+        // reformer's improvement may only offset a delivery shortfall.
+        const auto limit=p4_scaled(ceiling,std::min(eligible,view.served),eligible);
+        const auto bonus=service_effect(country,*portfolio("welfare"),"state_welfare_payments_add",1'000'000);
+        const auto delivered=p4_scaled(1'000'000,view.served,view.capacity);
+        return p4_scaled(limit,std::clamp<std::int64_t>(delivered+bonus,0,1'000'000),1'000'000);
     }
     [[nodiscard]] std::int64_t conscription_limit_ppm(
             const std::string& country,std::int64_t base)const {
@@ -5293,7 +5315,7 @@ public:
                 P1InstitutionKind kind,const std::optional<std::string>& law,
                 const char* key)->std::int64_t {
             if(!law)return 0;
-            if(has_cabinet(country))return institutional_effect_ppm(country,kind,key);
+            if(has_cabinet(country))return 0; // computed per region below
             const auto level=institution_levels.find({country,kind});
             if(level==institution_levels.end())return 0;
             const auto canonical=p2_catalog_canonical_choice(*law);
@@ -5398,6 +5420,18 @@ public:
             return static_cast<People>(
                 std::clamp<std::int64_t>(adjusted,0,1'000'000));
         };
+        // Snapshot reach before demography mutates any cohort. Never borrow
+        // vacant school or clinic slots across a state boundary.
+        std::map<std::string,std::pair<std::int64_t,std::int64_t>> local_services;
+        for(const auto& [id,link]:p1_institutions_) {
+            if(!has_cabinet(link.country)||(link.kind!=P1InstitutionKind::education&&
+                link.kind!=P1InstitutionKind::healthcare))continue;
+            const auto& area=public_institutions_.at(id).region;
+            if(local_services.contains(area))continue;
+            local_services[area]={regional_effect_ppm(link.country,P1InstitutionKind::education,
+                school_key,area),regional_effect_ppm(link.country,P1InstitutionKind::healthcare,
+                mortality_key,area)};
+        }
         phaseb::Engine::RateAdjustment adjustment;
         if(!rates.empty()||(demographic_rules_.migration_ppm>0&&
                             !demographic_rules_.destination_by_region.empty()))
@@ -5432,6 +5466,7 @@ public:
             const auto found=rates.find(juris->second);
             if(found==rates.end())return base;
             const auto& policy=found->second;
+            const auto local=local_services.find(dem.region);
             if(metric=="school") {
                 if(!policy.schools_allowed)return 0;
                 auto access=phaseb::add_checked(policy.school,
@@ -5441,7 +5476,8 @@ public:
                     access=phaseb::add_checked(access,policy.peasant_school);
                 const auto incorporated=p1_incorporation_.find(dem.region);
                 if(incorporated!=p1_incorporation_.end()&&incorporated->second)
-                    access=phaseb::add_checked(access,policy.school_institution);
+                    access=phaseb::add_checked(access,local==local_services.end()?
+                        policy.school_institution:local->second.first);
                 const auto absolute=std::clamp<std::int64_t>(
                     access,-1'000'000,1'000'000);
                 const auto daily=vic25::daily_budget::increment(
@@ -5464,7 +5500,8 @@ public:
                     }
                 const auto incorporated=p1_incorporation_.find(dem.region);
                 if(incorporated!=p1_incorporation_.end()&&incorporated->second)
-                    factor=phaseb::add_checked(factor,policy.healthcare);
+                    factor=phaseb::add_checked(factor,local==local_services.end()?
+                        policy.healthcare:local->second.second);
             } else return base;
             return apply_rate_factor(base,factor);
         };
@@ -6721,7 +6758,31 @@ private:
     [[nodiscard]] bool cabinet_candidate(const std::string&,const std::string&)const;
     [[nodiscard]] MinisterChoice rate_candidate(const std::string&,const Portfolio&,
                                                  const std::string&)const;
-    [[nodiscard]] int minister_efficiency(const std::string&,const Portfolio&)const;
+    std::set<OfficeKey> independent_,usable_studies_;
+    std::map<std::int64_t,std::map<OfficeKey,DepartmentOrder>> department_orders_;
+    std::map<std::string,Career> careers_;
+    std::int64_t last_career_day_{-1};
+    void initialize_careers(const std::string&);
+    void migrate_departments();
+    void change_trait(const std::string&,const std::string&,bool);
+    [[nodiscard]] bool has_trait(const std::string&,std::string_view)const;
+    [[nodiscard]] bool policy_active(const std::string&,const Portfolio&)const;
+    [[nodiscard]] bool permits_department(const std::string&,const Portfolio&)const;
+    [[nodiscard]] std::string responsible(const std::string&,const Portfolio&)const;
+    [[nodiscard]] std::string official(const std::string&,const Portfolio&)const;
+    [[nodiscard]] int office_bonus(const std::string&,const Portfolio&)const;
+    [[nodiscard]] int administrative_adjustment(const std::string&,const Portfolio&)const;
+    [[nodiscard]] int cabinet_penalty(const std::string&,const std::string& office={},
+                                     const std::string& person={})const;
+    [[nodiscard]] People service_targets(const std::string&,P1InstitutionKind,
+                                         const std::string& region={})const;
+    [[nodiscard]] std::map<std::string,People> service_population(
+        const std::string&,P1InstitutionKind)const;
+    [[nodiscard]] std::int64_t service_effect(const std::string&,const Portfolio&,
+                                             std::string_view,int)const;
+    [[nodiscard]] std::string describe_traits(const std::string&)const;
+    [[nodiscard]] std::string describe_effects(const std::string&,const Portfolio&,
+                                              const std::string&)const;
     [[nodiscard]] int service_operation(const std::string&,P1InstitutionKind,
                                         MinistryView* view=nullptr)const;
     [[nodiscard]] bool cabinet_locked(const std::string&)const;
@@ -7139,6 +7200,8 @@ private:
 } // namespace vic25::phasec
 
 #include "vic25/phase_c_p1_impl.hpp"
+#include "vic25/phase_c_departments_impl.hpp"
+#include "vic25/phase_c_service_coverage_impl.hpp"
 #include "vic25/phase_c_cabinet_impl.hpp"
 #include "vic25/phase_c_judiciary_impl.hpp"
 #include "vic25/phase_c_p1_capacities_impl.hpp"

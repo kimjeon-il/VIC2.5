@@ -216,7 +216,7 @@ inline P1LegitimacyView IntegratedWorld::p1_legitimacy(
     // votes, support, confidence threshold or coalition membership.
     const auto legal_base=phaseb::add_checked(result.score,base_points_ppm/1'000'000);
     result.score=static_cast<int>(std::clamp<std::int64_t>(
-        phaseb::add_checked(legal_base,-result.ideological_incompatibility),0,100));
+        phaseb::add_checked(legal_base,-result.ideological_incompatibility-cabinet_penalty(country)),0,100));
     return result;
 }
 
@@ -249,7 +249,7 @@ inline std::pair<std::uint8_t,People> IntegratedWorld::p1_institution_legal_capa
     const auto& link=p1_institutions_.at(institution_id);
     const auto& service=public_institutions_.at(institution_id);
     if(const auto* p=service_portfolio(link.kind);p&&has_cabinet(link.country))
-        return {0,ministry_enabled(link.country,*p)?service.monthly_slots:0};
+        return {0,policy_active(link.country,*p)?service.monthly_slots:0};
     const auto law_level=p2_rule(link.country,institution_id,
          P2ClauseKind::public_institution_level);
     const auto level=law_level?
@@ -325,7 +325,6 @@ inline P1InstitutionView IntegratedWorld::p1_institution_capacity(
     auto improved=std::min(staffed_and_funded,
         phaseb::add_checked(lawful,p4_scaled(lawful,decree,1'000'000)));
     if(const auto* p=service_portfolio(link.kind);p&&has_cabinet(link.country)) {
-        improved-=p4_scaled(improved,1'000'000-minister_efficiency(link.country,*p),1'000'000);
         if(link.kind==P1InstitutionKind::healthcare)
             improved=std::min(improved,phaseb::add_checked(service.provided,
                 stock(service.operator_id,service.region,service.good)));
@@ -348,6 +347,7 @@ inline void IntegratedWorld::p1_vote_no_confidence(
     ensure(election.total_seats>0&&
            coalition_seats(parties,election)>election.total_seats/2,
            "P1 no-confidence motion lacks real absolute seat majority");
+    if(has_cabinet(country))change_trait(executive_head(country),"negotiator",false);
     p1_lost_confidence_[country]=today;
     p1_coalitions_.at(country).caretaker=true;
     events_.push_back("p1-parliament-no-confidence:"+country);

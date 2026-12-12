@@ -247,6 +247,7 @@ struct SnapshotCodec {
            expected!=phasec::persistence_detail::checksum(
                 bytes.substr(0,bytes.size()-sizeof(std::uint64_t))))
             throw std::runtime_error("Phase D snapshot checksum mismatch");
+        candidate.domain_.project_administration(candidate.core_);
         candidate.validate();
         return candidate;
     }

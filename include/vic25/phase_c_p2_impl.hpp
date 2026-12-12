@@ -594,7 +594,13 @@ inline double IntegratedWorld::p2_region_modifier_value(
     const auto owner=sovereignty_.find(region);
     if(owner==sovereignty_.end()||!governments_.contains(owner->second))
         return 0.0;
-    return p2_catalog_modifier_value(owner->second,key);
+    const auto& country=owner->second;
+    if(has_cabinet(country)&&(key=="state_education_access_add"||key=="state_mortality_mult")) {
+        const auto kind=key=="state_education_access_add"?P1InstitutionKind::education:P1InstitutionKind::healthcare;
+        return p2_catalog_modifier_value(country,key)+static_cast<double>(
+            regional_effect_ppm(country,kind,key,region)-institutional_effect_ppm(country,kind,key))/1'000'000.0;
+    }
+    return p2_catalog_modifier_value(country,key);
 }
 inline bool IntegratedWorld::p2_catalog_group_active(
         const std::string& country,std::string_view group)const {
@@ -759,7 +765,7 @@ inline std::int32_t IntegratedWorld::p2_political_strength_ppm(
 inline std::int32_t IntegratedWorld::p2_institution_factor_ppm(
         const std::string& country,P1InstitutionKind kind)const {
     if(const auto* p=service_portfolio(kind);p&&has_cabinet(country))
-        return ministry_enabled(country,*p)?1'000'000:0;
+        return policy_active(country,*p)?1'000'000:0;
     std::int32_t factor=1'000'000;
     for(const auto& [slot,id]:p2_active_base_) {
         (void)slot;

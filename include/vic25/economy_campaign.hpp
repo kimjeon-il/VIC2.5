@@ -100,7 +100,8 @@ inline daily::World start(bool failed_harvest=false) {
     c.seed_p1_institution("A","OFFICE",phasec::P1InstitutionKind::administration,1);
     c.seed_production_facility("REGISTRY","A",district,1);
     c.p1_register_office({"OFFICE","REGISTRY",phasec::P1OfficeMethod::horizontal,1,1});
-    c.seed_stock("A",district,"paper",120);
+    // Eight of the original 120 sheets go to the commissioned survey.
+    c.seed_stock("A",district,"paper",112);
     c.seed_market(district,"paper",12,10,16,10);
     const auto official=pop.economic_profile(
         {district,"bureaucrat","wage","employee",pop.education_profile(training)});
@@ -180,6 +181,15 @@ inline daily::World start(bool failed_harvest=false) {
     // A blueprint alone creates no facility. The client competes for labor,
     // keeps a cash reserve and pays for verified work before commissioning.
     staff("BUILDER",2);
+    // The existing survey staff share labor and inputs with construction.
+    // This late industrial trial starts with the prerequisites, not the result.
+    c.seed_stock("BUILDER",district,"paper",8);
+    c.seed_production_facility("SURVEY","BUILDER",district,31);
+    d.seed_administrative_studies();
+    for(const auto* prerequisite:{"modern_administration","statistics","labor_administration"})
+        d.seed_knowledge("BUILDER",prerequisite,phased::KnowledgeLevel::usable);
+    d.seed_research({"A:social-insurance","BUILDER","A","SURVEY",district,"paper",
+                     "social_insurance",1,8,0,0,1,1});
     c.seed_stock("BUILDER",district,"steel",6);
     phased::ConstructionProject annex;
     annex.id="BAKERY-ANNEX";annex.client="WORKS:groceries";annex.contractor="BUILDER";

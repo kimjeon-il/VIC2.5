@@ -1967,7 +1967,9 @@ public:
                std::any_of(decisions.researches.begin(),decisions.researches.end(),
                     [&](const ResearchPolicy& p){return p.project==id;}))
                 continue;
-            decisions.researches.push_back(ResearchPolicy{id,1});
+            const bool society=std::any_of(phasec::departments.begin(),phasec::departments.end(),
+                [&](const auto& d){return !d.technology.empty()&&d.technology==research.tech_id;});
+            decisions.researches.push_back(ResearchPolicy{id,1,society?"society":""});
         }
         // A committed public order cannot fall back to either private path
         // when its sanctioned scenario offer is absent or no longer matches.
@@ -3076,7 +3078,7 @@ public:
             plan[1].push_back([research,date,dim,work,today=world_.day_index()](phasegh::Stage& gh) {
                 const auto& ds=gh.phase_d().state();
                 const auto& p=ds.researches.at(research.project);
-                if(p.reviewed||p.verified_work>=p.required_evidence)return;
+                if(p.reviewed||p.verified_work>=p.required_evidence||!ds.prerequisites_met(p))return;
                 auto& c=gh.phase_c();
                 const auto& lab=c.facility(p.lab_site);
                 if(lab.capacity<=lab.damaged)return;
@@ -3190,7 +3192,7 @@ public:
             });
             plan[9].push_back([research](phasegh::Stage& gh){
                 const auto& p=gh.phase_d().state().researches.at(research.project);
-                if(!p.reviewed&&p.verified_work>=p.required_evidence&&
+                if(!p.reviewed&&gh.phase_d().state().prerequisites_met(p)&&p.verified_work>=p.required_evidence&&
                    p.paid_work>=p.required_evidence)
                     gh.phase_d().review_research(research.project);
             });

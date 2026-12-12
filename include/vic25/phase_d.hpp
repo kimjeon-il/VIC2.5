@@ -483,6 +483,28 @@ struct DomainState {
         journal.push_back("D:"+std::to_string(month)+":"+
                           std::to_string(++event_sequence)+":"+kind+":"+entity);
     }
+    // Private ownership, a research proposal or a reviewed result awaiting
+    // the calendar boundary gives no government an administrative capability.
+    void project_administration(phasec::IntegratedWorld& c)const {
+        c.project_public_research([&](const std::string& country,const std::string& tech) {
+            if(!technologies.contains(tech))return false;
+            if(level(country,tech)==KnowledgeLevel::usable)return true;
+            if(!c.has_country_treasury(country))return false;
+            for(const auto& [id,p]:researches) {
+                (void)id;
+                if(p.tech_id==tech&&p.sponsor==c.country_treasury(country)&&p.reviewed&&
+                   p.required_evidence>0&&p.paid_work>=p.required_evidence&&
+                   level(p.holder,tech)==KnowledgeLevel::usable)return true;
+            }
+            return false;
+        });
+    }
+    [[nodiscard]] bool prerequisites_met(const ResearchProject& p)const {
+        if(!technologies.contains(p.tech_id))return true;
+        for(const auto& tech:technologies.at(p.tech_id).prerequisites)
+            if(level(p.holder,tech)<KnowledgeLevel::understood)return false;
+        return true;
+    }
     void begin_month(phasec::IntegratedWorld& c) {
         opening_month=c.month();
         c.phase_d_enable_shared_resources();
@@ -1995,6 +2017,7 @@ public:
                         next.opening_month=live.month();
                         live.phase_d_enable_shared_resources();
                     }
+                    next.project_administration(live);
                     if(day_of_month>0)
                         next.regenerate_for_day(day_of_month,days_in_month);
                     for(auto& [id,project]:next.constructions) {
@@ -2357,6 +2380,15 @@ public:
                 !domain_.researches.contains(p.id),"invalid research seed");
         domain_.researches.emplace(p.id,std::move(p));
     }
+    void seed_administrative_studies() {
+        seed_technology({"modern_administration",{},false});
+        seed_technology({"statistics",{"modern_administration"},false});
+        for(const auto& d:phasec::departments) {
+            if(d.technology.empty()||d.id=="welfare")continue;
+            seed_technology({std::string(d.technology),{"modern_administration"},false});
+        }
+        seed_technology({"social_insurance",{"modern_administration","statistics","labor_administration"},false});
+    }
     void seed_technology(TechnologyDefinition t){
         require(core_.commit_id()==0&&!t.id.empty()&&
                 !domain_.technologies.contains(t.id),"invalid technology definition");
@@ -2391,6 +2423,7 @@ public:
                 !domain_.knowledge.contains({holder,tech}),
                 "invalid initial historical knowledge");
         domain_.knowledge.emplace(std::make_pair(std::move(holder),std::move(tech)),level);
+        domain_.project_administration(core_);
     }
     [[nodiscard]] const DomainState& state() const {return domain_;}
     [[nodiscard]] KnowledgeLevel knowledge(const std::string& holder,
@@ -2450,6 +2483,7 @@ public:
             bridge[static_cast<std::size_t>(i)].push_back([&,i](phasec::IntegratedWorld& live) {
                 if(i==0) {
                     next.begin_month(live);
+                    next.project_administration(live);
                     next.regenerate_for_legacy_month();
                 }
                 Stage stage{live,next,i};

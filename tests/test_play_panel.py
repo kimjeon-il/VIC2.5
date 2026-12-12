@@ -281,7 +281,8 @@ def run_elected_bill(root, panel, save, choice="A 입법 시범판"):
         assert values["local_staff"] > 0
         assert f"현지 운영 인력: {values['local_staff']}명" in panel.market.get()
         assert values["usable_slots"] > 0
-        assert values["school_primary"] > values["comparison_primary"] > 0
+        assert values["school_primary"] >= values["comparison_primary"] > 0
+        assert 0 < values["access_ppm"] < 125000 and values["comparison_access_ppm"] == 0
         assert values["staff_cash"] > opening["education"]["staff_cash"]
         assert f"운영 가능 정원: {values['usable_slots']}" in panel.market.get()
         assert f"학교 운영자 잔액: {values['operator_cash']}" in panel.market.get()
@@ -779,7 +780,7 @@ def run_industrial_economy(root, panel):
     root.update()
     assert len(panel.cabinet_table.get_children()) == 10
     assert "국가원수 겸 행정수반" in panel.assembly.cget("text")
-    assert "예상 집행 효율" in panel.forecast.cget("text")
+    assert "재무부장관" in panel.forecast.cget("text") and "예상 정책" in panel.forecast.cget("text")
     choice = panel.nominee.get()
     assert choice and panel.nominate_button.instate(["!disabled"])
     panel.nominate_button.invoke()

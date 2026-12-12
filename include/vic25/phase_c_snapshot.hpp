@@ -78,6 +78,10 @@ void fields(Archive& a,T& x) {
         V(specialty);V(party);
     } else if constexpr(std::is_same_v<X,Cabinet>){
         V(separate_appointee);V(candidates);V(ministers);
+    } else if constexpr(std::is_same_v<X,DepartmentOrder>){
+        V(executive);V(revision);V(establish);
+    } else if constexpr(std::is_same_v<X,Career>){
+        V(traits);V(days);
     } else if constexpr(std::is_same_v<X,Appointment>){
         V(executive);V(person);V(revision);
     } else if constexpr(std::is_same_v<X,P1Constitution>){
@@ -557,6 +561,8 @@ struct SnapshotCodec {
         if(!w.cabinets_.empty()) {
             ar(std::string("VIC25_PHASEC_MINISTRIES_1"));
             ar(w.cabinets_);ar(w.appointments_);
+            ar(std::string("VIC25_PHASEC_DEPARTMENTS_1"));
+            ar(w.independent_);ar(w.department_orders_);ar(w.careers_);ar(w.last_career_day_);
             if(!w.retired_candidates_.empty()) {
                 ar(std::string("VIC25_PHASEC_RETIRED_CANDIDATES_1"));
                 ar(w.retired_candidates_);
@@ -762,7 +768,7 @@ struct SnapshotCodec {
              seen_enactment=false,seen_campaigns=false,
              seen_characters=false,seen_political_dynamics=false,
              seen_political_ai=false,seen_political_policies=false,
-             seen_separation=false,seen_confidence=false,seen_ministries=false,
+             seen_separation=false,seen_confidence=false,seen_ministries=false,seen_departments=false,
              seen_peacetime_military=false,seen_daily_unmet=false,seen_occupational_education=false;
         while(is.peek()!=std::char_traits<char>::eof()) {
             std::string extension;
@@ -903,6 +909,12 @@ struct SnapshotCodec {
                 ar(w.cabinets_);ar(w.appointments_);
                 if(w.cabinets_.empty()||w.cabinets_.size()>100'000||w.appointments_.size()>100'000)
                     throw std::runtime_error("invalid cabinet extension");
+            } else if(extension=="VIC25_PHASEC_DEPARTMENTS_1"&&seen_ministries&&!seen_departments) {
+                seen_departments=true;
+                ar(w.independent_);ar(w.department_orders_);ar(w.careers_);ar(w.last_career_day_);
+                if(w.independent_.size()>6*w.cabinets_.size()||w.department_orders_.size()>100'000||
+                   w.careers_.size()>1'000'000||w.last_career_day_<-1)
+                    throw std::runtime_error("invalid department extension");
             } else if(extension=="VIC25_PHASEC_RETIRED_CANDIDATES_1"&&
                       seen_ministries&&w.retired_candidates_.empty()) {
                 ar(w.retired_candidates_);
@@ -1202,6 +1214,7 @@ struct SnapshotCodec {
         if(w.stage_!=-1)throw std::runtime_error("staged month cannot be loaded");
         // Negotiation's derived due index depends on the optional chamber
         // decisions trailer, which may appear AFTER the P2 base-law trailer.
+        if(seen_ministries&&!seen_departments)w.migrate_departments();
         if(seen_p2)w.p2_rebuild_due_index();
         if(seen_separation)w.p2_rebuild_assent_due_index();
         for(const auto& [id,carry]:w.p1_office_input_fraction_) {
