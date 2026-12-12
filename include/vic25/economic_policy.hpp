@@ -41,6 +41,9 @@ constexpr Amount gold_reference(Amount daily_value){
     return std::max<Amount>(1000,73*std::clamp<Amount>(daily_value,0,1'000'000'000'000LL));
 }
 constexpr int review_days=28;
+// Keep a small share of demand visible to potential new suppliers even
+// after a complete stockout. A full order book weighs five times as much.
+constexpr Amount demand_weight(Amount fill){return 25+fill;}
 constexpr Amount capital_seed=4'000;
 constexpr Amount working_days=7;
 constexpr Amount trade_float=900'000;

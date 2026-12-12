@@ -419,10 +419,7 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     book.private_budget=std::min(std::max<Q>(0,n.pool-seed),pct(desired,private_pct));
     book.public_budget=n.public_work.site<0||pending_capital?0:std::min(treasury,pct(desired,100-private_pct));
     const auto funds=book.private_budget+book.public_budget;
-    n.pool-=book.private_budget;treasury-=book.public_budget;
     book.builders=funds/44;
-    if(book.builders<current)b.release(r.pop[construction].id,current-book.builders);
-    wages(r,construction,book.builders*30,law,out);
     if(law.mechanized){
         book.works[steel]=book.builders/3;
         book.works[tools]=book.builders/6;
@@ -433,6 +430,12 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
         book.works[tools]=book.builders/10;
     }
     order(r,book.works,book.builders*14);
+    // A crew too small to order a single unit cannot start a shift.
+    // Leave its funds available instead of spending wages for zero work.
+    if(!cost(r,book.works))book.builders=book.private_budget=book.public_budget=0;
+    n.pool-=book.private_budget;treasury-=book.public_budget;
+    if(book.builders<current)b.release(r.pop[construction].id,current-book.builders);
+    wages(r,construction,book.builders*30,law,out);
 }
 // Pay a common rate after both regions have funded payroll and procurement.
 // Neither a new loan nor the order of the states can increase a pension.
@@ -483,7 +486,7 @@ inline void upkeep(Nation& n,std::array<Book,2>& books,Q& treasury,const Rules& 
 // Use yesterday's fill and today's price as relative weights. Round once,
 // then give the remainder to the other good so a small POP cannot buy twice.
 inline Q preferred_units(Q units,const Quote& a,const Quote& b){
-    const Q wa=(100+a.fill)*b.price,wb=(100+b.fill)*a.price;
+    const Q wa=policy::demand_weight(a.fill)*b.price,wb=policy::demand_weight(b.fill)*a.price;
     return (units*wa+(wa+wb)/2)/(wa+wb);
 }
 inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law) {
@@ -513,7 +516,7 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const Q staple=(count*(42+standard)+99)/100;
             const auto& g=r.market[grain];
             const auto& f=r.market[fish];
-            const auto& basic=g.price*(100+f.fill)<f.price*(100+g.fill)?g:f;
+            const auto& basic=g.price*policy::demand_weight(f.fill)<f.price*policy::demand_weight(g.fill)?g:f;
             const auto extra=standard>15?meat:food;
             const Q variety=preferred_units(staple-staple*2/3,r.market[extra],basic);
             items[extra]+=variety;

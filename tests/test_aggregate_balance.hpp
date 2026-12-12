@@ -54,7 +54,7 @@ inline void check_recovery(const daily::World& fixture){
         a.price=11;
         check(ag::preferred_units(100,a,basic)==48,"a small price change shifted the whole basket");
         a.price=10;a.fill=0;
-        check(ag::preferred_units(100,a,basic)==33,"substitution ignored unavailable goods");
+        check(ag::preferred_units(100,a,basic)==17,"substitution ignored unavailable goods");
         for(Q units:{1,3,101}){
             const auto first=ag::preferred_units(units,a,basic);
             check(first>=0&&first<=units,"invalid small basket");
@@ -177,6 +177,25 @@ inline void check_recovery(const daily::World& fixture){
         ag::companies_close(n,b,{},treasury);
         check(parent.dividend==1'500&&!parent.cash&&!parent.retained&&n.money()==before,
               "parent distribution was trapped or double counted");
+    }
+    {
+        const auto build=[&](Q funds){
+            auto n=base;
+            auto b=pop;
+            n.pool=funds;n.public_work={};n.flow={};
+            n.investment={0,ag::mill,ag::industrial,0};
+            n.states[0].market[ag::steel].price=25;
+            ag::Rules law;law.mechanized=true;law.civil_wage=32;law.minimum_wage=15;
+            ag::labor(n,b,0,law);
+            ag::Book book;
+            Q treasury=100'000;
+            ag::services(n,b,book,0,law,treasury);
+            check(n.jobs(b,0,ag::construction)==book.builders&&
+                  n.pool+book.private_budget==funds,"construction payroll without funding");
+            return std::array<Q,3>{book.builders,book.works[ag::steel],n.pool};
+        };
+        check(build(88)==std::array<Q,3>{0,0,88}&&build(132)==std::array<Q,3>{3,1,0},
+              "tiny construction order paid wages with no materials");
     }
     {
         auto maintenance=[&](Q raised,bool cut){
