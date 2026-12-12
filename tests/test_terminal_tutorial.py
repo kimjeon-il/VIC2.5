@@ -301,8 +301,23 @@ def main():
         require(peer[1]["status"]["politics"]["read_only"] and not peer[2]["ok"],
                 "foreign cabinet was editable")
 
+        national = d / "집계 경제.sav"
+        run_a = panel("new ECONOMY-A", "tax-level high", "government-wages low", "military-wage 3",
+                      "priority hospital VALLEY", "focus mill", "subsidy 100", "tariff 20",
+                      "step 30", f"save {national}", "step 7", f"load ECONOMY-A {national}",
+                      "step 7", "priority port VALLEY", "tariff 51", f"load DETAILED-A {national}", "quit")
+        require(all(row["ok"] for row in run_a[:13]), str([row.get("error") for row in run_a]))
+        now = run_a[8]["status"]
+        require(now["income_tax_ppm"] == 250000 and now["government_wage_level"] == "low" and
+                now["national"]["military"] == 3 and now["national"]["duty"] == 20 and
+                now["national"]["subsidy"] == 100 and now["national"]["private_paid"] >= 0 and
+                now["national"]["market"]["power"]["imports"] == 0 and
+                now == run_a[11]["status"] and run_a[10]["status"] == run_a[12]["status"] and
+                all(not row["ok"] and row["status"] == run_a[12]["status"] for row in run_a[13:16]),
+                "aggregate policy, invalid action or replay mismatch")
+
         integrated = d / "통합 경제.sav"
-        year = panel("new ECONOMY-A", "income-tax 15", "step 13", f"save {integrated}",
+        year = panel("new DETAILED-A", "income-tax 15", "step 13", f"save {integrated}",
                      "step 20", "tariff 5", "quit")
         require(all(r["ok"] for r in year[:5]) and not year[5]["ok"], str(year))
         early, late = year[2]["status"], year[4]["status"]

@@ -1,5 +1,6 @@
 #pragma once
 #include "vic25/phase_b.hpp"
+#include "vic25/economic_policy.hpp"
 #include "vic25/phase_c_p1.hpp"
 #include <set>
 #include <array>
@@ -16,7 +17,7 @@ inline constexpr auto scenario="aggregate-economy-v1";
 inline constexpr std::array regions{"VALLEY","PORT"};
 enum Good { grain,fish,meat,fiber,wood,ore,oil,steel,tools,clothes,food,power,goods };
 inline constexpr std::array labels{"grain","fish","meat","fiber","wood","ore","oil","steel","tools","clothes","food","power"};
-inline constexpr std::array<Q,goods> base{10,11,15,14,12,14,18,30,27,26,19,9};
+inline constexpr std::array<Q,goods> base{10,10,15,10,10,20,20,25,20,15,15,15};
 enum Site { farm,ranch,plantation,logging,mine,well,fishery,mill,workshop,textile,bakery,
             generator,construction,trade,office,school,hospital,barracks,subsistence,seekers,owners,dependents,groups };
 inline constexpr std::array names{"farm","ranch","plantation","logging","mine","well","fishery","mill",
@@ -38,7 +39,10 @@ inline constexpr std::array<Recipe,12> recipes{{
 inline constexpr int railway=groups,port=groups+1,road=groups+2,shipping=groups+3;
 inline constexpr int labor_per_level=32;
 inline constexpr Q work_required=1200;
-inline Q pct(Q x,Q rate){return phaseb::mul_checked(x,rate)/100;}
+inline Q pct(Q x,Q rate){
+    if(x==std::numeric_limits<Q>::min())throw std::overflow_error("invalid percentage basis");
+    return x<0?-phaseb::mul_checked(-x,rate)/100:phaseb::mul_checked(x,rate)/100;
+}
 inline Q ratio(Q part,Q total){return total?std::clamp<Q>(part*100/total,0,100):100;}
 inline void check(bool ok,const char* what){if(!ok)throw std::logic_error(what);}
 using Basket=std::array<Q,goods>;
@@ -135,7 +139,6 @@ struct Nation {
         for(int i=0;i<=seekers;++i)n+=b.unemployed_in_slice(states[r].pop[i].id);
         return n;
     }
-    Q rural_share(int r)const{return states[r].sites[farm].owner;}
     Q concentration(int firm,int good)const {
         Q total=0,owned=0;
         for(const auto& r:states)for(int i=0;i<construction;++i)if(recipes[i].product==good){
@@ -148,11 +151,12 @@ struct Nation {
 };
 struct Rules {
     Q wage_tax{},dividend_tax{},goods_tax{},civil_wage{},waste{},office_bonus{},construction_bonus{};
-    Q participation{45},private_share{70},welfare{},minimum_wage{},trade_rate{};
+    Q participation{45},private_share{50},welfare{},minimum_wage{},trade_rate{};
     std::array<Q,2> education{},health{},welfare_effect{};
     std::array<bool,2> migration{};
-    bool capitation{},land_tax{},homestead{},serfdom{},closed{},war{},blockade{},mechanized{},discovery{};
-    std::array<bool,goods> embargo{},free{};
+    Q capitation{},land_tax{};
+    bool homestead{},serfdom{},closed{},war{},blockade{},mechanized{},discovery{};
+    std::array<bool,goods> embargo{},free{},taxable{};
 };
 inline void Nation::validate(const phaseb::World& b,Q balance)const {
     check(balance==money()&&balance>=0&&balance<=1'000'000'000'000LL,"aggregate funding mismatch");

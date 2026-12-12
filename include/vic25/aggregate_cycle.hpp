@@ -7,6 +7,7 @@ namespace vic25::aggregate {
 // in this scratch book is an inventory, receivable or persistent contract.
 struct Book {
     std::array<Basket,groups> needs{};
+    std::array<Q,groups> next_cost{};
     std::array<Basket,construction> inputs{};
     Basket civil{},works{};
     Q public_ratio{},builders{},staff{},military{},private_budget{},public_budget{};
@@ -220,7 +221,7 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         order(r,inputs,f.cash);
         const Q escrow=cost(r,inputs);
         f.cash-=escrow;
-        s.efficiency=ratio(escrow,target);
+        if(escrow<target)s.efficiency=policy::throughput(s.efficiency,ratio(escrow,target));
     }
     auto& peasants=r.sites[subsistence];
     peasants.produced=n.jobs(b,k,subsistence)*2;
@@ -300,32 +301,44 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const Q maintenance=pct(p.income,share);
             p.cash-=maintenance;children.cash+=maintenance;children.income+=maintenance;p.income-=maintenance;
         }
-        const auto poll=law.capitation&&i!=dependents?std::min(p.cash,pct(count,r.collection)):0;
+        const auto poll=law.capitation&&i!=dependents?std::min(p.cash,pct(count*law.capitation/1000,r.collection)):0;
         p.cash-=poll;n.flow.poll+=poll;
         if(law.land_tax&&(i<=plantation||i==subsistence)){
-            const auto land=std::min(p.cash,pct(count*2,r.collection));
+            const auto land=std::min(p.cash,pct(count*law.land_tax/1000,r.collection));
             p.cash-=land;n.flow.land+=land;
         }
-        const Q staple=(count*(42+p.standard)+99)/100;
+        const auto basket=[&](Q standard){
+        Basket items{};
+        const Q staple=(count*(42+standard)+99)/100;
         const auto cheap=[&](Good a,Good alternative){
             return r.market[a].price*(100+r.market[alternative].fill)<
                    r.market[alternative].price*(100+r.market[a].fill)?a:alternative;
         };
         const auto basic=cheap(grain,fish);
-        needs[basic]+=staple*2/3;
-        needs[cheap(basic,p.standard>15?meat:food)]+=staple-staple*2/3;
-        needs[food]+=count*p.standard/130;
-        needs[meat]+=count*p.standard/170;
-        needs[clothes]+=count*(p.standard+5)/145;
-        needs[cheap(wood,oil)]+=count/7;
-        needs[tools]+=count*p.standard/430;
-        p.needs=cost(r,needs);
-        order(r,needs,p.cash*1'000'000/(1'000'000+law.goods_tax));
+        items[basic]+=staple*2/3;
+        items[cheap(basic,standard>15?meat:food)]+=staple-staple*2/3;
+        items[food]+=count*standard/130;
+        items[meat]+=count*standard/170;
+        items[standard<12?cheap(fiber,clothes):clothes]+=count*(standard+5)/145;
+        items[cheap(wood,oil)]+=count/7;
+        items[tools]+=count*standard/430;
+        return items;
+        };
+        needs=basket(p.standard);
+        const auto taxed_cost=[&](const Basket& items){
+            Q taxable=0;
+            for(int g=0;g<goods;++g)if(law.taxable[g])taxable+=items[g]*r.market[g].price;
+            return cost(r,items)+collect(taxable,law.goods_tax,r.collection);
+        };
+        book.next_cost[i]=taxed_cost(basket(p.standard+1));
+        p.needs=taxed_cost(needs);
+        const auto available=std::min(p.cash,p.needs);
+        if(available<p.needs)for(auto& item:needs)item=item*available/p.needs;
+        order(r,needs,p.cash);
     }
 }
 inline Q price(Q center,Q buy,Q sell){
-    return std::clamp<Q>(center+center*70*(buy-sell)/std::max<Q>(1,buy+sell)/100,
-                         center/3,center*2);
+    return policy::quote(center,buy,sell);
 }
 inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     auto& a=n.states[0];auto& z=n.states[1];
@@ -385,7 +398,7 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
 }
 struct Allocation {
     Basket buyers{},sellers{};
-    Q delivered(const Region& r,const Basket& demand,Q& tax_base) {
+    Q delivered(const Region& r,const Basket& demand,Q& tax_base,const Rules* law=nullptr) {
         Q amount=0;
         for(int g=0;g<goods;++g)if(demand[g]){
             const auto& q=r.market[g];
@@ -393,7 +406,7 @@ struct Allocation {
             buyers[g]+=demand[g];
             const Q units=buyers[g]*q.taken/q.buy-before;
             amount+=units*q.price;
-            if(g==clothes||g==meat)tax_base+=units*q.price;
+            if(law&&law->taxable[g])tax_base+=units*q.price;
         }
         return amount;
     }
@@ -415,7 +428,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         Q service=ratio(paid,requested);
         for(int g=0;g<goods;++g)if(book.inputs[i][g])
             service=std::min(service,ratio(r.market[g].taken,r.market[g].buy));
-        s.efficiency=25+pct(75,pct(s.efficiency,service));
+        if(requested)s.efficiency=policy::throughput(s.efficiency,service);
         f.cash+=requested-paid;s.cost+=paid;f.cost+=paid;
         s.revenue=allocation.sold(r,recipes[i].product,s.produced);
         f.revenue+=s.revenue;f.cash+=s.revenue;
@@ -434,7 +447,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     r.education=pct(n.jobs(b,k,school)*25,operation);
     r.health=pct(n.jobs(b,k,hospital)*75,operation);
     r.relief=std::min(n.jobs(b,k,office)*20,r.civil*20*(1'000'000+law.welfare_effect[k])/1'000'000);
-    r.collection=pct(ratio(r.civil*80*(1'000'000+law.office_bonus)/1'000'000,n.population(b,k)),100-law.waste/10000);
+    const Q next_collection=pct(ratio(r.civil*80*(1'000'000+law.office_bonus)/1'000'000,n.population(b,k)),100-law.waste/10000);
     n.innovation+=r.civil+r.education/50;
     if(law.discovery&&r.survey<100)r.survey+=r.civil/4;
     const Q materials=allocation.delivered(r,book.works,ignored);
@@ -452,7 +465,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     Q standard=0;
     for(int i=0;i<groups;++i) {
         auto& p=r.pop[i];Q taxable=0;
-        p.spent=allocation.delivered(r,book.needs[i],taxable);
+        p.spent=allocation.delivered(r,book.needs[i],taxable,&law);
         const auto tax=collect(taxable,law.goods_tax,r.collection);
         p.cash-=p.spent+tax;n.flow.consumption+=tax;
         const auto count=b.slice(p.id).count;
@@ -460,19 +473,20 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
                                    std::max<Q>(0,p.income-p.spent-tax)/5);
         p.cash-=saving;n.savings+=saving;n.liquidity+=saving/2;n.pool+=saving-saving/2;
         if(n.days%7==6){
-            if(p.spent*100<p.needs*85||p.cash<count*3)p.standard=std::max<Q>(1,p.standard-1);
-            else if(p.income>p.needs+tax&&p.cash>=count*10)p.standard=std::min<Q>(60,p.standard+1);
+            if(policy::deficit(p.spent+tax,p.needs)||p.cash<count*3)p.standard=std::max<Q>(1,p.standard-1);
+            else if(policy::can_upgrade(p.income,book.next_cost[i])&&p.cash>=count*10)p.standard=std::min<Q>(60,p.standard+1);
         }
         standard+=p.standard*count;
     }
+    r.collection=next_collection;
     r.attraction=standard*10/n.population(b,k)+r.vacant/2-n.jobless(b,k)/4;
     for(int g=0;g<goods;++g){
         auto& q=r.market[g];
         check(q.buy==allocation.buyers[g]&&q.sell==allocation.sellers[g],"unsettled market quantity");
         const Q own=price(base[g],q.buy+q.exports,q.sell+q.imports);
-        const Q linked=g==power?0:pct(r.access,45);
+        const Q linked=g==power?0:pct(r.access,policy::market_weight);
         const Q gap=q.buy>q.sell&&g!=power?std::min<Q>(base[g]/2,n.inland.freight):0;
-        q.price=(q.price+own+pct(n.market[g].price-own,linked)+gap+1)/2;
+        q.price=std::min((base[g]*175+50)/100,(q.price+own+pct(n.market[g].price-own,linked)+gap+1)/2);
         q.fill=ratio(q.taken,q.buy);
     }
 }
@@ -578,11 +592,11 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
         for(int i=0;i<groups;++i){
             auto& p=r.pop[i];
             const auto count=b.slice(p.id).count;
-            const Q births=count*(p.standard>8?28:20);
+            const Q births=count*policy::births(p.standard);
             young.birth_credit+=births;
-            p.death_credit+=count*std::max<Q>(4,26-p.standard+law.health[k]/10000);
-            const auto lost=std::min(p.death_credit/12000,std::max<Q>(0,count-(i==office?12:1)));
-            p.death_credit%=12000;
+            p.death_credit+=count*policy::mortality(p.standard)*std::max<Q>(0,1'000'000+law.health[k])/1'000'000;
+            const auto lost=std::min(p.death_credit/1'000'000,std::max<Q>(0,count-(i==office?12:1)));
+            p.death_credit%=1'000'000;
             if(lost){
                 b.death(p.id,lost,std::min(lost,b.employed(p.id)),"aggregate mortality");
                 n.deaths+=lost;
@@ -590,8 +604,8 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
             p.education_credit+=std::max<Q>(0,law.education[k]);
             if(p.education_credit>=1'000'000){p.education_credit%=1'000'000;b.group_train(p.id);}
         }
-        if(const auto born=young.birth_credit/12000){
-            b.group_birth(young.id,born);n.births+=born;young.birth_credit%=12000;
+        if(const auto born=young.birth_credit/1'000'000){
+            b.group_birth(young.id,born);n.births+=born;young.birth_credit%=1'000'000;
         }
     }
     const int from=n.states[0].attraction<n.states[1].attraction?0:1;

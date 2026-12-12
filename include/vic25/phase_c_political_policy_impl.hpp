@@ -27,7 +27,8 @@ inline std::int32_t IntegratedWorld::p1_region_decree_bonus_ppm(
 }
 inline int IntegratedWorld::p1_consumption_tax_authority_cost(
         const std::string& country,const std::string& good)const {
-    const int base=canonical_consumption_tax_authority_cost(good);
+    const int base=canonical_consumption_tax_authority_cost(aggregate_&&good=="food"?"groceries":
+                    aggregate_&&good=="fiber"?"fabric":good);
     if(!base||!has_country_treasury(country))return 0;
     const auto law=p2_selected_law(country,"taxation");
     if(!law||!canonical_consumption_tax_ppm(*law,WageTaxLevel::medium))return 0;
@@ -45,6 +46,12 @@ IntegratedWorld::p1_consumption_tax_choices(const std::string& country)const {
     std::map<std::string,P1ConsumptionTaxOption> options;
     if(!p1_consumption_tax_rate(country))return options;
     const auto budget=p1_authority_budget(country);
+    if(aggregate_&&country=="A") {
+        for(auto good:{"grain","fish","meat","wood","oil","clothes","tools","food","fiber"}) {
+            const int cost=p1_consumption_tax_authority_cost(country,good);
+            if(cost)options.emplace(good,P1ConsumptionTaxOption{cost,false,budget.available>=cost});
+        }
+    }
     for(const auto& [key,quote]:markets_) {
         if(quote.floor==quote.ceiling)continue;
         const auto region=sovereignty_.find(key.first);
@@ -114,7 +121,8 @@ inline void IntegratedWorld::p1_activate_mandate(
         }
     } else if(mandate.kind==P1PoliticalMandateKind::consumption_tax) {
         const int cost=p1_consumption_tax_authority_cost(mandate.country,mandate.target);
-        const bool has_order=std::any_of(markets_.begin(),markets_.end(),[&](const auto& row) {
+        const bool has_order=(aggregate_&&p1_consumption_tax_choices(mandate.country).contains(mandate.target))||
+            std::any_of(markets_.begin(),markets_.end(),[&](const auto& row) {
             const auto& [key,quote]=row;
             return key.second==mandate.target&&quote.floor<quote.ceiling&&
                    quote.solvent_demand>0&&sovereignty_.contains(key.first)&&

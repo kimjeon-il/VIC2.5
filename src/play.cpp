@@ -1,6 +1,7 @@
 #include "vic25/daily_snapshot.hpp"
 #include "vic25/history_play.hpp"
 #include "vic25/economy_campaign.hpp"
+#include "vic25/aggregate_campaign.hpp"
 #include "vic25/p0_daily.hpp"
 #include "vic25/play_conflict_status.hpp"
 #include <array>
@@ -862,8 +863,12 @@ void expansion_status(std::ostringstream& out,const daily::World& world) {
 bool economy_world(const daily::World& w) {
     return w.migration_origin()==economy::origin;
 }
-daily::World open_economy(const std::optional<fs::path>& resume) {
-    auto w=resume?load_panel_checkpoint(*resume):economy::start();
+bool national_world(const daily::World& w) {
+    return w.migration_origin()==aggregate::origin&&w.engine().base().core().core().national_economy().has_value();
+}
+daily::World open_economy(const std::optional<fs::path>& resume,bool detailed) {
+    auto w=resume?load_panel_checkpoint(*resume):detailed?economy::start():aggregate::start();
+    if(!detailed&&national_world(w)&&w.engine().base().spatial().dataset_hash==aggregate::origin)return w;
     const auto& base=w.engine().base();
     const auto& c=base.core().core();
     if(!economy_world(w)||base.spatial().dataset_hash!=economy::origin||
@@ -873,6 +878,151 @@ daily::World open_economy(const std::optional<fs::path>& resume) {
         if(!c.facilities().contains(site)||!c.has_market(economy::district,site))
             throw std::invalid_argument("missing industrial market or site");
     return w;
+}
+void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
+    namespace ag=aggregate;
+    const auto& n=c.national_economy().value();
+    const auto& b=c.people();
+    const auto& x=n.flow;
+    const auto level=c.country_wage_tax_level("A").value_or(phasec::WageTaxLevel::medium);
+    const auto taxation=c.p2_selected_law("A","taxation").value_or("");
+    out<<R"(,"scenario":)"<<json_string(ag::scenario)
+       <<R"(,"income_tax_ppm":)"<<c.income_tax_ppm("A")
+       <<R"(,"pending_income_tax_ppm":null,"income_tax_level":)"<<json_string(
+           phasec::wage_tax_level_names.at(static_cast<std::size_t>(level)))
+       <<R"(,"government_wage_level":)"<<json_string(phasec::government_wage_level_names.at(
+           static_cast<std::size_t>(c.country_government_wage_level("A"))))
+       <<R"(,"wage_tax_rates_ppm":{)";
+    for(std::size_t i=0;i<5;++i){
+        if(i)out<<',';
+        out<<json_string(phasec::wage_tax_level_names[i])<<':'
+           <<phasec::canonical_wage_tax_ppm(taxation,static_cast<phasec::WageTaxLevel>(i)).value_or(0);
+    }
+    out<<'}';
+    const auto goods=c.p1_consumption_tax_choices("A");
+            if(!goods.empty()) {
+                out<<",\"consumption_tax\":{\"rate_ppm\":"<<c.p1_consumption_tax_rate("A")
+                   <<",\"authority_available\":"<<c.p1_authority_budget("A").available
+                   <<",\"goods\":[";
+                bool comma_good=false;
+                for(const auto& [good,option]:goods) {
+                    if(comma_good)out<<',';
+                    comma_good=true;
+                    out<<"{\"good\":"<<json_string(good)<<",\"cost\":"<<option.cost
+                       <<",\"active\":"<<(option.active?"true":"false")
+                       <<",\"can_add\":"<<(option.can_add?"true":"false")<<'}';
+                }
+
+                out<<"]}";
+            }
+    out<<R"(,"national":{"law":)"<<json_string(c.p2_selected_law("A","economic_system").value_or(""))
+       <<R"(,"population":)"<<b.population()<<R"(,"employed":)"<<b.labor().employed
+       <<R"(,"unemployed":)"<<n.jobless(b,0)+n.jobless(b,1)
+       <<R"(,"administration":)"<<c.p1_bureaucracy("A").office_output
+       <<R"(,"defaulted":)"<<(n.defaulted?"true":"false")
+       <<R"(,"pool":)"<<n.pool<<R"(,"liquidity":)"<<n.liquidity<<R"(,"domestic":)"<<n.domestic
+       <<R"(,"external":)"<<n.external<<R"(,"rate":)"<<n.rate<<R"(,"coupon":)"<<n.coupon
+       <<R"(,"due":)"<<n.due<<R"(,"limit":)"<<n.limit<<R"(,"crisis":)"<<n.crisis
+       <<R"(,"days":)"<<n.days<<R"(,"defaults":)"<<n.defaults<<R"(,"failed":)"<<n.failed
+       <<R"(,"founded":)"<<n.founded<<R"(,"completed":)"<<n.completed<<R"(,"public_done":)"<<n.public_done
+       <<R"(,"capacity":)"<<n.capacity<<R"(,"share":)"<<n.share<<R"(,"private_paid":)"<<n.private_paid
+       <<R"(,"births":)"<<n.births<<R"(,"deaths":)"<<n.deaths<<R"(,"migrated":)"<<n.migrated
+       <<R"(,"innovation":)"<<n.innovation<<R"(,"study":)"<<n.study<<R"(,"savings":)"<<n.savings
+       <<R"(,"credit_losses":)"<<n.credit_losses<<R"(,"duty":)"<<n.duty<<R"(,"military":)"<<n.military
+       <<R"(,"subsidy":)"<<n.subsidy<<R"(,"value_added":)"<<n.value_added<<R"(,"transport_income":)"<<n.transport_income
+       <<R"(,"priority":)"<<n.priority<<R"(,"location":)"<<n.location<<R"(,"focus":)"<<n.focus
+       <<R"(,"blockaded":)"<<n.blockaded<<R"(,"mechanized":)"<<n.mechanized<<R"(,"prospecting":)"<<n.prospecting
+       <<R"(,"fiscal":{"income":)"<<x.receipts()<<R"(,"expenses":)"<<x.expenses()
+       <<R"(,"wages_tax":)"<<x.wages_tax<<R"(,"dividend_tax":)"<<x.dividend_tax<<R"(,"consumption":)"<<x.consumption
+       <<R"(,"poll":)"<<x.poll<<R"(,"land":)"<<x.land<<R"(,"tariff":)"<<x.tariff
+       <<R"(,"dividends":)"<<x.dividends<<R"(,"civil":)"<<x.civil<<R"(,"army":)"<<x.army
+       <<R"(,"welfare":)"<<x.welfare<<R"(,"procurement":)"<<x.procurement<<R"(,"construction_paid":)"<<x.construction_paid
+       <<R"(,"interest":)"<<x.interest<<R"(,"subsidies":)"<<x.subsidies<<R"(,"raised":)"<<x.raised
+       <<R"(,"redeemed":)"<<x.redeemed<<R"(,"unfunded":)"<<x.unfunded<<'}';
+    auto project=[&](const char* name,const ag::Project& p){
+        out<<','<<json_string(name)<<R"(:{"region":)"<<json_string(ag::regions[p.region])
+           <<R"(,"company":)"<<json_string(ag::firm_names[p.firm])
+           <<R"(,"kind":)"<<json_string(p.site<0?"none":p.site==ag::railway?"railway":p.site==ag::road?"road":
+              p.site==ag::shipping?"shipping":p.site==ag::port?"port":ag::names.at(p.site))
+           <<R"(,"work":)"<<p.progress<<R"(,"total":)"<<ag::work_required<<'}';
+    };
+    project("investment",n.investment);project("public",n.public_work);
+    auto route=[&](const char* name,const ag::Route& t){
+        out<<','<<json_string(name)<<R"(:{"distance":)"<<t.distance
+       <<R"(,"capacity":)"<<t.capacity<<R"(,"wanted":)"<<t.wanted<<R"(,"used":)"<<t.used
+       <<R"(,"freight":)"<<t.freight<<R"(,"cut":)"<<t.cut<<'}';
+    };
+    route("inland",n.inland);route("sea",n.sea);
+    const auto quotes=[&](const auto& market) {
+        out<<R"(,"market":{)";
+        for(int i=0;i<ag::goods;++i){
+            if(i)out<<',';
+            const auto& q=market[i];
+            out<<json_string(ag::labels[i])<<R"(:{"base":)"<<ag::base[i]
+       <<R"(,"price":)"<<q.price<<R"(,"buy":)"<<q.buy<<R"(,"sell":)"<<q.sell
+       <<R"(,"taken":)"<<q.taken<<R"(,"sold":)"<<q.sold<<R"(,"fill":)"<<q.fill
+       <<R"(,"imports":)"<<q.imports<<R"(,"exports":)"<<q.exports<<'}';
+        }
+        out<<'}';
+    };
+    quotes(n.market);
+    out<<R"(,"firms":{)";
+    for(int i=0;i<ag::companies;++i){
+        if(i)out<<',';
+        const auto& f=n.firms[i];
+        out<<json_string(ag::firm_names[i])<<R"(:{"active":)"<<(f.active?"true":"false")
+           <<R"(,"parent":)"<<json_string(f.parent<0?"":ag::firm_names[f.parent])
+       <<R"(,"generation":)"<<f.generation<<R"(,"public_pct":)"<<f.public_pct<<R"(,"parent_pct":)"<<f.parent_pct
+       <<R"(,"worker_pct":)"<<f.worker_pct<<R"(,"cash":)"<<f.cash<<R"(,"debt":)"<<f.debt
+       <<R"(,"revenue":)"<<f.revenue<<R"(,"cost":)"<<f.cost<<R"(,"profit":)"<<f.profit
+       <<R"(,"interest":)"<<f.interest<<R"(,"dividend":)"<<f.dividend<<R"(,"distress":)"<<f.distress
+       <<R"(,"limit":)"<<f.limit
+           <<R"(,"shares":{)";
+        for(int g=0;g<ag::goods;++g){
+            if(g)out<<',';
+            out<<json_string(ag::labels[g])<<':'<<n.concentration(i,g);
+        }
+        out<<"}}";
+    }
+    out<<R"(},"regions":{)";
+    for(int k=0;k<2;++k){
+        if(k)out<<',';
+        const auto& r=n.states[k];
+        out<<json_string(ag::regions[k])<<R"(:{"population":)"<<n.population(b,k)
+           <<R"(,"unemployed":)"<<n.jobless(b,k)<<R"(,"used":)"<<r.used()
+       <<R"(,"arable":)"<<r.arable<<R"(,"timber":)"<<r.timber<<R"(,"iron":)"<<r.iron
+       <<R"(,"petroleum":)"<<r.petroleum<<R"(,"fishing":)"<<r.fishing<<R"(,"survey":)"<<r.survey
+       <<R"(,"rail":)"<<r.rail<<R"(,"roads":)"<<r.roads<<R"(,"ports":)"<<r.ports
+       <<R"(,"ships":)"<<r.ships<<R"(,"access":)"<<r.access<<R"(,"collection":)"<<r.collection
+       <<R"(,"civil":)"<<r.civil<<R"(,"education":)"<<r.education<<R"(,"health":)"<<r.health
+       <<R"(,"relief":)"<<r.relief<<R"(,"vacant":)"<<r.vacant<<R"(,"attraction":)"<<r.attraction;
+        quotes(r.market);
+        out<<R"(,"groups":{)";
+        for(int i=0;i<ag::groups;++i){
+            const auto& p=r.pop[i];
+            const auto& row=b.slice(p.id);
+            const auto& dem=b.demographic(row.key.demographic);
+            const auto& ed=b.education(b.economic(row.key.economic).education);
+            if(i)out<<',';
+            out<<json_string(ag::names[i])<<R"(:{"count":)"<<row.count<<R"(,"jobs":)"<<b.employed(p.id)
+               <<R"(,"culture":)"<<json_string(dem.culture)<<R"(,"religion":)"<<json_string(dem.religion)
+               <<R"(,"occupation":)"<<json_string(ag::professions[i])
+               <<R"(,"literacy":)"<<static_cast<int>(ed.literacy)
+               <<R"(,"skill":)"<<static_cast<int>(ed.occupational_skill)
+       <<R"(,"standard":)"<<p.standard<<R"(,"cash":)"<<p.cash<<R"(,"income":)"<<p.income
+       <<R"(,"spent":)"<<p.spent<<R"(,"needs":)"<<p.needs;
+            if(i<=ag::subsistence){
+                const auto& s=r.sites[i];
+                out<<R"(,"owner":)"<<json_string(ag::firm_names[s.owner])
+       <<R"(,"levels":)"<<s.levels<<R"(,"wage":)"<<s.wage<<R"(,"revenue":)"<<s.revenue
+       <<R"(,"cost":)"<<s.cost<<R"(,"advanced":)"<<s.advanced<<R"(,"efficiency":)"<<s.efficiency
+       <<R"(,"produced":)"<<s.produced;
+            }
+            out<<'}';
+        }
+        out<<"}}";
+    }
+    out<<"}}}";
 }
 void economy_status(std::ostringstream& out,const daily::World& w) {
     const auto& d=w.engine().base().core();
@@ -2198,6 +2348,10 @@ std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
        <<",\"commit\":"<<engine.commit_id();
     fiscal_status(out,fiscal,engine.commerce());
     politics_status(out,world,tag);
+    if(national_world(world)){
+        national_status(out,core);
+        return out.str();
+    }
     if(economy_world(world)) {
         economy_status(out,world);
         return out.str();
@@ -2698,20 +2852,67 @@ void run_panel() {
                 const auto law=legislative_trial(choice);
                 const bool expansion=choice=="EXPANSION-A";
                 const bool staples=choice=="STAPLES-A";
-                const bool industrial=choice=="ECONOMY-A";
+                const bool detailed=choice=="DETAILED-A";
+                const bool industrial=choice=="ECONOMY-A"||detailed;
                 const auto tag=industrial||law||expansion||staples?std::string_view("A"):budget?choice.substr(7):choice;
                 if((tag!="A"&&tag!="B"&&tag!=country)||(command=="new"&&!path.empty()))
-                    throw std::invalid_argument("select A, B, TUT, BUDGET-A, BUDGET-B, LAW-A, EDU-A, CAMPAIGN-A, SUPPLY-A, EXPANSION-A, STAPLES-A, ECONOMY-A or STEEL-A");
+                    throw std::invalid_argument("select A, B, TUT, BUDGET-A, BUDGET-B, LAW-A, EDU-A, CAMPAIGN-A, SUPPLY-A, EXPANSION-A, STAPLES-A, ECONOMY-A, DETAILED-A or STEEL-A");
                 const auto resume=command=="load"?std::optional{checkpoint_path_utf8(path)}:std::nullopt;
                 const bool industry=tag==country;
-                auto next=industrial?open_economy(resume):staples?open_staples(resume):expansion?open_expansion(resume):law?open_law(resume,*law):industry?open_industry(resume):
+                auto next=industrial?open_economy(resume,detailed):staples?open_staples(resume):expansion?open_expansion(resume):law?open_law(resume,*law):industry?open_industry(resume):
                     open_trial(std::string(tag),resume,budget);
-                auto policy=industrial?economy::policies():staples?staples_policies():expansion?expansion_policies():law?law_policies(next,*law):industry?tutorial_policies(true):
+                auto policy=national_world(next)?p0::Policies{}:industrial?economy::policies():staples?staples_policies():expansion?expansion_policies():law?law_policies(next,*law):industry?tutorial_policies(true):
                     trial_policies(next,std::string(tag),budget);
                 auto replacement=std::make_unique<Session>(Session{std::string(tag),
                     p0::DailyGame(std::move(next),std::move(policy))});
                 last_status=panel_status(replacement->game,replacement->tag);
                 session=std::move(replacement);
+            } else if(session&&national_world(session->game.world())&&command!="step"&&command!="save"&&
+                      command!="minister"&&command!="confirm-cabinet"&&command!="form-ministry"&&command!="merge-ministry"){
+                phasegh::World::Plan order;
+                const auto actor=session->game.world().engine().base().core().core().executive_head("A");
+                if(command=="consumption-tax"){
+                    const auto [action,key]=panel_token(arg);
+                    if(action!="add"&&action!="remove")throw std::invalid_argument("invalid consumption tax order");
+                    const auto today=session->game.world().day_index();
+                    order[9].push_back([actor,good=std::string(key),add=action=="add",today](phasegh::Stage& s){
+                        s.phase_c().set_executive_consumption_tax("A",actor,good,add,today);
+                    });
+                }else if(command=="tax-level"){
+                    const auto level=phasec::parse_wage_tax_level(arg);
+                    if(!level)throw std::invalid_argument("invalid tax level");
+                    order[9].push_back([actor,level](phasegh::Stage& s){
+                        s.phase_c().set_executive_wage_tax_level("A",actor,*level);
+                    });
+                }else if(command=="government-wages"){
+                    const auto level=phasec::parse_government_wage_level(arg);
+                    if(!level)throw std::invalid_argument("invalid wage level");
+                    order[9].push_back([actor,level](phasegh::Stage& s){
+                        s.phase_c().set_executive_government_wage_level("A",actor,*level);
+                    });
+                }else{
+                    int value=-1,region=0;
+                    if(command=="priority"||command=="focus"){
+                        const auto [site,where]=panel_token(arg);
+                        if(where=="PORT")region=1;
+                        else if(!where.empty()&&where!="VALLEY")throw std::invalid_argument("unknown state");
+                        if(site=="railway")value=aggregate::railway;
+                        else if(site=="road")value=aggregate::road;
+                        else if(site=="port")value=aggregate::port;
+                        else if(site=="shipping")value=aggregate::shipping;
+                        else if(site!="none"){
+                            const auto& sites=aggregate::names;
+                            auto it=std::find(sites.begin(),sites.end(),site);
+                            if(it==sites.end())throw std::invalid_argument("unknown priority");
+                            value=static_cast<int>(it-sites.begin());
+                        }
+                    }else value=command_number(arg,0,500);
+                    order[9].push_back([actor,cmd=std::string(command),value,region](phasegh::Stage& s){
+                        s.phase_c().economic_order(actor,cmd,value,region);
+                    });
+                }
+                advance_panel_day(session->game,std::move(order));
+                last_status=panel_status(session->game,session->tag);
             } else if(command=="minister"||command=="confirm-cabinet"||command=="form-ministry"||command=="merge-ministry") {
                 if(!session)throw std::invalid_argument("start or load a trial first");
                 const auto tag=session->tag;

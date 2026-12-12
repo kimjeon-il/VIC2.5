@@ -16,20 +16,22 @@ inline void Stage::national_cycle(bool population_only) {
     rules.wage_tax=c.income_tax_ppm("A");
     rules.dividend_tax=phasec::canonical_dividend_tax_ppm(taxation,level);
     rules.goods_tax=phasec::canonical_consumption_tax_ppm(taxation,level);
-    rules.capitation=taxation=="per_capita_based_taxation";
-    rules.land_tax=taxation=="land_based_taxation";
+    for(const auto& [key,item]:c.p1_consumption_tax_choices("A"))if(item.active)
+        for(int g=0;g<aggregate::goods;++g)if(key==aggregate::labels[g])rules.taxable[g]=true;
+    const auto rate=aggregate::policy::head_tax.at(static_cast<std::size_t>(level));
+    rules.capitation=taxation=="per_capita_based_taxation"?rate:0;
+    rules.land_tax=taxation=="land_based_taxation"?rate:rules.capitation/2;
     rules.civil_wage=32+phasec::government_wage_modifier_ppm[
         static_cast<std::size_t>(c.country_government_wage_level("A"))]*32/1'000'000;
-    rules.homestead=law("land_reform")=="homesteading";
+    rules.homestead=law("land_reform")=="homesteading"||law("land_reform")=="peasant_proprietorship";
     rules.serfdom=law("land_reform")=="serfdom";
-    rules.private_share=system=="command_economy"?0:system=="laissez_faire"?85:
-        system=="traditionalism"?50:70;
+    rules.private_share=aggregate::policy::private_allocation(system);
     rules.welfare=welfare=="old_age_pension"?1:welfare=="poor_laws"?2:welfare=="wage_subsidies"?3:0;
     rules.participation=law("rights_of_women")=="womens_suffrage"?51:
-        law("rights_of_women")=="legal_guardianship"?39:45;
+        law("rights_of_women")=="no_womens_rights"?39:law("rights_of_women")=="women_in_the_workplace"?49:45;
     rules.minimum_wage=law("labor_rights")=="worker_protections"?29:19;
     rules.trade_rate=law("trade_policy")=="free_trade"?0:n.duty;
-    rules.closed=law("trade_policy")=="isolationism";
+    rules.closed=law("trade_policy")=="isolationism"||law("trade_policy")=="sakoku";
     const auto admin=c.p1_bureaucracy("A");
     rules.waste=admin.tax_waste_ppm;
     rules.construction_bonus=admin.construction_bonus_ppm;
