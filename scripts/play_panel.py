@@ -56,6 +56,7 @@ class PlayPanel:
     EXPANSION = "A 민간 증설 시범판"
     SUPPLY = "A 공급망 복구 시범판"
     STAPLES = "A 가계 소비 시범판"
+    ECONOMY = "A 산업·가계·재정"
     STEEL = "A 철강·건설 시범판"
     HISTORY = "역사 지리 미리보기"
     TAX_LEVELS = {"매우 낮음": "very_low", "낮음": "low", "보통": "medium",
@@ -82,6 +83,8 @@ class PlayPanel:
             return "EDU-A"
         if choice == cls.CAMPAIGN:
             return "CAMPAIGN-A"
+        if choice == cls.ECONOMY:
+            return "ECONOMY-A"
         if choice == cls.STAPLES:
             return "STAPLES-A"
         if choice == cls.STEEL:
@@ -127,7 +130,7 @@ class PlayPanel:
         setup.grid(row=2, sticky="ew")
         ttk.Label(setup, text="시작·불러올 국가/시나리오:").grid(row=0, column=0, padx=(0, 6))
         choices = ("A", "B", self.FACTORY, *self.BUDGETS, self.LEGISLATURE,
-                   self.EDUCATION, self.CAMPAIGN, self.EXPANSION, self.SUPPLY, self.STAPLES, self.STEEL, self.HISTORY)
+                   self.EDUCATION, self.CAMPAIGN, self.EXPANSION, self.SUPPLY, self.STAPLES, self.ECONOMY, self.STEEL, self.HISTORY)
         self.selector = ttk.Combobox(setup, textvariable=self.country, values=choices,
                                      width=16, state="readonly")
         self.selector.grid(row=0, column=1, padx=(0, 8))
@@ -262,7 +265,8 @@ class PlayPanel:
         factory = self._industry(self.current)
         legislature = self._legislature(self.current)
         campaign = self._campaign(self.current)
-        direct_actions = not (history or factory or legislature or campaign or self._expansion(self.current)
+        economy = self._economy(self.current)
+        direct_actions = not (economy or history or factory or legislature or campaign or self._expansion(self.current)
                               or self._staples(self.current))
         can_campaign_act = self._campaign_can_act(self.current)
         pact = self.current.get("ore_trade_pact") if can_campaign_act else None
@@ -290,7 +294,7 @@ class PlayPanel:
             else:
                 widget.grid_remove()
         history_tax = history and "income_tax_ppm" in self.current
-        direct_tax = (ready and self.current and (direct_actions or history_tax)
+        direct_tax = (ready and self.current and (direct_actions or economy or history_tax)
                       and self.current["pending_income_tax_ppm"] is None)
         level_mode = bool(history_tax and self.current.get("taxation_law"))
         self.tax_label.configure(text="임금세 단계:" if level_mode else "소득세율(%):")
@@ -305,7 +309,7 @@ class PlayPanel:
             can_edit = (campaign_tax and ready and (campaign_party or widget is not self.tax_button)
                         if campaign else direct_tax)
             widget.state(["!disabled"] if can_edit else ["disabled"])
-            if (direct_actions or can_campaign_act or history_tax) and not (
+            if (direct_actions or economy or can_campaign_act or history_tax) and not (
                     level_mode and widget is self.tax_entry):
                 widget.grid()
             else:
@@ -420,6 +424,8 @@ class PlayPanel:
                                 choice = self.STEEL
                             else:
                                 choice = self.SUPPLY if self.current.get("supply_recovery") else self.CAMPAIGN
+                        elif self._economy(self.current):
+                            choice = self.ECONOMY
                         elif self._staples(self.current):
                             choice = self.STAPLES
                         elif self._expansion(self.current):
@@ -483,6 +489,10 @@ class PlayPanel:
     @staticmethod
     def _expansion(status):
         return bool(status and status.get("scenario") == "expansion-v1")
+
+    @staticmethod
+    def _economy(status):
+        return bool(status and status.get("scenario") == "industrial-economy-v1")
 
     @staticmethod
     def _staples(status):
@@ -696,6 +706,7 @@ class PlayPanel:
         factory = self._industry(status)
         expansion = self._expansion(status)
         staples = self._staples(status)
+        economy = self._economy(status)
         campaign = self._campaign(status)
         recovery = status.get("supply_recovery") if campaign else None
         steel = status.get("steel_chain") if campaign else None
@@ -706,6 +717,8 @@ class PlayPanel:
             perspective += " · 공급망 복구 시범판" if recovery else " · 공동 캠페인"
         elif expansion:
             perspective += " · 민간 증설 시범판"
+        elif economy:
+            perspective += " · 산업·가계·재정"
         elif staples:
             perspective += " · 가계 소비 시범판"
         elif self._budget(status):
@@ -768,6 +781,40 @@ class PlayPanel:
                          "실제 국고 지급액을 보여줍니다.\n"
                          "일정 금액은 국고에 남겨 둡니다.")
             titles = ("재정", "생산 조건", "공장 재고·생산", "공공사업 지급")
+        elif economy:
+            data = status["economy"]
+            budget += (f"\n국채 원금 {data['bond']} · 미지급 이자 {data['arrears']}"
+                       f"\n오늘 상환 예정 {data['due']} · 공공 지출 누계 {data['public_paid']}")
+            rate = status["income_tax_ppm"]
+            pending = status["pending_income_tax_ppm"]
+            self.tax.set(self._percent(rate if pending is None else pending))
+            law = {"interventionism": "개입주의", "industry_banned": "산업 금지",
+                   "extraction_economy": "자원 수탈 경제"}.get(data["law"], data["law"])
+            policy = (f"{law} · 소득세 {self._percent(rate)}%\n"
+                      "세율을 올리면 실수령 임금이 줄어듭니다.\n"
+                      "실제 세수는 고용과 임금 지급에 따라 달라집니다.")
+            if pending is not None:
+                policy += f"\n{status['pending_income_tax_date']}부터 {self._percent(pending)}% 시행"
+            names = {"steel": "철강", "tools": "공구", "clothes": "의류",
+                     "groceries": "식품", "furniture": "가구"}
+            methods = {"crucible": "도가니", "converter": "전로", "wooden": "목제",
+                       "machined": "기계 가공", "loom": "직기", "power_loom": "동력 직기",
+                       "bakery": "제빵", "leavened": "팽창제", "fittings": "가구 조립",
+                       "": "가동 전"}
+            market = "\n".join(
+                f"{names[good]} · {methods.get(row['method'], row['method'])} · "
+                f"{row['batches']}회 · 재고 {row['stock']} · 단가 {row['price']}"
+                for good, row in data["lines"].items())
+            living = data["living_bp"]
+            score = "첫 주 집계 중" if living is None else f"{living / 100:.2f} (기준 100)"
+            diplomacy = (f"취업 {data['employed']}명 · 실업 {data['unemployed']}명\n"
+                         f"생활수준 {score}\n"
+                         f"추가 소비 가능 {data['upgraded']}명 / 집계 {data['observed']}명\n"
+                         "식품·의류·연료를 충족한 뒤 가구를 구매합니다.")
+            overdue = sum(row["wage_debt"] for row in data["lines"].values())
+            if overdue:
+                diplomacy += f"\n공장 체불 임금 {overdue}"
+            titles = ("재정과 국채", "소득세와 가계", "마지막 공정과 누적 생산", "고용과 주간 생활수준")
         elif staples:
             basket = status["household_staples"]
             policy = ("식량과 의류 우선\n"
@@ -925,7 +972,7 @@ class PlayPanel:
         self.policy.set(policy)
         self.market.set(market)
         self.diplomacy.set(diplomacy or "현재 분쟁 없음.")
-        if not (factory or expansion or staples or self._legislature(status) or self._campaign(status)):
+        if not (factory or expansion or staples or economy or self._legislature(status) or self._campaign(status)):
             self.tariff.set(self._percent(status["tariff_ppm"]))
             self.tax.set(self._percent(status["income_tax_ppm"] if pending_tax is None else pending_tax))
         self.current = status
@@ -949,7 +996,7 @@ class PlayPanel:
 
     def set_tariff(self):
         if (not self.current or self._industry(self.current) or self._legislature(self.current)
-                or self._expansion(self.current) or self._staples(self.current)):
+                or self._expansion(self.current) or self._staples(self.current) or self._economy(self.current)):
             return
         if self._history(self.current) and "grain_trade" not in self.current:
             return

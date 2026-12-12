@@ -266,6 +266,19 @@ def main():
             require(len(replies) == len(commands), f"unexpected panel replies: {replies}")
             return replies
 
+        integrated = d / "통합 경제.sav"
+        year = panel("new ECONOMY-A", "income-tax 15", "step 13", f"save {integrated}",
+                     "step 20", "tariff 5", "quit")
+        require(all(r["ok"] for r in year[:5]) and not year[5]["ok"], str(year))
+        early, late = year[2]["status"], year[4]["status"]
+        require(early["economy"]["living_bp"] is not None and early["economy"]["bond"] == 3650
+                and early["income_tax_ppm"] == 100000 and early["pending_income_tax_ppm"] == 150000,
+                str(early))
+        require(late["income_tax_ppm"] == 150000 and
+                all(r["batches"] > 0 for r in late["economy"]["lines"].values()), str(late))
+        replay = panel(f"load STAPLES-A {integrated}", f"load ECONOMY-A {integrated}", "step 20", "quit")
+        require(not replay[0]["ok"] and replay[1]["status"] == early and replay[2]["status"] == late,
+                str(replay))
         # Private investment relies on earned sales, not free construction,
         # and the grown facility must pay a previously idle worker.
         private_work = d / "private paid work.sav"

@@ -1,5 +1,6 @@
 #include "vic25/daily_snapshot.hpp"
 #include "vic25/history_play.hpp"
+#include "vic25/economy_campaign.hpp"
 #include "vic25/p0_daily.hpp"
 #include "vic25/play_conflict_status.hpp"
 #include <array>
@@ -857,6 +858,73 @@ void expansion_status(std::ostringstream& out,const daily::World& world) {
 
 // The two markets deliberately do not share goods, payroll or transport.
 // Only household contract pay differs; both use the same native basket.
+bool economy_world(const daily::World& w) {
+    return w.migration_origin()==economy::origin;
+}
+daily::World open_economy(const std::optional<fs::path>& resume) {
+    auto w=resume?load_panel_checkpoint(*resume):economy::start();
+    const auto& base=w.engine().base();
+    const auto& c=base.core().core();
+    if(!economy_world(w)||base.spatial().dataset_hash!=economy::origin||
+       !c.has_country_treasury("A")||!c.has_actor("SAVINGS")||!c.has_actor("CIVIL"))
+        throw std::invalid_argument("expected integrated economy checkpoint");
+    for(const auto* site:economy::outputs)
+        if(!c.facilities().contains(site)||!c.has_market(economy::district,site))
+            throw std::invalid_argument("missing industrial market or site");
+    return w;
+}
+void economy_status(std::ostringstream& out,const daily::World& w) {
+    const auto& d=w.engine().base().core();
+    const auto& c=d.core();
+    const auto& ds=d.state();
+    const auto pending=c.pending_country_tax("A");
+    phaseb::People unemployed=0,employed=0,observed=0,improved=0;
+    std::int64_t welfare=0;
+    for(const auto& [id,slice]:c.people().slices()) {
+        employed=phaseb::add_checked(employed,c.people().employed(id));
+        unemployed=phaseb::add_checked(unemployed,c.people().unemployed_in_slice(id));
+        const auto it=c.living_conditions().find(slice.key.household);
+        if(it==c.living_conditions().end()||it->second.realized_bp<0)continue;
+        observed=phaseb::add_checked(observed,slice.count);
+        if(it->second.grade>0)improved=phaseb::add_checked(improved,slice.count);
+        welfare=phaseb::add_checked(welfare,phaseb::mul_checked(slice.count,it->second.realized_bp));
+    }
+    out<<R"(,"scenario":)"<<json_string(economy::scenario)
+       <<R"(,"income_tax_ppm":)"<<c.income_tax_ppm("A")
+       <<R"(,"pending_income_tax_ppm":)"<<(pending?std::to_string(pending->second):"null")
+       <<R"(,"pending_income_tax_date":)"<<(pending?json_string(month_opening(pending->first)):"null")
+       <<R"(,"economy":{"employed":)"<<employed<<R"(,"unemployed":)"<<unemployed
+       <<R"(,"observed":)"<<observed<<R"(,"upgraded":)"<<improved
+       <<R"(,"living_bp":)"<<(observed?std::to_string(welfare/observed):"null")
+       <<R"(,"due":)"<<c.sovereign_service_due("A",w.day_index())
+       <<R"(,"arrears":)"<<c.country_fiscal("A").unpaid_coupons
+       <<R"(,"bond":)"<<c.sovereign_bond_principal("A")
+       <<R"(,"public_paid":)"<<c.cash("CIVIL")
+       <<R"(,"law":)"<<json_string(c.p2_selected_law("A","economic_system").value_or(""))
+       <<R"(,"lines":{)";
+    std::map<std::string,Quantity> lots;
+    std::map<std::string,std::string> latest;
+    for(const auto& run:ds.actual_production_runs) {
+        const auto& recipe=ds.recipes.at(run.recipe);
+        lots[recipe.site]=phaseb::add_checked(lots[recipe.site],run.batches);
+        const auto* m=phased::production_method(recipe);
+        latest[recipe.site]=m?m->key:recipe.id;
+    }
+    bool first=true;
+    for(const auto* site:economy::outputs) {
+        const auto& f=c.facility(site);
+        const auto& quote=c.market(f.region,site);
+        if(!first)out<<',';
+        first=false;
+        out<<json_string(site)<<R"(:{"batches":)"<<lots[site]
+           <<R"(,"method":)"<<json_string(latest[site])
+           <<R"(,"stock":)"<<c.stock(f.owner,f.region,site)
+           <<R"(,"price":)"<<quote.price<<R"(,"unmet":)"<<quote.unmet
+           <<R"(,"wage_debt":)"<<c.outstanding_worker_wages(f.owner)<<'}';
+    }
+    out<<"}}}";
+}
+
 constexpr auto staples_origin="panel:staples-v1:A";
 constexpr auto staples_scenario="staples-v1";
 constexpr auto staples_household_class="budget-comparison-household";
@@ -1996,6 +2064,10 @@ std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
        <<'-'<<std::setw(2)<<date.day<<"\""
        <<",\"commit\":"<<engine.commit_id();
     fiscal_status(out,fiscal,engine.commerce());
+    if(economy_world(world)) {
+        economy_status(out,world);
+        return out.str();
+    }
     if(is_staples_world(world)) {
         staples_status(out,world);
         return out.str();
@@ -2487,14 +2559,15 @@ void run_panel() {
                 const auto law=legislative_trial(choice);
                 const bool expansion=choice=="EXPANSION-A";
                 const bool staples=choice=="STAPLES-A";
-                const auto tag=law||expansion||staples?std::string_view("A"):budget?choice.substr(7):choice;
+                const bool industrial=choice=="ECONOMY-A";
+                const auto tag=industrial||law||expansion||staples?std::string_view("A"):budget?choice.substr(7):choice;
                 if((tag!="A"&&tag!="B"&&tag!=country)||(command=="new"&&!path.empty()))
-                    throw std::invalid_argument("select A, B, TUT, BUDGET-A, BUDGET-B, LAW-A, EDU-A, CAMPAIGN-A, SUPPLY-A, EXPANSION-A, STAPLES-A or STEEL-A");
+                    throw std::invalid_argument("select A, B, TUT, BUDGET-A, BUDGET-B, LAW-A, EDU-A, CAMPAIGN-A, SUPPLY-A, EXPANSION-A, STAPLES-A, ECONOMY-A or STEEL-A");
                 const auto resume=command=="load"?std::optional{checkpoint_path_utf8(path)}:std::nullopt;
                 const bool industry=tag==country;
-                auto next=staples?open_staples(resume):expansion?open_expansion(resume):law?open_law(resume,*law):industry?open_industry(resume):
+                auto next=industrial?open_economy(resume):staples?open_staples(resume):expansion?open_expansion(resume):law?open_law(resume,*law):industry?open_industry(resume):
                     open_trial(std::string(tag),resume,budget);
-                auto policy=staples?staples_policies():expansion?expansion_policies():law?law_policies(next,*law):industry?tutorial_policies(true):
+                auto policy=industrial?economy::policies():staples?staples_policies():expansion?expansion_policies():law?law_policies(next,*law):industry?tutorial_policies(true):
                     trial_policies(next,std::string(tag),budget);
                 auto replacement=std::make_unique<Session>(Session{std::string(tag),
                     p0::DailyGame(std::move(next),std::move(policy))});
@@ -2515,6 +2588,8 @@ void run_panel() {
                 last_status=panel_status(session->game,session->tag);
             } else if(command=="step"||command=="tariff"||command=="income-tax"||command=="spending-cap"||command=="public-build"||command=="public-build-budget"||command=="save") {
                 if(!session)throw std::invalid_argument("start or load a trial first");
+                if(economy_world(session->game.world())&&command!="step"&&command!="save"&&command!="income-tax")
+                    throw std::invalid_argument("integrated economy supports income-tax, step and save");
                 if(is_staples_world(session->game.world())&&command!="step"&&command!="save")
                     throw std::invalid_argument("the staple household trial runs autonomously; use step or save");
                 if(is_expansion_world(session->game.world())&&command!="step"&&command!="save")

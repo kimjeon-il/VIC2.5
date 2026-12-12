@@ -27,6 +27,7 @@ def run(exe):
     assert play_panel.PlayPanel._protocol_tag("A 공동 캠페인") == "CAMPAIGN-A"
     assert play_panel.PlayPanel._protocol_tag("A 민간 증설 시범판") == "EXPANSION-A"
     assert play_panel.PlayPanel._protocol_tag("A 공급망 복구 시범판") == "SUPPLY-A"
+    assert play_panel.PlayPanel._protocol_tag("A 산업·가계·재정") == "ECONOMY-A"
     assert play_panel.PlayPanel._protocol_tag("A 가계 소비 시범판") == "STAPLES-A"
     assert play_panel.PlayPanel._protocol_tag("A 철강·건설 시범판") == "STEEL-A"
     root = tk.Tk()
@@ -140,6 +141,7 @@ def run(exe):
             run_shared_ore_pact(root, panel, Path(directory) / "광석 협정 비준 대기.vic25")
             run_private_expansion(root, panel, Path(directory) / "민간 증설.vic25")
             run_supply_recovery(root, panel, Path(directory) / "공급망 복구.vic25")
+            run_industrial_economy(root, panel)
             run_household_staples(root, panel, Path(directory) / "가계 소비.vic25")
             run_steel_construction(root, panel, Path(directory) / "철강 조달.vic25")
     finally:
@@ -749,6 +751,21 @@ def run_supply_recovery(root, panel, save):
     assert after_cut["supply_recovery"]["road_in_transit_ore"] == 2
     assert after_cut["paid_duty"] == 10 and "누적 관세 징수: 10" in panel.market.get()
     assert after_cut["supply_recovery"]["iron_batches"] == blocked["supply_recovery"]["iron_batches"]
+
+
+def run_industrial_economy(root, panel):
+    panel.selector.current(panel.selector.cget("values").index("A 산업·가계·재정"))
+    panel.new_button.invoke()
+    wait(root, panel)
+    assert panel.current["scenario"] == "industrial-economy-v1", panel.notice.get()
+    assert "첫 주 집계 중" in panel.diplomacy.get()
+    assert panel.tax_button.winfo_ismapped() and not panel.tariff_button.winfo_ismapped()
+    panel.tax.set("15")
+    panel.tax_button.invoke()
+    wait(root, panel)
+    assert "2000-02-01" in panel.policy.get(), panel.notice.get()
+    assert "국채 원금 3650" in panel.budget.get()
+    assert "철강" in panel.market.get() and panel.tax_button.instate(["disabled"])
 
 
 def run_household_staples(root, panel, save):
