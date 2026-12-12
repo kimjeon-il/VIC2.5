@@ -98,7 +98,7 @@ inline bool qualified(const phaseb::Education& ed,int i,int grade){
 }
 inline Q pay_rate(const Building& s,int i,int role,const phasec::P2SocialRights& rights,Q minimum){
     if(i==subsistence||i==construction)return s.wage;
-    // The posted manufacturing wage describes the average full crew.
+    // The posted manufacturing wage is the base for each occupational premium.
     const Q premium=factory(i)?(role==2?140:role==1?115:100):100;
     return std::max<Q>(i<construction||i==trade?std::max<Q>(1,minimum):1,(s.wage*premium*rights.wage_ppm+50'000'000)/100'000'000);
 }

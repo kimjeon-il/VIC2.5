@@ -18,6 +18,14 @@ inline void check_history(const ag::Nation& n,const phaseb::World& b,bool legacy
               decoded.observations==(version>=3?n.observations:0),"incompatible economic history");
         if(version>=3&&n.observations)check(decoded.average_added()==n.average_added()&&
               decoded.recent().consumption==n.recent().consumption,"trend snapshot");
+        if(legacy){
+            auto people=b;
+            ag::Rules laws; laws.civil_wage=32;laws.minimum_wage=15;
+            ag::day(decoded,people,laws,100'000);
+            const auto& flow=decoded.flow;
+            decoded.validate(people,n.money()+flow.expenses()-flow.receipts()-flow.raised+flow.redeemed);
+            check(people.population()==b.population()&&decoded.days==n.days+1,"legacy population did not resume");
+        }
     }
 }
 inline void check_recovery(const daily::World& fixture){

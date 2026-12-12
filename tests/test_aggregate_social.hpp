@@ -87,7 +87,8 @@ inline void vacancies(){
         hired.at(p.role)+=job->count;
         bill+=job->count*job->wage_per_month/30;
     }
-    ag::check(hired[0]&&hired[1]&&hired[2]&&ag::payroll(r,f.b,ag::mill)==bill,
+    ag::check(hired[0]&&hired[1]&&hired[2]&&ag::payroll(r,f.b,ag::mill)==bill&&
+              ag::crew_cost(mill,ag::mill,true,capacity)==bill,
               "automated crew lacks grades or payroll");
     rights.government=true;
     ag::labor(f.n,f.b,0,f.law);
@@ -104,6 +105,21 @@ inline void vacancies(){
     for(const auto& p:r.pop)if(p.id&&p.site==ag::mill)paid+=p.income;
     ag::check(f.n.flow.wages_tax>0&&paid+f.n.flow.wages_tax==bill&&
               f.n.money()+f.n.flow.wages_tax==funded,"mixed payroll lost wages or taxed twice");
+}
+
+inline void household_demand(){
+    auto demand=[](bool split){
+        Fixture f;
+        f.seed(0,ag::seekers,split?5:10,false);
+        if(split)f.seed(0,ag::seekers,5,true);
+        ag::Book book;
+        ag::consume(f.n,f.b,book,0,f.law);
+        Q units=0;
+        for(auto& q:f.n.states[0].market)units+=q.buy;
+        return units;
+    };
+    ag::check(demand(true)==demand(false)&&demand(false)>0,
+              "splitting one community changed total household demand");
 }
 
 inline void subsistence_jobs(){
@@ -209,6 +225,7 @@ inline void migration(){
 
 static void check_aggregate_society(){
     society_test::vacancies();
+    society_test::household_demand();
     society_test::subsistence_jobs();
     society_test::identities();
     society_test::schooling();

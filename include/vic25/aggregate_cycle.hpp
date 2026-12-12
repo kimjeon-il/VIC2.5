@@ -41,12 +41,21 @@ inline Q output_at(int i,bool advanced,Q workers) {
     const Q volume=recipes.at(i).volume*workers/jobs_per_level(i,advanced);
     return advanced?pct(volume,135):volume;
 }
+// Forecast each grade at the posted rate. Individual legal modifiers
+// apply once the actual members of the crew are known.
+inline Q crew_cost(Building site,int i,bool advanced,Q crew){
+    site.advanced=advanced;
+    Q pay=0;
+    for(int role=0;role<grade_count(i);++role)
+        pay+=job_target(i,advanced,role,crew)*pay_rate(site,i,role,{},1);
+    return pay;
+}
 inline Q returns(const Region& r,int i,bool advanced) {
     const auto staff=jobs_per_level(i,advanced);
     const auto& m=r.market[recipes.at(i).product];
     Q sales=output_at(i,advanced,staff)*m.price;
     if(m.sell)sales=pct(sales,std::min<Q>(100,15+ratio(m.sold,m.sell)));
-    return sales-r.sites[i].wage*staff-cost(r,input_orders(i,advanced,staff));
+    return sales-crew_cost(r.sites[i],i,advanced,staff)-cost(r,input_orders(i,advanced,staff));
 }
 inline bool best_method(const Region& r,int i,const Rules& law) {
     return law.mechanized&&i!=generator&&r.market[power].fill>60&&
@@ -122,7 +131,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 if(additional*4<volume)continue;
                 if(!idle&&s.levels&&n.jobs(b,k,i)*2<job_capacity(i,s))continue;
                 const Q crew=(staff*additional+volume-1)/volume;
-                operating=crew*s.wage+cost(r,input_orders(i,method,crew));
+                operating=crew_cost(s,i,method,crew)+cost(r,input_orders(i,method,crew));
                 const Q expected=h.sold?(q.price+h.revenue/h.sold)/2:q.price;
                 // Orders are local and the quote already includes transport.
                 // Applying inland access again would block a local restart.
@@ -192,7 +201,7 @@ inline void finish(Nation& n,Project& p,bool government,Q work,Q& treasury) {
         // Investors also supply working capital when expanding a going
         // concern. These reserves leave the pool before they can fund wages.
         if(!government&&f.active&&s.levels&&n.pool>0&&f.cash<f.cost*10){
-            const Q equity=std::min({n.pool,f.cost*10-f.cash,s.wage*jobs_per_level(p.site,s.advanced)*8});
+            const Q equity=std::min({n.pool,f.cost*10-f.cash,crew_cost(s,p.site,s.advanced,jobs_per_level(p.site,s.advanced))*8});
             n.pool-=equity;issue(f,equity);
         }
         if(!s.levels||s.idle_days){s.owner=p.firm;s.idle_days=s.loss_days=0;s.margin=0;s.efficiency=100;}
@@ -510,6 +519,11 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     auto& r=n.states[k];
     support_dependents(r,b,book,n.population(b,k));
     book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
+    // Round the region's demand once per category. Changing the number
+    // of cultures must not create a full staple order per tiny group.
+    Basket fractions{};
+    // A step coprime to the divisors rotates which group gets a whole unit.
+    fractions.fill(n.days*37);
     for(std::size_t j=0;j<r.pop.size();++j){
         auto& p=r.pop[j];if(!p.id)continue;
         const int i=p.site;auto& needs=book.needs[j];
@@ -520,13 +534,18 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const auto land=std::min(p.cash,pct(count*law.land_tax/1000,r.collection));
             p.cash-=land;n.flow.land+=land;
         }
-        const auto basket=[&](Q standard){
+        const auto basket=[&](Q standard,Basket& remainder){
+            const auto units_for=[&](Good key,Q numerator,Q divisor){
+                const Q total=numerator+remainder[key]%divisor;
+                remainder[key]=total%divisor;
+                return total/divisor;
+            };
             Basket items{};
             const auto split=[&](Q units,Good a,Good b){
                 const Q first=preferred_units(units,r.market[a],r.market[b]);
                 items[a]+=first;items[b]+=units-first;
             };
-            const Q staple=(count*(42+standard)+99)/100;
+            const Q staple=units_for(grain,count*(42+standard),100);
             const auto& g=r.market[grain];
             const auto& f=r.market[fish];
             const auto& basic=g.price*policy::demand_weight(f.fill)<f.price*policy::demand_weight(g.fill)?g:f;
@@ -535,23 +554,24 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             items[extra]+=variety;
             split(staple-variety,grain,fish);
             const auto discretionary=count*(standard+std::max<Q>(0,standard-15)*5);
-            items[food]+=discretionary/130;
-            items[meat]+=discretionary/170;
-            const Q clothing=(discretionary+count*5)/145;
+            items[food]+=units_for(food,discretionary,130);
+            items[meat]+=units_for(meat,discretionary,170);
+            const Q clothing=units_for(clothes,discretionary+count*5,145);
             if(standard<12)split(clothing,fiber,clothes);
             else items[clothes]+=clothing;
-            split(count/8,wood,oil);
-            if(standard>=8)items[power]+=count*std::min<Q>(16,standard)/170;
-            items[tools]+=discretionary/300;
+            split(units_for(wood,count,8),wood,oil);
+            if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
+            items[tools]+=units_for(tools,discretionary,300);
             return items;
         };
-        needs=basket(p.standard);
+        auto preview=fractions;
+        needs=basket(p.standard,fractions);
         const auto taxed_cost=[&](const Basket& items){
             Q taxable=0;
             for(int g=0;g<goods;++g)if(law.taxable[g])taxable+=items[g]*r.market[g].price;
             return cost(r,items)+collect(taxable,law.goods_tax,r.collection);
         };
-        book.next_cost[j]=taxed_cost(basket(p.standard+1));
+        book.next_cost[j]=taxed_cost(basket(p.standard+1,preview));
         p.needs=taxed_cost(needs);
         // Draw on liquid accumulated savings to smooth an income shock.
         // No deposit can be both spent by a POP and lent out today.
