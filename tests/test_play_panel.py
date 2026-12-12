@@ -773,6 +773,8 @@ def run_industrial_economy(root, panel):
     panel.month_button.invoke()
     wait(root, panel)
     assert panel.current["date"] == "2000-02-08" and panel.current["income_tax_ppm"] == 150000
+    assert "엔진" in panel.market.get() and "누적 수전" in panel.policy.get()
+    assert panel.current["economy"]["power"]["total_paid"] > 0
 
 
 def run_household_staples(root, panel, save):

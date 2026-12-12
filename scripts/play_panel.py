@@ -807,8 +807,13 @@ class PlayPanel:
             if pending is not None:
                 policy += f"\n{status['pending_income_tax_date']}부터 {self._percent(pending)}% 시행"
             names = {"steel": "철강", "tools": "공구", "clothes": "의류",
-                     "groceries": "식품", "furniture": "가구"}
-            methods = {"crucible": "도가니", "converter": "전로", "wooden": "목제",
+                     "groceries": "식품", "furniture": "가구", "engines": "엔진"}
+            if grid := data.get("power"):
+                policy += (f"\n전일 발전 {grid['generated']} · 송전 손실 {grid['loss']} · 잉여 {grid['curtailed']}"
+                           f"\n수전 {grid['delivered']} / 요청 {grid['requested']} · 부족 {grid['shortfall']}"
+                           f"\n누적 수전 {grid['total_delivered']} · 전기료 {grid['total_paid']}")
+            methods = {"arc": "전기로", "electric_sewing": "전동 재봉", "steam_engines": "증기기관",
+                       "crucible": "도가니", "converter": "전로", "wooden": "목제",
                        "machined": "기계 가공", "loom": "직기", "power_loom": "동력 직기",
                        "bakery": "제빵", "leavened": "팽창제", "fittings": "가구 조립",
                        "": "가동 전"}

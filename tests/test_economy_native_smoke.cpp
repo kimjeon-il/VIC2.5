@@ -1460,6 +1460,143 @@ static void skilled_hiring_and_fuel() {
           live.cash("YARD")==8&&live.stock("YARD","R","wood")==2&&
           live.stock("YARD","R","coal")==0,"physical fuel substitution was duplicated");
 }
+static void method_catalogue() {
+    phased::World w(24000);
+    auto& c=w.seed_core();
+    c.seed_actor("A",1);c.seed_actor("F",1);c.seed_region("R","A");
+    w.seed_standard_industries();
+    std::set<std::string> sites,techs,keys;
+    int powered=0;
+    for(const auto& m:phased::industry_methods()) {
+        check(keys.insert(m.key).second,"ambiguous operating key");
+        if(sites.insert(m.building).second)
+            w.seed_building_facility(m.building,"F","R",31,"vic3_115.urban."+m.building);
+        if(!m.technology.empty()&&techs.insert(m.technology).second)
+            w.seed_technology({m.technology,{},false});
+        auto recipe=m.recipe(m.building);
+        w.seed_building_recipe(recipe);
+        check(phased::production_method(recipe)==&m,"wrong canonical method");
+        if(m.dispatch) {
+            ++powered;
+            check(phased::power_units(recipe)>0&&
+                  !w.state().service_connected(w.core(),recipe,"F","R"),
+                  "missing grid authorized electricity");
+            for(const auto& row:phased::recipe_input_totals(recipe))
+                check(row.good!="electricity","electricity in freight order");
+        }
+        recipe.outputs.back().per_unit++;
+        check(!phased::method_matches("vic3_115.urban."+m.building,recipe),
+              "forged primary or joint output");
+    }
+    check(sites.size()==18&&keys.size()==46&&powered==5,"incomplete urban catalogue");
+    const auto bytes=phased::SnapshotCodec::encode(w);
+    check(bytes.find("VIC25_PHASED_SNAPSHOT_8")!=std::string::npos&&
+          phased::SnapshotCodec::encode(phased::SnapshotCodec::decode(bytes))==bytes,
+          "legacy non-grid byte replay");
+}
+
+static void power_trial(Quantity transfer,bool fuel) {
+    phasegh::World engine(24000);
+    auto& geo=engine.seed_geography();
+    geo.seed_province(1,"R","A");
+    geo.seed_unit(1,"A","R");
+    geo.seed_assignment(1,1);
+    auto& d=geo.seed_core();
+    auto& c=d.seed_core();
+    c.seed_actor("A",100);
+    c.seed_government("A","HEAD","PRIME",5,3);
+    d.seed_standard_industries();
+    auto& pop=c.seed_population();
+    phaseb::Education trained;
+    trained.literacy=80;trained.occupational_skill=70;
+    auto econ=pop.economic_profile({"R","engineer","wage","employee",pop.education_profile(trained)});
+    auto demo=pop.demographic_profile({"R",23700,phaseb::Sex::female,"local","local",
+                       "citizen","free",pop.default_health(),phaseb::Service::civilian});
+    phaseb::Id serial=1;
+    const auto staff=[&](const std::string& actor,phaseb::People n) {
+        auto home=pop.household_profile({"R",actor,"shared",n});
+        c.seed_actor("HH:"+std::to_string(home),0);
+        c.seed_actor(actor,2000);
+        pop.hire(pop.seed_population(demo,econ,home,n,serial++),n,actor,"engineer",31,{});
+    };
+    for(const auto* good:{"coal","iron","engines","copper"})
+        c.seed_market("R",good,1,1,1,0);
+    c.seed_market("R","steel",5,5,5,0);
+    staff("GRID",2);
+    geo.seed_building_in_province("station","GRID",1,31,"vic3_115.development.power_plants");
+    d.seed_technology({"steam_turbine",{},false});
+    d.seed_knowledge("GRID","steam_turbine",phased::KnowledgeLevel::usable);
+    d.seed_power_grid("R",{"station","turbine",transfer,1,3});
+    for(const auto& row:phased::generator("turbine").materials)
+        if(fuel||row.good!="coal")c.seed_stock("GRID","R",row.good,row.per_unit);
+    d.seed_technology({"electric_arc_process",{},false});
+    p0::Policies policy;
+    policy.daily_food_units_per_person=0;
+    policy.monthly_clothing_units_per_person=0;
+    policy.allow_endogenous_input_procurement=false;
+    policy.allow_endogenous_staffing=false;
+    for(const std::string site:{"Z","M"}) { // deliberately reversed policy order
+        staff(site,10);
+        geo.seed_building_in_province(site,site,1,31,"vic3_115.urban.steel_mills");
+        c.seed_stock(site,"R","iron",20);c.seed_stock(site,"R","coal",6);
+        d.seed_knowledge(site,"electric_arc_process",phased::KnowledgeLevel::usable);
+        for(const auto& m:phased::industry_methods())
+            if(m.key=="arc")d.seed_building_recipe(m.recipe(site));
+        policy.manufacturers.push_back({"method/"+site+"/arc",30});
+    }
+    p0::DailyGame game(daily::World::adopt(std::move(engine),77),policy);
+    phasegh::World::Plan install;
+    install[9].push_back([](phasegh::Stage& s) {
+        for(const auto* site:{"M","Z"})s.phase_d().propose_adoption(site,"electric_arc_process");
+    });
+    game.advance_day(install);
+    for(int i=1;i<31;++i)game.advance_day();
+    const auto& before=game.world().engine().base().core();
+    check(before.state().deliveries.empty(),"used future technology or billed idle day");
+    const auto opening=daily::SnapshotCodec::encode(game.world());
+    const auto seller=before.core().cash("GRID"),buyer=before.core().cash("M");
+    auto replay=p0::DailyGame(daily::SnapshotCodec::decode(opening),policy);
+    phasegh::World::Plan forged;
+    forged[4].push_back([](phasegh::Stage& s){s.phase_d().manufacture("method/Z/arc",1);});
+    bool rejected=false;
+    try {game.advance_day(forged);} catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected&&daily::SnapshotCodec::encode(game.world())==opening,
+          "direct power bypass or failed day leaked a reservation");
+    game.advance_day();replay.advance_day();
+    const auto& world=game.world().engine().base().core();
+    const auto& live=world.core();
+    const auto& state=world.state();
+    check(state.deliveries.size()==1,"missing regional meter");
+    const auto& bill=state.deliveries.front();
+    const bool run=fuel&&transfer>=6;
+    check(bill.draws.size()==2&&bill.requested==12&&bill.delivered==(run?6:0)&&
+          bill.generated==(run?11:0)&&bill.loss==(run?1:0)&&bill.curtailed==(run?4:0)&&
+          bill.paid==(run?18:0),"line allocation, loss, curtailment or fee");
+    check(live.stock("Z","R","iron")==20&&live.stock("Z","R","steel")==0&&
+          live.stock("M","R","steel")==(run?30:0)&&live.stock("M","R","iron")==(run?0:20)&&
+          live.stock("GRID","R","engines")==(run?0:2),"unbacked conversion or phantom fuel");
+    check(live.cash("GRID")==seller-p0::daily_increment(62,1,29)+bill.paid&&
+          live.cash("M")==buyer-p0::daily_increment(310,1,29)-bill.paid&&
+          live.financial().balanced(),"fee debits and payroll do not reconcile");
+    auto gdp=live.p1_gdp("A",24001,24001);
+    check(gdp.output==(run?168:0)&&gdp.inputs==(run?50:0)&&gdp.value_added==(run?118:0),
+          "power was counted twice in GDP");
+    auto broken=state;
+    ++broken.deliveries.front().delivered;
+    rejected=false;
+    try {broken.check_deliveries(live);} catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"unbalanced meter accepted");
+    const auto saved=daily::SnapshotCodec::encode(game.world());
+    check(saved.find("phase-c-grid/1.0")!=std::string::npos&&
+          saved==daily::SnapshotCodec::encode(replay.world())&&
+          saved==daily::SnapshotCodec::encode(daily::SnapshotCodec::decode(saved)),
+          "electric replay diverged");
+    game.advance_day();
+    const auto& tomorrow=game.world().engine().base().core();
+    check(tomorrow.state().deliveries.back().delivered==0&&
+          tomorrow.core().stock("Z","R","steel")==0,"stored yesterday's power");
+}
+
 static void industrial_year() {
     auto p=economy::policies();
     p0::DailyGame game(economy::start(),p),scarce(economy::start(true),p);
@@ -1510,6 +1647,8 @@ static void industrial_year() {
     for(int day=15;day<92;++day) {
         const auto report=game.advance_day();
         distributed|=!report.household_registered_dividends_net.empty();
+        if(day==33)check(!game.world().engine().base().core().state().deliveries.empty(),
+                         "no power order in first panel month");
     }
     check(distributed,"household shareholder received no operating surplus");
     check(core(game).income_tax_ppm("A")==150'000&&core(game).sovereign_bond_principal("A")==0&&
@@ -1535,6 +1674,10 @@ static void industrial_year() {
           "industrial year diverged after save/load");
 }
 int main() {
+    method_catalogue();
+    power_trial(6,true);
+    power_trial(5,true);
+    power_trial(10,false);
     realized_welfare_breaks_vacancy_tie();
     skilled_hiring_and_fuel();
     industrial_year();

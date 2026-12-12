@@ -907,7 +907,29 @@ void economy_status(std::ostringstream& out,const daily::World& w) {
        <<R"(,"annex_total":)"<<annex.work_required
        <<R"(,"annex_open":)"<<(annex.commissioned?"true":"false")
        <<R"(,"law":)"<<json_string(c.p2_selected_law("A","economic_system").value_or(""))
-       <<R"(,"lines":{)";
+       <<R"(,"power":)";
+    const auto grid=ds.grids.find(economy::district);
+    if(grid==ds.grids.end())out<<"null";
+    else {
+        phased::PowerDelivery last;
+        Quantity total=0,fees=0,shortfall=0;
+        for(const auto& meter:ds.deliveries) {
+            if(meter.region!=economy::district)continue;
+            if(meter.day==w.day_index()-1)last=meter;
+            total=phaseb::add_checked(total,meter.delivered);
+            fees=phaseb::add_checked(fees,meter.paid);
+            shortfall=phaseb::add_checked(shortfall,meter.requested-meter.delivered);
+        }
+        out<<R"({"limit":)"<<grid->second.transfer_limit
+           <<R"(,"rate":)"<<grid->second.rate
+           <<R"(,"requested":)"<<last.requested<<R"(,"generated":)"<<last.generated
+           <<R"(,"loss":)"<<last.loss<<R"(,"curtailed":)"<<last.curtailed
+           <<R"(,"delivered":)"<<last.delivered<<R"(,"paid":)"<<last.paid
+           <<R"(,"shortfall":)"<<last.requested-last.delivered
+           <<R"(,"total_delivered":)"<<total<<R"(,"total_paid":)"<<fees
+           <<R"(,"total_shortfall":)"<<shortfall<<'}';
+    }
+    out<<R"(,"lines":{)";
     std::map<std::string,Quantity> lots;
     std::map<std::string,std::string> latest;
     for(const auto& run:ds.actual_production_runs) {
@@ -918,7 +940,9 @@ void economy_status(std::ostringstream& out,const daily::World& w) {
         latest[product]=m?m->key:recipe.id;
     }
     bool first=true;
-    for(const auto* site:economy::outputs) {
+    auto lines=std::vector<const char*>(economy::outputs.begin(),economy::outputs.end());
+    if(c.facilities().contains("engines"))lines.push_back("engines");
+    for(const auto* site:lines) {
         const auto& f=c.facility(site);
         const auto& quote=c.market(f.region,site);
         if(!first)out<<',';

@@ -276,6 +276,11 @@ def main():
                 str(early))
         require(late["income_tax_ppm"] == 150000 and
                 all(r["batches"] > 0 for r in late["economy"]["lines"].values()), str(late))
+        meter = late["economy"]["power"]
+        require(meter["generated"] == meter["loss"] + meter["curtailed"] + meter["delivered"]
+                and meter["delivered"] <= meter["limit"]
+                and meter["total_paid"] == meter["total_delivered"] * meter["rate"]
+                and meter["total_delivered"] > 0, str(meter))
         replay = panel(f"load STAPLES-A {integrated}", f"load ECONOMY-A {integrated}", "step 20", "quit")
         require(not replay[0]["ok"] and replay[1]["status"] == early and replay[2]["status"] == late,
                 str(replay))
