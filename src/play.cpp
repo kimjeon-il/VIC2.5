@@ -899,8 +899,9 @@ std::string society_restriction(const phasec::IntegratedWorld& c,const phased::D
        (choice=="cultural_exclusion"&&slavery!="slavery_banned"&&
         slavery!="debt_slavery"&&slavery!="colonial_slavery"))return "slavery";
     if(choice=="subjecthood"){
-        const auto system=c.p2_selected_law("A","governance_principles").value_or("");
-        if(system!="monarchy"&&system!="theocracy"&&system!="chiefdom"&&system!="colonial_administration")
+        const auto system=c.p1_constitution("A").governance;
+        using G=phasec::P1GovernancePrinciple;
+        if(system!=G::monarchy&&system!=G::theocracy&&system!=G::chiefdom&&system!=G::colonial_administration)
             return "government";
     }
     const auto& conflicts=phasec::politics::catalogue().disallowed;

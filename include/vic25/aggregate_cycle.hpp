@@ -262,9 +262,9 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         const Q target=admitted(law,b,k,p,i,p.role)&&!(i==subsistence&&peasants)?
             std::min(free,size):0;
         free-=target;
-        p.pay=pay_rate(r.sites[i],i,p.role,law.social(k,d));
+        p.pay=pay_rate(r.sites[i],i,p.role,law.social(k,d),law.minimum_wage);
         const auto job=b.job(p.id);
-        if(job&&job->wage_per_month!=p.pay*30)b.release(p.id,job->count);
+        if(job&&(job->wage_per_month!=p.pay*30||job->occupation!=occupation(i,p.role)))b.release(p.id,job->count);
         if(b.employed(p.id)>target)b.release(p.id,b.employed(p.id)-target);
         if(b.employed(p.id)<target)b.hire(p.id,target-b.employed(p.id),
             std::string(regions[k])+":"+names[i],occupation(i,p.role),p.pay*30,{});
@@ -282,7 +282,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             if(take<=0)continue;
             auto dest=relocate(n,b,law,k,j,k,i,grade,take,d);
             auto& placed=r.pop[dest];
-            placed.pay=pay_rate(r.sites[i],i,grade,law.social(k,d));
+            placed.pay=pay_rate(r.sites[i],i,grade,law.social(k,d),law.minimum_wage);
             b.hire(placed.id,take,std::string(regions[k])+":"+names[i],occupation(i,grade),placed.pay*30,{});
             free-=take;
         }
@@ -866,13 +866,15 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
             if(p.site==dependents&&r.education){
                 p.education_credit+=std::max<Q>(0,law.education[k]);
                 if(p.education_credit>=1'000'000){
-                    p.education_credit%=1'000'000;if(ed.literacy<100)++ed.literacy;
+                    ed.literacy=static_cast<std::uint8_t>(std::min<Q>(100,ed.literacy+p.education_credit/1'000'000));
+                    p.education_credit%=1'000'000;
                 }
             }
             if(b.employed(p.id)){
                 p.practice+=1'000'000*b.employed(p.id)/b.slice(p.id).count;
                 if(p.practice>=6'000'000){
-                    p.practice%=6'000'000;if(ed.occupational_skill<100)++ed.occupational_skill;
+                    ed.occupational_skill=static_cast<std::uint8_t>(std::min<Q>(100,ed.occupational_skill+p.practice/6'000'000));
+                    p.practice%=6'000'000;
                 }
             }
             if(ed!=qualifications(b,p.id))b.group_education(p.id,ed);
@@ -941,11 +943,12 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
     const Q population=n.population(b,from);
     Q remaining=std::min({std::max<Q>(1,population/200),(dst.attraction-src.attraction)/2,
                           n.inland.capacity/20});
+    Q job_slots=dst.vacant;
     for(int pass=0;pass<3&&remaining>0;++pass)for(std::size_t j=0;j<src.pop.size()&&remaining>0;++j){
         auto p=src.pop[j];
         if(!p.id||p.site>seekers)continue;
         if(pass==0?p.site!=seekers:pass==1?p.site!=subsistence:p.site>=subsistence)continue;
-        if(pass&&dst.vacant==0)continue;
+        if(pass&&job_slots==0)continue;
         const auto d=identity(b,p.id);
         if((law.restricted_peasants&&p.site==subsistence)||(law.serfdom&&d.legal_status=="serf"))continue;
         const auto arrival=law.social(1-from,d);
@@ -953,7 +956,7 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
         bool community=false;
         for(const auto& q:dst.pop)if(q.id&&identity(b,q.id).culture==d.culture){community=true;break;}
         Q movers=std::min({remaining,b.slice(p.id).count-law.protected_people(p.id),
-                          pass?dst.vacant:remaining});
+                          pass?job_slots:remaining});
         if(!community&&!arrival.homeland)movers/=2;
         if(movers<=0)continue;
         const auto dependants=src.persons(b,dependents);
@@ -961,6 +964,7 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
         movers=std::min(movers,remaining-(remaining>1?std::min(family,remaining/2):0));
         relocate(n,b,law,from,j,1-from,seekers,0,movers,d);
         remaining-=movers;
+        job_slots=std::max<Q>(0,job_slots-movers);
         family=std::min(family,remaining);
         for(std::size_t x=0;family&&x<src.pop.size();++x){
             auto& q=src.pop[x];

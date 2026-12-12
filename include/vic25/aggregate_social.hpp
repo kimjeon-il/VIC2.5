@@ -59,9 +59,11 @@ inline std::size_t relocate(Nation& n,phaseb::World& b,const Rules& law,int k,st
     if(prior)b.group_education(slot,education);
     to.standard=combine(to.standard,old.standard);
     to.previous_standard=combine(to.previous_standard,old.previous_standard);
+    to.practice=combine(to.practice,old.practice);
+    to.education_credit=combine(to.education_credit,old.education_credit);
     for(auto field:{&Cohort::cash,&Cohort::income,&Cohort::spent,&Cohort::needs,&Cohort::week_income,
-                    &Cohort::week_needs,&Cohort::week_spent,&Cohort::week_next,&Cohort::practice,
-                    &Cohort::birth_credit,&Cohort::death_credit,&Cohort::education_credit,
+                    &Cohort::week_needs,&Cohort::week_spent,&Cohort::week_next,
+                    &Cohort::birth_credit,&Cohort::death_credit,
                     &Cohort::assimilate_credit,&Cohort::convert_credit}){
         const Q share=phaseb::mul_checked(old.*field,count)/size;
         from.*field-=share;to.*field+=share;
@@ -94,11 +96,11 @@ inline bool qualified(const phaseb::Education& ed,int i,int grade){
         return ed.literacy>=25&&ed.occupational_skill>=10;
     return true;
 }
-inline Q pay_rate(const Building& s,int i,int role,const phasec::P2SocialRights& rights){
+inline Q pay_rate(const Building& s,int i,int role,const phasec::P2SocialRights& rights,Q minimum){
     if(i==subsistence||i==construction)return s.wage;
     // The posted manufacturing wage describes the average full crew.
     const Q premium=factory(i)?(role==2?140:role==1?115:100):100;
-    return std::max<Q>(1,(s.wage*premium*rights.wage_ppm+50'000'000)/100'000'000);
+    return std::max<Q>(i<construction||i==trade?std::max<Q>(1,minimum):1,(s.wage*premium*rights.wage_ppm+50'000'000)/100'000'000);
 }
 inline bool admitted(const Rules& law,const phaseb::World& b,int k,const Cohort& p,int i,int role){
     const auto rights=law.social(k,identity(b,p.id));

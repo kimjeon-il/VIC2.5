@@ -289,8 +289,12 @@ inline void Nation::validate(const phaseb::World& b,Q balance)const {
             const auto& s=b.slice(p.id);
             for(auto v:{p.week_income,p.week_spent,p.week_needs,p.week_next})
                 check(v>=0&&v<=100'000'000'000'000LL,"invalid weekly budget");
-            check(b.grouped(p.id)&&p.birth_credit>=0&&p.birth_credit<1'000'000&&
-                  p.death_credit>=0&&p.death_credit<1'000'000&&p.education_credit>=0&&p.education_credit<1'000'000&&
+            // Two fractional entitlements may sum to a whole unit on
+            // any day. Settle the carry only at the next month close.
+            for(auto value:{p.birth_credit,p.death_credit,p.education_credit,p.practice,
+                            p.assimilate_credit,p.convert_credit})
+                check(value>=0&&value<=1'000'000'000LL,"invalid social carry");
+            check(b.grouped(p.id)&&
                   ids.insert(p.id).second&&b.demographic(s.key.demographic).region==regions[k]&&
                   (b.economic(s.key.economic).profession==professions[i]||
                    b.economic(s.key.economic).profession==occupation(i,p.role))&&p.cash>=0&&p.standard>=1&&p.standard<=60,
