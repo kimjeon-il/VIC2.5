@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+namespace vic25::phased { class Stage; }
 namespace vic25::phasegh { class Stage; }
 namespace vic25::p0 { class DailyGame; }
 
@@ -328,6 +329,7 @@ class IntegratedWorld {
     using P1PopulationTotals=std::map<std::string,People>;
     friend struct SnapshotCodec;
     friend class ::vic25::phasegh::Stage;
+    friend class ::vic25::phased::Stage;
 public:
     using Task = std::function<void(IntegratedWorld&)>;
     using Plan = std::array<std::vector<Task>, 12>;
@@ -6796,7 +6798,8 @@ private:
     void p1_observe_value_added(
         const std::string&,const std::string&,
         const std::vector<std::pair<std::string,Quantity>>&,
-        const std::vector<std::pair<std::string,Quantity>>&);
+        const std::vector<std::pair<std::string,Quantity>>&,
+        Money service_output=0);
     static std::string security_account(const std::string& who, const std::string& asset) {
         return who + ":security:" + asset;
     }

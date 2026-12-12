@@ -174,23 +174,43 @@ template<class A,class X> void state(A& a,X& d) {
     vec(a,d.research_evidence,[](auto& ar,auto& e){evidence(ar,e);});
     a(d.journal);a(d.event_sequence);a(d.opening_month);
 }
+template<class A,class X> void power(A& a,X& d) {
+    map(a,d.grids,[](auto& ar,auto& v){
+        ar(v.site);ar(v.technique);ar(v.transfer_limit);ar(v.loss_per_run);ar(v.rate);
+    });
+    vec(a,d.deliveries,[](auto& ar,auto& v){
+        ar(v.region);ar(v.month);ar(v.day);ar(v.runs);ar(v.generated);ar(v.loss);
+        ar(v.curtailed);ar(v.requested);ar(v.delivered);ar(v.paid);
+        vec(ar,v.draws,[](auto& stream,auto& row){
+            stream(row.recipe);stream(row.requested);stream(row.batches);
+        });
+    });
+}
 } // namespace detail
 
 struct SnapshotCodec {
     static constexpr const char* magic="VIC25_PHASED_SNAPSHOT_8";
     static constexpr const char* contract_version="phase-d-cpp/0.8";
+    static constexpr const char* grid_magic="VIC25_PHASED_SNAPSHOT_9";
+    static constexpr const char* grid_version="phase-d-cpp/0.9";
+    static constexpr const char* grid_contract="phase-c-grid/1.0";
     static std::string encode(const World& w) {
         w.validate();
         const auto core_payload=phasec::SnapshotCodec::encode(w.core_);
         std::ostringstream payload(std::ios::binary|std::ios::out);
         phasec::persistence_detail::BinaryWriter ar{payload};
-        ar(std::string(magic));
-        ar(std::string(contract_version));
+        const bool grid=!w.domain_.grids.empty();
+        ar(std::string(grid?grid_magic:magic));
+        ar(std::string(grid?grid_version:contract_version));
         ar(std::string("phase-d-common/1.0"));
         ar(std::string("phase-j-resource-flow/1.0"));
         ar(std::string("checked-int64/1"));
         ar(core_payload);
         detail::state(ar,w.domain_);
+        if(grid) {
+            ar(std::string(grid_contract));
+            detail::power(ar,w.domain_);
+        }
         const std::string bytes=payload.str();
         std::ostringstream trailer(std::ios::binary|std::ios::out);
         phasec::persistence_detail::BinaryWriter check{trailer};
@@ -204,7 +224,8 @@ struct SnapshotCodec {
         phasec::persistence_detail::BinaryReader rd{stream};
         std::string file_magic,ver,design_ver,resource_ver,numeric_ver,core_payload;
         rd(file_magic);rd(ver);rd(design_ver);rd(resource_ver);rd(numeric_ver);
-        if(file_magic!=magic || ver!=contract_version ||
+        const bool grid=file_magic==grid_magic&&ver==grid_version;
+        if((!grid&&(file_magic!=magic || ver!=contract_version)) ||
            design_ver!="phase-d-common/1.0" ||
            resource_ver!="phase-j-resource-flow/1.0" ||
            numeric_ver!="checked-int64/1")
@@ -213,6 +234,13 @@ struct SnapshotCodec {
         World candidate;
         candidate.core_=phasec::SnapshotCodec::decode(core_payload);
         detail::state(rd,candidate.domain_);
+        if(grid) {
+            std::string contract;
+            rd(contract);
+            if(contract!=grid_contract)throw std::runtime_error("unknown grid contract");
+            detail::power(rd,candidate.domain_);
+            if(candidate.domain_.grids.empty())throw std::runtime_error("empty grid extension");
+        }
         std::uint64_t expected{};
         rd(expected);
         if(stream.peek()!=std::char_traits<char>::eof() ||

@@ -1520,6 +1520,13 @@ static void industrial_year() {
     check(core(game).stock("A",economy::district,"paper")<120&&
           core(game).p1_bureaucracy("A").office_output>0,"staffed administration not operating");
     check(core(game).facilities().contains("annex"),"profitable expansion not commissioned");
+    const auto& grid_state=game.world().engine().base().core().state();
+    check(std::any_of(grid_state.deliveries.begin(),grid_state.deliveries.end(),
+          [](const auto& bill){return bill.delivered>0&&bill.paid>0;}),
+          "industrial firms did not install and consume paid power");
+    check(!core(game).has_market(economy::district,"electricity")&&
+          core(game).stock("UTILITY",economy::district,"electricity")==0,
+          "nonstorable service turned into stock");
     for(int day=92;day<359;++day)game.advance_day();
     p0::DailyGame resumed(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),p);
     for(int day=359;day<366;++day){game.advance_day();resumed.advance_day();}

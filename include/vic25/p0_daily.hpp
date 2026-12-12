@@ -1236,7 +1236,6 @@ inline std::map<std::string,People> project_operating_factory_slots(
         const auto& f=c.facility(r.site);
         if(backed_sites.contains(r.site)||c.firm_bankrupt(f.owner)||
            f.capacity<=f.damaged||r.needs_retrofit||
-           r.requires_same_stage_nonstorable_energy||
            f.owner==c.sovereignty(f.region))continue;
         if(!domain.operable(c,r,f.owner,f.region)||
            domain.qualified_crews(c,r,f.owner)==0)continue;
@@ -1255,7 +1254,7 @@ inline std::map<std::string,People> project_operating_factory_slots(
             shortfall/output.per_unit+(shortfall%output.per_unit!=0?1:0));
         if(batches<=0)continue;
         const auto inputs=phased::recipe_input_totals(r);
-        Money unit_input_cost=0;
+        Money unit_input_cost=domain.power_cost(r,f.region);
         for(const auto& material:inputs) {
             auto& assigned=input_assigned[{f.owner,f.region,material.good}];
             const auto present=c.phase_d_material_available(f.owner,f.region,material.good)-assigned;
@@ -1311,13 +1310,13 @@ inline Quantity available_production(const phased::Stage& d,
     const auto& r=state.recipes.at(policy.recipe);
     const auto& f=c.facility(r.site);
     if(f.capacity<=f.damaged||r.outputs.empty()||
-       r.needs_retrofit||r.requires_same_stage_nonstorable_energy)
+       r.needs_retrofit)
         return 0;
     if(!state.operable(c,r,f.owner,f.region))return 0;
     const auto& primary=r.outputs.front();
     if(c.stock(f.owner,f.region,primary.good)>=policy.target_inventory)return 0;
     const auto inputs=phased::recipe_input_totals(r);
-    Money cost_per_batch=0;
+    Money cost_per_batch=state.power_cost(r,f.region);
     for(const auto& input:inputs) {
         const auto& iq=c.market(f.region,input.good);
         cost_per_batch=phaseb::add_checked(cost_per_batch,times(input.per_unit,iq.price));
@@ -1793,8 +1792,7 @@ public:
                 if(!game_c.facilities().contains(recipe.site)||
                    recipe.outputs.empty()||recipe.workers_per_batch<=0||
                    recipe.capacity_per_batch<=0||
-                   recipe.needs_retrofit||
-                   recipe.requires_same_stage_nonstorable_energy)continue;
+                   recipe.needs_retrofit)continue;
                 const auto& facility=game_c.facility(recipe.site);
                 if(game_c.firm_bankrupt(facility.owner)||
                    !industry.operable(game_c,recipe,facility.owner,facility.region)||
@@ -1821,9 +1819,9 @@ public:
                     .value_or(0));
                 if(wage<=0)continue;
                 regional_wages[key]=wage;
-                Money input_cost=0;
+                Money input_cost=industry.power_cost(recipe,facility.region);
                 bool priced=true;
-                for(const auto& input:recipe.inputs) {
+                for(const auto& input:phased::recipe_input_totals(recipe)) {
                     if(!game_c.has_market(facility.region,input.good)) {
                         priced=false;break;
                     }
@@ -2826,7 +2824,7 @@ public:
                 const Quantity used=used_site_capacity(domain,r.site,c.month());
                 if(day_budget<=used ||
                    day_budget-used<r.capacity_per_batch)return;
-                Money purchasing=0;
+                Money purchasing=domain.power_cost(r,f.region);
                 for(const auto& input:phased::recipe_input_totals(r)) {
                     const Quantity gap=local_material_shortfall(
                         c,f.owner,f.region,input.good,input.per_unit);
@@ -2944,6 +2942,8 @@ public:
         // Actual office funding, current tax rules and commitments stay live.
         auto wage_population=std::make_shared<
             std::optional<phasec::IntegratedWorld::P1PopulationTotals>>();
+        auto dispatch=std::make_shared<phased::Stage::PowerBook>();
+        std::map<std::string,Manufacturer> electric;
         for(const auto& firm:decisions.manufacturers) {
             auto workers=std::make_shared<People>(0);
             Money migration_wage=0;
@@ -2953,7 +2953,22 @@ public:
                    it!=migration_recruitment.end())
                     migration_wage=it->second;
             }
-            plan[4].push_back([firm,date,dim,workers,today=world_.day_index(),
+            if(industry.recipes.at(firm.recipe).requires_same_stage_nonstorable_energy) {
+                if(!electric.emplace(firm.recipe,firm).second)
+                    throw std::invalid_argument("duplicate electrical order");
+                plan[4].push_back([dispatch,firm,workers,operating_migration_factories,
+                                   migration_wage](phasegh::Stage& gh) {
+                    const auto& r=gh.phase_d().state().recipes.at(firm.recipe);
+                    const auto& f=gh.phase_c().facility(r.site);
+                    if(!dispatch->contains(f.region))return;
+                    for(const auto& draw:dispatch->at(f.region).draws)
+                        if(draw.recipe==firm.recipe&&draw.batches) {
+                            *workers=times(draw.batches,r.workers_per_batch);
+                            if(migration_wage>0)
+                                operating_migration_factories->push_back({firm,migration_wage});
+                        }
+                });
+            } else plan[4].push_back([firm,date,dim,workers,today=world_.day_index(),
                                salary_shortfall,operating_migration_factories,migration_wage](phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 const auto& recipe=gh.phase_d().state().recipes.at(firm.recipe);
@@ -3434,7 +3449,6 @@ public:
                     const auto& recipe=domain.recipes.at(recipe_id);
                     if(recipe.inputs.empty()||recipe.outputs.empty()||
                        recipe.needs_retrofit||
-                       recipe.requires_same_stage_nonstorable_energy||
                        !c.facilities().contains(recipe.site))continue;
                     const auto& facility=c.facility(recipe.site);
                     if(c.firm_bankrupt(facility.owner)||
@@ -3463,7 +3477,7 @@ public:
                         employed/recipe.workers_per_batch);
                     if(limit<=0)continue;
                     const auto inputs=phased::recipe_input_totals(recipe);
-                    Money input_cost=0;
+                    Money input_cost=domain.power_cost(recipe,facility.region);
                     bool priced=true;
                     for(const auto& item:inputs) {
                         if(!c.has_market(facility.region,item.good)) {
@@ -4770,7 +4784,7 @@ public:
                 const auto& domain=gh.phase_d().state();
                 for(const auto& id:recipes) {
                     const auto& r=domain.recipes.at(id);
-                    if(r.needs_retrofit||r.requires_same_stage_nonstorable_energy||
+                    if(r.needs_retrofit||
                        r.outputs.empty()||r.inputs.empty()||
                        !c.facilities().contains(r.site))continue;
                     const auto& f=c.facility(r.site);
@@ -4818,6 +4832,8 @@ public:
                     Money remaining=projected_operating_input_budget(
                         projected_operating_revenue(c,f,r,today,1,&domain),
                         r.workers_per_batch,0,highest_monthly_contract_wage(c,f.owner),dim);
+                    if(remaining<=0)continue;
+                    remaining-=domain.power_cost(r,f.region);
                     if(remaining<=0)continue;
                     auto input_units=phased::recipe_input_totals(r);
                     // Import admission previously evaluated goods by ID.
@@ -4872,6 +4888,33 @@ public:
         for(std::size_t i=0;i<plan.size();++i)
             plan[i].insert(plan[i].end(),
                 additional_today[i].begin(),additional_today[i].end());
+        if(!electric.empty()) {
+            // Last reservation pass, after actual stage-3 deliveries. Run
+            // this dependency chain before independent stage-4 production.
+            plan[3].push_back([electric=std::move(electric),dispatch,salary_shortfall,
+                              procure=decisions.allow_endogenous_input_procurement,
+                              date,dim,today=world_.day_index()](phasegh::Stage& gh) {
+                auto& d=gh.phase_d();
+                phased::Stage::CrewUse busy;
+                std::set<std::string> sites;
+                for(const auto& [id,firm]:electric) {
+                    const auto& r=d.state().recipes.at(id);
+                    const auto& f=gh.phase_c().facility(r.site);
+                    if(salary_shortfall->contains(f.owner)||sites.contains(r.site))continue;
+                    const auto lots=available_production(d,gh.phase_c(),firm,date.day,dim,today);
+                    if(lots<=0)continue;
+                    d.reserve_power(*dispatch,busy,id,lots,firm.wage_per_worker_per_day,
+                                    date.day,dim,today,*salary_shortfall,procure);
+                    sites.insert(r.site);
+                }
+            });
+            plan[4].insert(plan[4].begin(),[dispatch,date,dim](phasegh::Stage& gh) {
+                gh.phase_d().dispatch_power(*dispatch,date.day,dim);
+            });
+            plan[5].insert(plan[5].begin(),[dispatch](phasegh::Stage& gh) {
+                gh.phase_d().settle_power(*dispatch);
+            });
+        }
         // Explicit scenario orders run first. Automatic ordering uses the
         // same authority, treasury, materials, contractor and order receipt.
         if(!decisions.public_construction_priorities.empty())

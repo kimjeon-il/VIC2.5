@@ -8,6 +8,7 @@
 #include "vic25/building_catalog.hpp"
 #include "vic25/building_operating_profiles.hpp"
 #include "vic25/day_budget.hpp"
+#include "vic25/power_grid.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -42,7 +43,7 @@ inline bool construction_funding_covers(Money cash,Money reserve,Money invoice) 
     return cash>=reserve && cash-reserve>=invoice;
 }
 enum class KnowledgeLevel : std::uint8_t { unknown, observed, understood, usable };
-struct Input { std::string good; Quantity per_unit{}; };
+
 
 struct ConstructionProject {
     std::string id, client, contractor, region, material_good, target_site;
@@ -90,7 +91,7 @@ struct IndustryRecipe {
     People workers_per_batch{};
     Quantity capacity_per_batch{1};
     bool needs_retrofit{}; // retrofit pipeline remains unsupported by this slice
-    bool requires_same_stage_nonstorable_energy{}; // I2-DISPATCH not yet contracted
+    bool requires_same_stage_nonstorable_energy{}; // requires a registered local service contract
 };
 // Complete operating lots in scenario units. One skilled post (when
 // needed) belongs to the crew, with no extra labor or payroll created.
@@ -101,10 +102,13 @@ struct Method {
     People crew;
     int skill;
     bool steam{},dispatch{};
+    std::optional<Input> joint_output{};
     IndustryRecipe recipe(const std::string& site)const {
         IndustryRecipe r;
-        r.id="method/"+site+"/"+key;r.site=site;r.industry_class="MANU";
+        r.id="method/"+site+"/"+key;r.site=site;
+        r.industry_class=building=="arts_academy"?"SERV":"MANU";
         r.inputs=ingredients;r.outputs={product};r.workers_per_batch=crew;
+        if(joint_output)r.outputs.push_back(*joint_output);
         r.tech_id=technology;r.requires_same_stage_nonstorable_energy=dispatch;
         return r;
     }
@@ -126,7 +130,38 @@ inline const std::vector<Method>& industry_methods() {
         {"power_loom","textile_mills","mechanized_workshops",{{"fabric",12},{"dye",2},{"tools",1}},{"clothes",20},10,35},
         {"bakery","food_industries","",{{"grain",8}},{"groceries",9},10,0},
         {"sweetened","food_industries","distillation",{{"grain",8},{"sugar",3}},{"groceries",13},10,20},
-        {"leavened","food_industries","baking_powder",{{"grain",16},{"sugar",6}},{"groceries",24},10,35}
+        {"leavened","food_industries","baking_powder",{{"grain",16},{"sugar",6}},{"groceries",24},10,35},
+        {"electric_sewing","textile_mills","electrical_capacitors",{{"fabric",12},{"dye",4},{"tools",2},{"copper",1},{"electricity",2}},{"clothes",28},10,50,false,true},
+        {"joinery","furniture_manufacturies","",{{"wood",6},{"fabric",2}},{"furniture",9},10,0},
+        {"turned","furniture_manufacturies","lathe",{{"wood",6},{"fabric",2},{"tools",1}},{"furniture",13},10,25},
+        {"forest_glass","glassworks","",{{"wood",6}},{"glass",6},10,0},
+        {"leaded","glassworks","lathe",{{"wood",4},{"lead",2}},{"glass",8},10,25},
+        {"crystal","glassworks","crystal_glass",{{"lead",7}},{"glass",12},10,45},
+        {"pulp","paper_mills","",{{"wood",6}},{"paper",8},10,0},
+        {"sulfite","paper_mills","mechanical_tools",{{"wood",6},{"sulfur",2}},{"paper",14},10,25},
+        {"bleached","paper_mills","chemical_bleaching",{{"wood",6},{"sulfur",2},{"dye",2}},{"paper",20},10,40},
+        {"fertilizer","fertilizer_plants","",{{"sulfur",6},{"iron",2}},{"fertilizer",18},10,0},
+        {"enriched","fertilizer_plants","improved_fertilizer",{{"sulfur",6},{"iron",6}},{"fertilizer",28},10,40},
+        {"synthetic_dyes","synthetics_plants","aniline",{{"sulfur",4},{"fertilizer",6}},{"dye",16},10,35},
+        {"rayon","synthetics_plants","art_silk",{{"sulfur",4},{"fertilizer",6},{"wood",2}},{"dye",14},10,50,false,false,Input{"silk",6}},
+        {"steam_engines","motor_industries","",{{"steel",6}},{"engines",8},10,0},
+        {"electric_engines","motor_industries","electric_railway",{{"steel",8},{"copper",2},{"electricity",4}},{"engines",16},10,50,false,true},
+        {"diesel","motor_industries","compression_ignition",{{"steel",10},{"oil",10}},{"engines",24},10,55},
+        {"sail","shipyards","",{{"wood",8},{"fabric",4}},{"clippers",8},10,0},
+        {"composite","shipyards","screw_frigate",{{"wood",4},{"hardwood",4},{"fabric",4},{"engines",1}},{"clippers",14},10,25},
+        {"steamers","shipyards","gantry_cranes",{{"steel",6},{"coal",2},{"engines",2}},{"steamers",13},10,40},
+        {"welded","shipyards","arc_welding",{{"steel",6},{"engines",2},{"electricity",6}},{"steamers",16},10,60,false,true},
+        {"touring","automotive_industries","combustion_engine",{{"engines",2},{"rubber",1},{"oil",1}},{"automobiles",6},10,40},
+        {"mass_motor","automotive_industries","compression_ignition",{{"engines",2},{"rubber",2},{"oil",2}},{"automobiles",10},10,55},
+        {"telephone","electrics_industries","telephone",{{"iron",4},{"rubber",4},{"copper",3},{"tools",3}},{"telephones",12},10,45},
+        {"broadcast","electrics_industries","radio",{{"iron",4},{"rubber",4},{"copper",3},{"tools",3},{"electricity",10}},{"telephones",8},10,60,false,true,Input{"radios",8}},
+        {"studio","arts_academy","",{{"fabric",1},{"dye",1}},{"fine_art",2},4,25},
+        {"gallery","arts_academy","photography",{{"fabric",1},{"dye",1},{"paper",2}},{"fine_art",4},4,45},
+        // Financial lots for the remaining abstract procurement categories.
+        {"orders_a","arms_industries","",{{"steel",2},{"tools",1}},{"small_arms",3},10,0},
+        {"orders_b","artillery_foundry","",{{"steel",2},{"tools",1}},{"artillery",3},10,0},
+        {"orders_c","munition_plants","",{{"lead",2},{"explosives",1}},{"ammunition",3},10,0},
+        {"orders_d","explosives_factory","",{{"fertilizer",2},{"sulfur",1}},{"explosives",3},10,0}
     };
     return catalogue;
 }
@@ -146,13 +181,19 @@ inline bool method_matches(const std::string& binding,const IndustryRecipe& r) {
            r.workers_per_batch==m->crew&&r.capacity_per_batch==1&&
            r.requires_same_stage_nonstorable_energy==m->dispatch&&
            !r.needs_retrofit&&r.byproducts.empty()&&r.nonmarket_waste_per_batch==0&&
-           r.outputs.size()==1&&same(r.outputs.front(),m->product)&&
+           r.industry_class==(m->building=="arts_academy"?"SERV":"MANU")&&
+           r.outputs.size()==(m->joint_output?2u:1u)&&same(r.outputs.front(),m->product)&&
+           (!m->joint_output||same(r.outputs.back(),*m->joint_output))&&
            std::equal(r.inputs.begin(),r.inputs.end(),m->ingredients.begin(),m->ingredients.end(),same);
 }
 // Check output-specific material requirements for both recipe seeds and saves.
 // Optional methods do not alter existing bakery or electrics prototype inputs.
 inline bool building_recipe_materials_match(const building::OperatingProfile& spec,
                                        const IndustryRecipe& recipe) {
+    if(recipe.id.starts_with("method/"))
+        return method_matches(std::string(spec.id),recipe)&&
+            std::all_of(recipe.outputs.begin(),recipe.outputs.end(),
+                [&](const Input& output){return spec.output_allowed(output.good);});
     const auto has=[&](std::string_view good){
         return std::any_of(recipe.inputs.begin(),recipe.inputs.end(),
             [&](const Input& input){return input.good==good;});
@@ -207,9 +248,20 @@ inline std::vector<Input> input_totals(const std::vector<Input>& rows) {
 }
 
 inline std::vector<Input> recipe_input_totals(const IndustryRecipe& recipe) {
-    return input_totals(recipe.inputs);
+    auto rows=input_totals(recipe.inputs);
+    if(recipe.requires_same_stage_nonstorable_energy)
+        std::erase_if(rows,[](const Input& x){return x.good=="electricity";});
+    return rows;
 }
 
+inline Quantity power_units(const IndustryRecipe& r) {
+    if(!r.requires_same_stage_nonstorable_energy)return 0;
+    const auto* method=production_method(r);
+    if(method&&method->dispatch)
+        for(const auto& row:method->ingredients)
+            if(row.good=="electricity")return row.per_unit;
+    return 0;
+}
 struct ProductionRun {
     std::string recipe;
     std::int64_t month{};
@@ -268,6 +320,8 @@ struct DomainState {
     std::map<std::string,Quantity> cumulative_nonmarket_waste;
     std::map<std::string,IndustryRecipe> recipes;
     std::vector<ProductionRun> actual_production_runs;
+    std::map<std::string,LocalGrid> grids;
+    std::vector<PowerDelivery> deliveries;
     std::map<std::string,ResearchProject> researches;
     std::map<std::string,TechnologyDefinition> technologies;
     std::map<std::string,TechnologyLicense> licenses;
@@ -312,14 +366,42 @@ struct DomainState {
         const bool steel=(binding!=site_archetypes.end()&&
                          binding->second=="vic3_115.urban.steel_mills")||
             std::any_of(r.outputs.begin(),r.outputs.end(),[](const Input& i){return i.good=="steel";});
-        if(!steel&&!(method&&method->steam))return true;
+        const bool heavy=steel||(method&&(
+            method->building=="motor_industries"||method->building=="automotive_industries"||
+            method->building=="electrics_industries"||method->building=="synthetics_plants"||
+            method->building=="fertilizer_plants"||method->building=="explosives_factory"||
+            method->building=="munition_plants"));
+        if(!heavy&&!(method&&method->steam))return true;
         const auto law=c.p2_selected_law(c.sovereignty(region),"economic_system");
-        return law!="industry_banned"&&(!steel||law!="extraction_economy");
+        return law!="industry_banned"&&(!heavy||law!="extraction_economy");
+    }
+    [[nodiscard]] bool service_connected(const phasec::IntegratedWorld& c,
+            const IndustryRecipe& r,const std::string& owner,const std::string& region)const {
+        if(!r.requires_same_stage_nonstorable_energy)return true;
+        auto it=grids.find(region);
+        if(!power_units(r)||it==grids.end())return false;
+        const auto& grid=it->second;
+        const auto& plant=c.facility(grid.site);
+        const auto& tech=generator(grid.technique).technology;
+        return plant.owner!=owner&&plant.region==region&&plant.capacity>plant.damaged&&
+            !c.firm_bankrupt(plant.owner)&&c.outstanding_worker_wages(plant.owner)==0&&
+            (tech.empty()||(level(plant.owner,tech)==KnowledgeLevel::usable&&
+                            licensed(plant.owner,tech,c.month())));
+    }
+    [[nodiscard]] Money power_cost(const IndustryRecipe& r,const std::string& region)const {
+        return power_units(r)?product(power_units(r),grids.at(region).rate):0;
+    }
+    [[nodiscard]] Quantity generator_capacity(const phasec::IntegratedWorld& c,
+            const LocalGrid& grid,int day,int days,People committed=0)const {
+        const auto& plant=c.facility(grid.site);
+        const auto labor=std::max<People>(0,c.phase_d_workforce(plant.owner)-committed);
+        auto slots=daily_budget::increment(plant.capacity-plant.damaged,day,days);
+        return std::min(slots,labor/generator(grid.technique).crew);
     }
     [[nodiscard]] bool operable(const phasec::IntegratedWorld& c,
             const IndustryRecipe& r,const std::string& owner,const std::string& region)const {
-        if(r.needs_retrofit||r.requires_same_stage_nonstorable_energy||
-           !permits(c,r,region))return false;
+        if(r.needs_retrofit||!permits(c,r,region)||!service_connected(c,r,owner,region))
+            return false;
         if(r.tech_id.empty())return true;
         const auto active=active_site_tech.find(r.site);
         return active!=active_site_tech.end()&&active->second==r.tech_id&&
@@ -494,7 +576,67 @@ struct DomainState {
             append(opening_month,"daily-resource-regeneration",id);
         }
     }
+    void check_grid(const phasec::IntegratedWorld& c,const std::string& region,
+                    const LocalGrid& grid)const {
+        const auto& unit=generator(grid.technique);
+        require(site_archetypes.contains(grid.site)&&
+                site_archetypes.at(grid.site)=="vic3_115.development.power_plants"&&
+                c.facilities().contains(grid.site)&&c.facility(grid.site).region==region&&
+                grid.loss_per_run>=0&&grid.loss_per_run<unit.gross&&
+                grid.transfer_limit>0&&grid.rate>0&&
+                (unit.technology.empty()||technologies.contains(unit.technology)),
+                "invalid local power contract");
+    }
+    void check_deliveries(const phasec::IntegratedWorld& c)const {
+        for(const auto& [region,grid]:grids) {
+            check_grid(c,region,grid);
+            require(!c.has_market(region,"electricity"),"grid power cannot be warehoused");
+        }
+        if(!grids.empty())
+            for(const auto& [k,q]:c.physical_inventory())
+                require(k.good_id!="electricity"||!grids.contains(k.region_id)||q==0,
+                        "stored electricity on local grid");
+        using Period=std::pair<std::int64_t,std::string>;
+        std::map<Period,Quantity> metered,produced;
+        std::map<std::string,std::int64_t> last;
+        for(const auto& bill:deliveries) {
+            const auto& grid=grids.at(bill.region);
+            require(!bill.draws.empty()&&bill.month>=0&&bill.month<=c.month()&&bill.day>=0&&
+                    (!last.contains(bill.region)||last.at(bill.region)<bill.day),
+                    "duplicate or invalid dispatch date");
+            last[bill.region]=bill.day;
+            Quantity requested=0,delivered=0;
+            std::string previous;
+            for(const auto& draw:bill.draws) {
+                const auto& r=recipes.at(draw.recipe);
+                const auto units=power_units(r);
+                require(units>0&&previous<draw.recipe&&draw.requested>0&&draw.batches>=0&&
+                        draw.batches<=draw.requested&&c.facility(r.site).region==bill.region,
+                        "invalid metered order");
+                previous=draw.recipe;
+                requested=phaseb::add_checked(requested,product(units,draw.requested));
+                delivered=phaseb::add_checked(delivered,product(units,draw.batches));
+                if(draw.batches) {
+                    auto& count=metered[{bill.month,draw.recipe}];
+                    count=phaseb::add_checked(count,draw.batches);
+                }
+            }
+            require(requested==bill.requested&&delivered==bill.delivered&&
+                    delivered<=grid.transfer_limit&&bill.runs==grid.runs_for(delivered)&&
+                    bill.generated==product(bill.runs,generator(grid.technique).gross)&&
+                    bill.loss==product(bill.runs,grid.loss_per_run)&&
+                    bill.curtailed==bill.generated-bill.loss-delivered&&
+                    bill.paid==product(delivered,grid.rate),"unbalanced power service");
+        }
+        for(const auto& run:actual_production_runs) {
+            if(!recipes.at(run.recipe).requires_same_stage_nonstorable_energy)continue;
+            auto& count=produced[{run.month,run.recipe}];
+            count=phaseb::add_checked(count,run.batches);
+        }
+        require(metered==produced,"unmetered electric production");
+    }
     void finalize(const phasec::IntegratedWorld& c) {
+        check_deliveries(c);
         for(auto& [id,p]:constructions) {
             require(p.work_required>0 && p.accepted_work>=0 &&
                     p.accepted_work<=p.work_required && p.paid_work<=p.capitalized_work &&
@@ -885,6 +1027,14 @@ class Stage {
             (c_.has_country_treasury(*sovereign) &&
              project.client==c_.country_treasury(*sovereign));
     }
+    // The transient order book is owned by DailyGame's atomic day plan.
+    const IndustryRecipe* powered_order_{};
+    using PowerBook=std::map<std::string,PowerDelivery>;
+    using CrewUse=std::map<std::string,People>;
+    void reserve_power(PowerBook&,CrewUse&,const std::string&,Quantity,Money,
+                       int,int,std::int64_t,const std::set<std::string>&,bool);
+    void dispatch_power(const PowerBook&,int,int);
+    void settle_power(const PowerBook&);
     // Only the campaign offer dispatcher may enroll this public project.
     friend class vic25::p0::DailyGame;
     const char* public_construction_rejection(const std::string& country,
@@ -1443,19 +1593,22 @@ public:
         must(4);
         const auto& r=d_.recipes.at(recipe);
         const auto& f=c_.facility(r.site);
+        require(!r.requires_same_stage_nonstorable_energy||powered_order_==&r,
+                "electric lot requires simultaneous dispatch");
         require(batches>0 && !f.owner.empty() && d_.operable(c_,r,f.owner,f.region),
                 "manufacture requires a lawful, installed and serviceable technique");
         require(batches<=d_.qualified_crews(c_,r,f.owner,c_.phase_d_shared_labor_used(f.owner)),
                 "insufficient qualified crew");
         const auto capacity=product(batches,r.capacity_per_batch);
         const auto workers=product(batches,r.workers_per_batch);
-        for(const auto& x:r.inputs)
+        const auto materials=recipe_input_totals(r);
+        for(const auto& x:materials)
             require(c_.stock(f.owner,f.region,x.good)>=product(batches,x.per_unit),
                     "production ingredient not delivered");
         occupy_labor(f.owner,workers);
         occupy_site(r.site,capacity);
         std::vector<std::pair<std::string,Quantity>> inputs,outputs;
-        for(const auto& x:r.inputs)inputs.emplace_back(x.good,product(batches,x.per_unit));
+        for(const auto& x:materials)inputs.emplace_back(x.good,product(batches,x.per_unit));
         const auto yield_rule=recipe_yield_rule(d_,c_,r,f.region);
         const auto adjusted=[&](Quantity per_unit)->Quantity {
             return yield_rule.adjusted(product(batches,per_unit));
@@ -1464,6 +1617,10 @@ public:
         for(const auto& x:r.byproducts)
             outputs.emplace_back(x.good,adjusted(x.per_unit));
         c_.phase_d_transform(f.owner,f.region,inputs,outputs,workers);
+        if(r.requires_same_stage_nonstorable_energy) {
+            auto& cost=c_.p1_value_added_.back().intermediate_input;
+            cost=phaseb::add_checked(cost,product(batches,d_.power_cost(r,f.region)));
+        }
         d_.cumulative_nonmarket_waste[recipe]=phaseb::add_checked(
             d_.cumulative_nonmarket_waste[recipe],
             product(batches,r.nonmarket_waste_per_batch));
@@ -1761,7 +1918,7 @@ public:
         for(const auto& [id,r]:d_.recipes) {
             (void)id;
             if(r.site==site && r.tech_id==tech && !r.needs_retrofit &&
-               !r.requires_same_stage_nonstorable_energy && d_.permits(c_,r,f.region))compatible=true;
+               d_.service_connected(c_,r,f.owner,f.region) && d_.permits(c_,r,f.region))compatible=true;
         }
         require(compatible,"no compatible commissioned recipe for adoption");
         for(const auto& [month,targets]:d_.pending_adoptions)
@@ -1959,6 +2116,11 @@ public:
     }
     // Site-bound recipes use original Stage4 transforms and declared tech.
     // There are deliberately no fictional fixed Vic3 per-level coefficients.
+    void seed_power_grid(const std::string& region,LocalGrid grid) {
+        require(core_.commit_id()==0&&!domain_.grids.contains(region),"grid after start or duplicate");
+        domain_.check_grid(core_,region,grid);
+        domain_.grids.emplace(region,std::move(grid));
+    }
     void seed_building_recipe(IndustryRecipe recipe) {
         require(core_.commit_id()==0 && !recipe.site.empty(),
                 "invalid building recipe seed time or site");
@@ -2275,3 +2437,5 @@ public:
     }
 };
 } // namespace vic25::phased
+
+#include "vic25/power_dispatch_impl.hpp"

@@ -56,7 +56,7 @@ inline daily::World start(bool failed_harvest=false) {
     d.seed_standard_industries();
     auto& pop=c.seed_population();
     phaseb::Education training;
-    training.literacy=65;training.occupational_skill=45;
+    training.literacy=65;training.occupational_skill=65;
     auto general=training;
     general.occupational_skill=15;
     const auto employee=pop.economic_profile(
@@ -105,11 +105,11 @@ inline daily::World start(bool failed_harvest=false) {
     c.seed_actor("HH:"+std::to_string(elders),100);
     pop.seed_population(elder,retired,elders,2,serial++);
     struct Source {std::string good,type;int workers;bool renewable;};
-    for(const auto& src:std::array<Source,7>{{
+    for(const auto& src:std::array<Source,8>{{
         {"grain","wheat_farms",16,true},{"fabric","cotton_plantations",9,true},
         {"dye","dye_plantations",2,true},{"sugar","sugar_plantations",6,true},
         {"wood","logging_camps",10,true},{"coal","coal_mines",8,false},
-        {"iron","iron_mines",8,false}}}) {
+        {"iron","iron_mines",14,false},{"copper","copper_mines",2,false}}}) {
         const auto owner="SOURCE:"+src.good;
         staff(owner,src.workers);
         const auto title=(src.renewable?"land:":"mining_right:")+src.good;
@@ -131,7 +131,8 @@ inline daily::World start(bool failed_harvest=false) {
         if(!depleted)c.seed_stock(owner,district,src.good,src.workers*3);
     }
     struct Line {std::string good,type,upgrade;int workers,price,target;};
-    for(const auto& line:std::array<Line,4>{{
+    for(const auto& line:std::array<Line,5>{{
+        {"engines","motor_industries","",10,48,24},
         {"steel","steel_mills","converter",10,30,36},
         {"tools","tooling_workshops","machined",10,60,24},
         {"clothes","textile_mills","power_loom",10,27,56},
@@ -145,18 +146,27 @@ inline daily::World start(bool failed_harvest=false) {
             "vic3_115.urban."+line.type);
         std::map<std::string,Quantity> stock;
         for(const auto& m:phased::industry_methods()) {
-            if(m.building!=line.type||(!m.technology.empty()&&m.key!=line.upgrade))continue;
+            const bool electric=m.key=="arc"||m.key=="electric_sewing";
+            if(m.building!=line.type||(!m.technology.empty()&&m.key!=line.upgrade&&!electric))continue;
             if(!m.technology.empty()) {
                 d.seed_technology({m.technology,{},false});
                 d.seed_knowledge(firm,m.technology,phased::KnowledgeLevel::usable);
             }
             d.seed_building_recipe(m.recipe(line.good));
-            for(const auto& in:m.ingredients)
+            for(const auto& in:phased::recipe_input_totals(m.recipe(line.good)))
                 stock[in.good]=std::max(stock[in.good],in.per_unit*3);
         }
         for(const auto& [good,units]:stock)
             if(!(failed_harvest&&good=="grain"))c.seed_stock(firm,district,good,units);
     }
+    staff("UTILITY",4);
+    geo.seed_building_in_province("station","UTILITY",1,62,
+        "vic3_115.development.power_plants");
+    d.seed_technology({"steam_turbine",{},false});
+    d.seed_knowledge("UTILITY","steam_turbine",phased::KnowledgeLevel::usable);
+    d.seed_power_grid(district,{"station","turbine",10,1,22});
+    for(const auto& row:phased::generator("turbine").materials)
+        c.seed_stock("UTILITY",district,row.good,row.per_unit*3);
     // A blueprint alone creates no facility. The client competes for labor,
     // keeps a cash reserve and pays for verified work before commissioning.
     staff("BUILDER",2);

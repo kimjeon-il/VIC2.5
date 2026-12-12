@@ -128,7 +128,7 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
     q.recipe=recipe.id;
     if(recipe.outputs.empty()||recipe.inputs.empty()||
        recipe.workers_per_batch<=0||recipe.capacity_per_batch<=0||
-       recipe.needs_retrofit||recipe.requires_same_stage_nonstorable_energy)
+       recipe.needs_retrofit)
         return q;
     const auto site=c.facilities().find(recipe.site);
     if(site==c.facilities().end() &&
@@ -137,7 +137,37 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
         planned->target_capacity<=0))return q;
     q.owner=site==c.facilities().end()?planned->client:site->second.owner;
     q.region=site==c.facilities().end()?planned->region:site->second.region;
-    if(c.firm_bankrupt(q.owner))return q;
+    if(c.firm_bankrupt(q.owner)||!domain.service_connected(c,recipe,q.owner,q.region))return q;
+    if(recipe.requires_same_stage_nonstorable_energy) {
+        if(site==c.facilities().end()||day<1||days<28)return q;
+        const auto& grid=domain.grids.at(q.region);
+        const auto& plant=c.facility(grid.site);
+        auto runs=domain.generator_capacity(c,grid,day,days);
+        // Only existing local fuel can be offered before production.
+        Money available=std::max<Money>(0,c.phase_d_cash_available(plant.owner));
+        for(const auto& row:phased::generator(grid.technique).materials) {
+            const auto held=c.phase_d_material_available(plant.owner,q.region,row.good);
+            auto usable=held;
+            if(c.has_market(q.region,row.good)) {
+                const auto price=c.market(q.region,row.good).price;
+                for(const auto& [key,stock]:c.physical_inventory())
+                    if(stock>0&&key.region_id==q.region&&key.good_id==row.good&&
+                       key.holder_id!=plant.owner&&key.holder_id!=q.owner&&c.has_actor(key.holder_id))
+                        usable=phaseb::add_checked(usable,c.phase_d_material_available(
+                            key.holder_id,q.region,row.good));
+                usable=std::min(usable,phaseb::add_checked(held,available/price));
+                available-=positive_mult(std::max<Quantity>(0,
+                    std::min(usable,positive_mult(runs,row.per_unit))-held),price);
+            }
+            runs=std::min(runs,usable/row.per_unit);
+        }
+        q.inputs_per_batch=domain.power_cost(recipe,q.region);
+        q.feasible_supply_batches=std::min({
+            grid.transfer_limit/phased::power_units(recipe),
+            positive_mult(runs,grid.net())/phased::power_units(recipe),
+            c.phase_d_cash_available(q.owner)/q.inputs_per_batch});
+        if(q.feasible_supply_batches<=0)return q;
+    }
     if(compare_installation&&!recipe.tech_id.empty()) {
         if(!phased::production_method(recipe)||site==c.facilities().end()||
            !domain.permits(c,recipe,q.region)||
