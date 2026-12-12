@@ -318,6 +318,41 @@ static void public_employment_pays_net_without_self_tax_revenue() {
                      daily::SnapshotCodec::encode(arrears_replay.world()),
                  "public same-wallet arrears must survive exact resume");
 }
+static void wage_origin_survives_late_payment() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("OWNER",90);core.seed_actor("MILL",10);
+    core.seed_government("A","HEAD","PM",5,3);
+    core.seed_country_income_tax("A",200'000);
+    core.p1_set_incorporation("R",false);
+    const auto worker=people(gh,"R",1,"worker");
+    auto& pop=core.seed_population();
+    const auto wallet="HH:"+std::to_string(pop.slice(worker).key.household);
+    pop.hire(worker,1,"MILL","worker",3100,{});
+    auto world=daily::World::adopt(std::move(gh),21);
+    phasegh::World::Plan accrue;
+    accrue[5].push_back([worker,day=world.day_index()](phasegh::Stage& s) {
+        auto& c=s.phase_c();
+        c.phase_time_accrue_live_contract_wage(worker,"MILL","JAN",1,31,day,"manufacturing");
+        c.phase_time_settle_wage_arrears(day);
+    });
+    accrue[9].push_back([](phasegh::Stage& s) {s.phase_c().p1_set_incorporation("R",true);});
+    world.advance_day(accrue);
+    auto again=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(world));
+    phasegh::World::Plan settle;
+    settle[5].push_back([day=world.day_index()](phasegh::Stage& s) {
+        auto& c=s.phase_c();
+        c.pay("OWNER","MILL",90);
+        c.phase_time_settle_wage_arrears(day);
+    });
+    world.advance_day(settle);again.advance_day(settle);
+    const auto& live=world.engine().base().core().core();
+    require_test(live.cash(wallet)==100&&live.cash("A")==0&&live.wage_arrears().empty()&&
+        daily::SnapshotCodec::encode(world)==daily::SnapshotCodec::encode(again),
+        "later incorporation must not tax pre-incorporation wage debt");
+}
 static void protect_today_coupon_from_discretionary_spending() {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -4798,6 +4833,7 @@ int main(){
         fitting_purchase_requires_wages_and_consumes_real_stock();
         independent_workshop_must_pay_for_its_real_inputs();
         public_employment_pays_net_without_self_tax_revenue();
+        wage_origin_survives_late_payment();
         protect_today_coupon_from_discretionary_spending();
         small_public_wages_reduce_expense_without_recording_tax_revenue();
         automatic_wage_withholding_rereads_office_funding();

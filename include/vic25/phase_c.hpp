@@ -4086,7 +4086,8 @@ public:
     // even if its live household did not start with a financial actor.
     // Register only that household and never seed a balance or bank posting.
     void phase_time_accrue_live_contract_wage(Id worker,const std::string& employer,
-            const std::string& claim,int day,int days_in_month,std::int64_t today) {
+            const std::string& claim,int day,int days_in_month,std::int64_t today,
+            std::string_view sector={}) {
         require_stage({5});
         if(!people_.has_slice(worker))return;
         const auto* job=people_.job(worker);
@@ -4116,6 +4117,10 @@ public:
         }
         accrue_contract_wage(claim,employer,wallet,treasury,
                             governed?country:"",gross,today,governed);
+        // The worker may change region or occupation before a partial
+        // payment. Preserve source evidence on the outstanding claim only.
+        if(governed)wage_sources_.emplace(claim,std::make_tuple(demo.region,
+            std::string(sector),false));
     }
     void phase_time_accrue_contract_wage(const std::string& claim_id,
                                           const std::string& employer,
@@ -4162,7 +4167,7 @@ public:
             const std::function<void(const WageArrearsClaim&,Money)>& observe_settlement={}) {
         require_stage({5});
         std::map<std::string,std::int32_t> country_enforcement;
-        std::map<std::string,int> country_collectible_rate;
+        std::map<std::string,int> collection_by_country;
         std::optional<P1PopulationTotals> payroll_population;
         std::optional<std::map<std::string,std::string>> frontier_households;
         const auto same_day_exempt=[&](const WageArrearsClaim& claim) {
@@ -4181,6 +4186,9 @@ public:
         };
         for(auto it=wage_arrears_.begin();it!=wage_arrears_.end();) {
             auto& claim=it->second;
+            const auto source=wage_sources_.find(claim.id);
+            if(source!=wage_sources_.end()&&claim.issued_day==today)
+                std::get<2>(source->second)=same_day_exempt(claim);
             const Money free=std::max<Money>(0,
                 phase_d_cash_available(claim.employer));
             Money enforceable=free;
@@ -4202,22 +4210,14 @@ public:
             if(paid<=0){++it;continue;}
             int tax=income_tax_ppm_;
             if(!claim.country.empty()&&governments_.contains(claim.country)) {
-                const auto [rate,first]=country_collectible_rate.try_emplace(claim.country);
-                if(first) {
-                    rate->second=income_tax_ppm(claim.country);
-                    if(rate->second>0) {
-                        const auto admin=p1_bureaucracy_for_batch(
-                            claim.country,payroll_population);
-                        // Apply the same verified national tax waste as
-                        // scenario payroll, before carrying fractions of
-                        // the collectible amount for actual paid wages.
-                        if(admin.capacity.complete)
-                            rate->second=static_cast<int>(phaseb::mul_checked(
-                                rate->second,1'000'000-admin.tax_waste_ppm)/1'000'000);
-                    }
-                }
-                tax=rate->second;
-                if(tax>0&&same_day_exempt(claim))tax=0;
+                const auto [collection,first]=collection_by_country.try_emplace(claim.country);
+                if(first)collection->second=wage_collection_ppm(claim.country,&payroll_population);
+                const bool known=source!=wage_sources_.end();
+                const bool exempt=known?std::get<2>(source->second):same_day_exempt(claim);
+                const std::string_view sector=known?std::string_view(std::get<1>(source->second)):
+                                                    std::string_view{};
+                tax=exempt?0:collectible_wage_tax_rate(claim.country,sector,
+                    income_tax_ppm(claim.country),collection->second);
             }
             const auto tax_key=std::pair{claim.worker,claim.treasury};
             const auto prior=wage_tax_fraction_.find(tax_key);
@@ -4256,7 +4256,10 @@ public:
                 paid_staff_this_month_[claim.employer],paid);
             claim.outstanding-=paid;
             events_.push_back("earned-wage-arrears-paid");
-            if(claim.outstanding==0)it=wage_arrears_.erase(it);
+            if(claim.outstanding==0) {
+                wage_sources_.erase(claim.id);
+                it=wage_arrears_.erase(it);
+            }
             else ++it;
         }
     }
@@ -4614,6 +4617,47 @@ private:
     [[nodiscard]] P1BureaucracyView p1_bureaucracy_for_batch(
         const std::string& country,std::optional<P1PopulationTotals>& population)const;
 
+    [[nodiscard]] int wage_collection_ppm(const std::string& authority,
+            std::optional<P1PopulationTotals>* population)const {
+        const auto admin=population?p1_bureaucracy_for_batch(authority,*population):
+                                      p1_bureaucracy(authority);
+        return admin.capacity.complete?1'000'000-admin.tax_waste_ppm:1'000'000;
+    }
+    [[nodiscard]] int collectible_wage_tax_rate(const std::string& authority,
+            std::string_view source_industry,int rate,int collected_ppm)const {
+        // Sector-specific IG tax traits change a real taxable payroll
+        // withholding, never create government receipts. Industry is
+        // sourced from the actual Phase D recipe rather than product names.
+        int effective_rate=rate;
+        if(!authority.empty()&&governments_.contains(authority)&&
+           !source_industry.empty()) {
+            const auto key=[&]()->std::string {
+                if(source_industry=="bg_manufacturing"||
+                   source_industry=="MANU"||source_industry=="manufacturing")
+                    return "building_group_bg_manufacturing_tax_mult";
+                if(source_industry=="bg_agriculture"||
+                   source_industry=="agriculture")
+                    return "building_group_bg_agriculture_tax_mult";
+                if(source_industry=="bg_ranching"||
+                   source_industry=="ranching")
+                    return "building_group_bg_ranching_tax_mult";
+                if(source_industry=="bg_plantations"||
+                   source_industry=="plantations")
+                    return "building_group_bg_plantations_tax_mult";
+                return "";
+            }();
+            if(!key.empty()) {
+                const auto adjustment=phaseb::add_checked(
+                    p2_modifier_ppm(authority,key),
+                    p3_trait_modifier_ppm(authority,key));
+                const auto multiplier=std::clamp<std::int64_t>(
+                    1'000'000+adjustment,0,2'000'000);
+                effective_rate=static_cast<int>(std::min<std::int64_t>(
+                    1'000'000,phaseb::mul_checked(rate,multiplier)/1'000'000));
+            }
+        }
+        return static_cast<int>(phaseb::mul_checked(effective_rate,collected_ppm)/1'000'000);
+    }
     void wages_under_law_impl(const std::string& payer,const std::string& worker,
                               const std::string& treasury,Money gross,
                               const std::string& country,
@@ -4637,45 +4681,10 @@ private:
             else if(governments_.size()>1)
                 ensure(treasury==authority,"national treasury binding required");
         }
-        // Sector-specific IG tax traits change a real taxable payroll
-        // withholding, never create government receipts. Industry is
-        // sourced from the actual Phase D recipe rather than product names.
-        int effective_rate=rate;
-        if(!authority.empty()&&governments_.contains(authority)&&
-           !source_industry.empty()) {
-            const auto key=[&]()->std::string {
-                if(source_industry=="bg_manufacturing"||
-                   source_industry=="manufacturing")
-                    return "building_group_bg_manufacturing_tax_mult";
-                if(source_industry=="bg_agriculture"||
-                   source_industry=="agriculture")
-                    return "building_group_bg_agriculture_tax_mult";
-                if(source_industry=="bg_ranching"||
-                   source_industry=="ranching")
-                    return "building_group_bg_ranching_tax_mult";
-                if(source_industry=="bg_plantations"||
-                   source_industry=="plantations")
-                    return "building_group_bg_plantations_tax_mult";
-                return "";
-            }();
-            if(!key.empty()) {
-                const auto adjustment=phaseb::add_checked(
-                    p2_modifier_ppm(authority,key),
-                    p3_trait_modifier_ppm(authority,key));
-                const auto multiplier=std::clamp<std::int64_t>(
-                    1'000'000+adjustment,0,2'000'000);
-                effective_rate=static_cast<int>(std::min<std::int64_t>(
-                    1'000'000,phaseb::mul_checked(rate,multiplier)/1'000'000));
-            }
-        }
-        Money withholding=positive_product(gross,effective_rate)/1'000'000;
-        if(!authority.empty()&&governments_.contains(authority)) {
-            const auto admin=population?p1_bureaucracy_for_batch(authority,*population):
-                                         p1_bureaucracy(authority);
-            if(admin.capacity.complete)
-                withholding=phaseb::mul_checked(withholding,
-                    1'000'000-admin.tax_waste_ppm)/1'000'000;
-        }
+        const auto admin=!authority.empty()&&governments_.contains(authority)?
+            wage_collection_ppm(authority,population):1'000'000;
+        const auto effective_rate=collectible_wage_tax_rate(authority,source_industry,rate,admin);
+        const auto withholding=p4_scaled(gross,effective_rate,1'000'000);
         wages(payer,worker,treasury,gross,withholding);
     }
 public:
@@ -6276,6 +6285,12 @@ public:
             ensure(money_.has_account(account(holder,"bond_coupon_receivable"))&&
                    money_.balance(account(holder,"bond_coupon_receivable"))==
                      amount,"sovereign bond coupon creditor not backed");
+        for(const auto& [id,source]:wage_sources_) {
+            const auto& [region,sector,exempt]=source;
+            (void)exempt;
+            ensure(wage_arrears_.contains(id)&&!wage_arrears_.at(id).country.empty()&&
+                   sovereignty_.contains(region)&&sector.size()<=128,"invalid wage origin");
+        }
         for(const auto& [key,fraction]:wage_tax_fraction_)
             ensure(key.first!=key.second&&actors_.contains(key.first)&&
                    actors_.contains(key.second)&&fraction>0&&
@@ -6474,6 +6489,7 @@ private:
     std::map<std::pair<std::string,std::string>,Money> sovereign_coupon_due_;
     std::map<std::pair<std::string,std::string>,Money> sovereign_coupon_fraction_;
     std::map<std::string,WageArrearsClaim> wage_arrears_;
+    std::map<std::string,std::tuple<std::string,std::string,bool>> wage_sources_;
     static constexpr Money wage_tax_denominator_=1'000'000;
     std::map<std::pair<std::string,std::string>,Money> wage_tax_fraction_;
     std::map<std::string,std::int64_t> bankrupt_firms_;

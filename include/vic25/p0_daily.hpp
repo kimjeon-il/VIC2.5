@@ -2212,6 +2212,32 @@ public:
         auto salary_shortfall=std::make_shared<std::set<std::string>>();
         auto new_wage_reservations=std::make_shared<
             std::vector<std::tuple<std::string,std::string,Money>>>();
+        // Resolve sector from commissioned sites in the worker's region.
+        // Mixed and unclassified employers get only the ordinary country rate.
+        using SectorIndex=std::map<std::pair<std::string,std::string>,std::string>;
+        auto sectors=std::make_shared<SectorIndex>();
+        for(const auto& [site,f]:game_c.facilities()) {
+            const auto it=industry.site_archetypes.find(site);
+            const auto* type=it==industry.site_archetypes.end()?nullptr:building::find(it->second);
+            std::string group;
+            if(type) {
+                if(type->industry=="MANU")group="manufacturing";
+                else if(type->throughput_modifier=="building_group_bg_plantations_throughput_add")
+                    group="plantations";
+                else if(type->throughput_modifier=="building_group_bg_agriculture_throughput_add")
+                    group="agriculture";
+                else if(type->throughput_modifier=="building_group_bg_ranching_throughput_add")
+                    group="ranching";
+            }
+            auto [position,first]=sectors->try_emplace({f.owner,f.region},group);
+            if(!first&&position->second!=group)position->second.clear();
+        }
+        const auto sector_for=[sectors](const auto& c,Id id,const std::string& owner)->std::string_view {
+            if(!c.people().has_slice(id))return {};
+            const auto& region=c.people().demographic(c.people().slice(id).key.demographic).region;
+            const auto it=sectors->find({owner,region});
+            return it==sectors->end()?std::string_view{}:std::string_view(it->second);
+        };
         std::set<Id> preplanned_payroll_slices;
         // A real Employment contract can pay a real household wallet each
         // calendar day. The C bank/tax ledger remains the sole authority.
@@ -2258,20 +2284,20 @@ public:
                     *reserved=payable;
                 });
             plan[5].push_back(
-                [slice_id,employer,purpose,date,dim,reserved,
+                [slice_id,employer,purpose,date,dim,reserved,sector_for,
                  today=world_.day_index()](phasegh::Stage& gh) {
                     auto& c=gh.phase_c();
                     if(*reserved>0)
                         c.phase_d_release_cash(employer,purpose,*reserved);
                     c.phase_time_accrue_live_contract_wage(
-                        slice_id,employer,purpose,date.day,dim,today);
+                        slice_id,employer,purpose,date.day,dim,today,sector_for(c,slice_id,employer));
                 });
         }
         // Jobs accepted at Stage2 did not exist when the Stage1 wage plan
         // was assembled. Accrue their first day's real salary at Stage5
         // rather than silently giving newly recruited workers an unpaid day.
         // Those claims join the same C arrears and tax settlement below.
-        plan[5].push_back([preplanned_payroll_slices,scenario_payroll,
+        plan[5].push_back([preplanned_payroll_slices,scenario_payroll,sector_for,
                            date,dim,today=world_.day_index()](phasegh::Stage& gh) {
             auto& c=gh.phase_c();
             for(const auto& [slice_id,job]:c.people().jobs()) {
@@ -2282,7 +2308,7 @@ public:
                 const auto claim="P0:CONTRACT-WAGE:"+
                     std::to_string(today)+":"+std::to_string(slice_id);
                 c.phase_time_accrue_live_contract_wage(
-                    slice_id,job.employer,claim,date.day,dim,today);
+                    slice_id,job.employer,claim,date.day,dim,today,sector_for(c,slice_id,job.employer));
             }
         });
         // Earned wages are accrued by the preceding Stage5 employer

@@ -509,6 +509,10 @@ struct SnapshotCodec {
             ar(w.wage_arrears_);
             ar(w.bankrupt_firms_);
         }
+        if(!w.wage_sources_.empty()) {
+            ar(std::string("VIC25_PHASEC_WAGE_SOURCES_1"));
+            ar(w.wage_sources_);
+        }
         if(!w.wage_tax_fraction_.empty()) {
             ar(std::string("VIC25_PHASEC_WAGE_TAX_FRACTION_1"));
             ar(w.wage_tax_fraction_);
@@ -726,7 +730,7 @@ struct SnapshotCodec {
         bool seen_elections=false,seen_fiscal=false,seen_interest=false,
              seen_civilian_spending=false,seen_wage_tax_levels=false,seen_base_minting=false,
              seen_government_wage_levels=false,seen_country_operating_samples=false,
-             seen_birth_days=false,seen_wages=false,seen_wage_tax=false,seen_bonds=false,
+             seen_birth_days=false,seen_wages=false,seen_wage_sources=false,seen_wage_tax=false,seen_bonds=false,
              seen_armies=false,seen_estates=false,seen_p1=false,
              seen_p1_capacities=false,seen_p1_bureaucracy=false,
              seen_value_added=false,seen_military_standing=false,
@@ -742,7 +746,12 @@ struct SnapshotCodec {
         while(is.peek()!=std::char_traits<char>::eof()) {
             std::string extension;
             ar(extension);
-            if(extension=="VIC25_PHASEC_COUNTRY_ELECTIONS_1"&&!seen_elections) {
+            if(extension=="VIC25_PHASEC_WAGE_SOURCES_1"&&!seen_wage_sources) {
+                seen_wage_sources=true;
+                ar(w.wage_sources_);
+                if(w.wage_sources_.empty()||w.wage_sources_.size()>5'000'000)
+                    throw std::runtime_error("invalid wage sources extension");
+            } else if(extension=="VIC25_PHASEC_COUNTRY_ELECTIONS_1"&&!seen_elections) {
                 seen_elections=true;
                 ar(w.country_elections_);
                 ar(w.country_election_months_);
