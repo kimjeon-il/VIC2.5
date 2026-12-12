@@ -45,7 +45,7 @@ inline daily::World start(const Opening& opening={}) {
     statute("land_reform",opening.land);
     statute("trade_policy","protectionism");
     statute("migration","no_migration_controls");
-    c.seed_country_wage_tax_level("A",phasec::WageTaxLevel::low);
+    c.seed_country_wage_tax_level("A",phasec::WageTaxLevel::medium);
     d.seed_administrative_studies();
     d.seed_technology({"mechanization",{"statistics"},false});
     d.seed_technology({"surveying",{"mechanization"},false});

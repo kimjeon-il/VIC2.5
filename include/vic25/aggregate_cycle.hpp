@@ -524,10 +524,18 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         p.cash-=p.spent+tax;n.flow.consumption+=tax;
         const auto count=b.slice(p.id).count;
         const auto saving=std::max<Q>(0,p.cash-count*50)/(i==owners?8:30);
-        p.cash-=saving;n.savings+=saving;n.liquidity+=saving;
+        // Subscribe part of new saving as equity. A subscription cannot be lent again.
+        const Q equity=pct(saving,n.pool<60'000?75:n.pool<180'000?50:25);
+        p.cash-=saving;n.savings+=saving-equity;n.liquidity+=saving-equity;n.pool+=equity;
         if(n.days%7==6){
-            if(policy::deficit(p.spent+tax,p.needs)||p.cash<count*3)p.standard=std::max<Q>(1,p.standard-1);
-            else if(policy::can_upgrade(p.income,book.next_cost[i])&&p.cash>=count*10)p.standard=std::min<Q>(60,p.standard+1);
+            // Political hardship uses actual consumption. Wealth also considers
+            // a fortnight of cash reserves, smoothing a single failed order.
+            const Q purchasing_power=p.income+p.cash/14;
+            if(policy::deficit(purchasing_power,p.needs)&&p.cash<count*15)
+                p.standard=std::max<Q>(1,p.standard-1);
+            else if(policy::can_upgrade(purchasing_power,book.next_cost[i])&&
+                    p.cash>=count*10&&p.spent+tax>=p.needs/2&&book.next_cost[i]>0)
+                p.standard=std::min<Q>(60,p.standard+1);
         }
         standard+=p.standard*count;
     }
@@ -608,6 +616,11 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
 }
 inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     const Q before=phaseb::add_checked(n.money(),opening);
+    // Only liquid, unencumbered savings become capital on an approved project.
+    if(n.investment.site>=0&&n.pool<12'000&&n.liquidity>n.credit()){
+        const Q invested=std::min({n.savings,(n.liquidity-n.credit())/10,12'000-n.pool});
+        n.pool+=invested;n.liquidity-=invested;n.savings-=invested;
+    }
     n.flow={};n.capacity=0;n.private_paid=0;n.share=law.private_share;
     n.mechanized=law.mechanized;n.prospecting=law.discovery;
     choose(n,law,b);

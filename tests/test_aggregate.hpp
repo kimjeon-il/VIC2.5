@@ -126,6 +126,6 @@ static void check_aggregate(){
     ag::finance(borrower,treasury,blocked,0);
     check(borrower.defaulted&&borrower.crisis&&borrower.due>0&&borrower.flow.unfunded>0,
           "unserviceable national debt");
-    check(end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
+    check(end.defaults==0&&end.value_added>0&&end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
           end.mechanized&&end.prospecting&&end.states[0].survey>=100,"missing national activity");
 }
