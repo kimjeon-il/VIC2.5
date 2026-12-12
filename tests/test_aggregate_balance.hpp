@@ -115,6 +115,40 @@ inline void check_recovery(const daily::World& fixture){
         ag::households_close(n,b,0);
         check(firm.dividend==10'000&&p.standard==13&&!p.week_income,"distribution missed weekly review");
     }
+    {
+        auto maintenance=[&](Q raised,bool cut){
+            auto n=base;
+            n.inland.used=280;n.sea.used=190;
+            n.inland.cut=n.sea.cut=cut;
+            n.flow={};n.flow.civil=1000;n.flow.raised=raised;
+            std::array<ag::Book,2> books{};
+            Q cash=395'000;
+            ag::upkeep(n,books,cash,{});
+            const Q orders=ag::cost(n.states[0],books[0].upkeep)+ag::cost(n.states[1],books[1].upkeep);
+            check(orders==395'000-cash&&orders<=1000,"unfunded maintenance");
+            return orders;
+        };
+        check(maintenance(0,false)>0&&!maintenance(365'000,false)&&!maintenance(0,true),
+              "infrastructure purchases require traffic and free treasury");
+    }
+    {
+        auto n=base;
+        auto b=pop;
+        auto& site=n.states[1].sites[ag::mill];
+        const auto levels=site.levels;
+        const auto staff=n.jobs(b,1,ag::mill);
+        n.days=n.observations=28;
+        site.loss_days=15;
+        ag::Rules law;law.civil_wage=32;law.minimum_wage=15;
+        for(auto& day:n.history)day.plants[1][ag::mill]={200,40,80,200,800};
+        ag::labor(n,b,1,law);
+        const auto reduced=n.jobs(b,1,ag::mill);
+        n.days+=7;
+        for(auto& day:n.history)day.plants[1][ag::mill]={180,180,220,900,600};
+        ag::labor(n,b,1,law);
+        check(reduced>0&&reduced<staff&&n.jobs(b,1,ag::mill)>reduced&&site.levels==levels,
+              "temporary oversupply did not permit gradual recovery");
+    }
     // An unprofitable expansion must not consume the pool.
     base.days=base.observations=28;base.priority=-1;base.public_work={};base.investment={};
     for(auto& record:base.history){
@@ -190,6 +224,13 @@ inline void project(const daily::World& world,Annual first){
             n.validate(b,total-treasury);
         }
         if(y<=10||y%5==0)a.report("economy",y,n,treasury);
+        if(y==5||y==10||y==30){
+            for(int j=0;j<ag::companies;++j){
+                const auto& f=n.firms[j];
+                if(f.active)std::cerr<<"firm year "<<y<<" "<<ag::firm_names[j]<<" cash "<<f.cash
+                    <<" earned "<<f.retained<<" debt "<<f.debt<<'\n';
+            }
+        }
     }
 }
 } // namespace balance_test

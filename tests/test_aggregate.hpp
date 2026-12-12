@@ -229,6 +229,10 @@ static void check_aggregate(){
         annual.report("campaign",y,n,world.engine().base().core().core().cash("A"));
         check(!annual.stopped,"national production stopped");
     }
+    std::cerr<<"campaign years 8-10 retention_bp "<<late.per_capita()*10'000/first.per_capita()
+             <<" treasury_bp "<<world.engine().base().core().core().cash("A")*10'000/cash
+             <<" real_per_person "<<late.per_capita()<<" unemployment_bp "
+             <<late.jobless*10'000/late.workforce<<'\n';
     check(!economy_of(world).defaults&&late.consumed*first.people*100>=85*first.consumed*late.people,
           "unattended campaign failed to sustain first-year consumption");
 }

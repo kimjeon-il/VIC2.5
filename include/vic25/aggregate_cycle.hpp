@@ -128,7 +128,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 const Q orders=std::max<Q>(0,h.orders-h.made)/n.observations;
                 const Q additional=std::min(volume,orders);
                 if(additional*4<volume)continue;
-                if(!idle&&s.levels&&n.jobs(b,k,i)*10<job_capacity(i,s)*9)continue;
+                if(!idle&&s.levels&&n.jobs(b,k,i)*2<job_capacity(i,s))continue;
                 const Q crew=(staff*additional+volume-1)/volume;
                 operating=crew*s.wage+cost(r,input_orders(i,method,crew));
                 const Q expected=h.sold?(q.price+h.revenue/h.sold)/2:q.price;
@@ -577,6 +577,13 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         s.revenue=allocation.sold(r,good,s.produced,&activity.sold);
         activity.made=s.produced;
         activity.orders=activity.sold+q.buy-q.taken+q.imports;
+        const auto& other=n.states[1-k].market[good];
+        if(good!=power&&other.price>q.price+n.inland.freight){
+            // Include unmet orders reachable through still-free capacity.
+            // Filled inter-state sales are already in activity.sold.
+            activity.orders+=std::min(other.buy-other.taken+other.imports,
+                                      n.inland.capacity-n.inland.used);
+        }
         activity.expense=s.cost;activity.revenue=s.revenue;
         today.output+=s.produced*base[good];
         f.revenue+=s.revenue;f.cash+=s.revenue;
@@ -687,6 +694,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
             n.liquidity+=recovered;n.pool+=f.cash-recovered;n.credit_losses+=f.debt-recovered;
             if(f.debt>recovered)n.crisis=std::min<Q>(90,n.crisis+30);
             f.debt=f.cash=0;f.active=false;++n.failed;
+            for(auto& child:n.firms)if(child.parent==i){child.parent=-1;child.parent_pct=0;}
             for(auto& r:n.states)for(int j=0;j<=trade;++j)if(r.sites[j].owner==i&&j!=construction) {
                 if(r.sites[j].levels&&!r.sites[j].idle_days)r.sites[j].idle_days=1;
                 auto id=r.pop[j].id;
@@ -707,7 +715,13 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
         const Q public_part=pct(f.dividend,f.public_pct);
         out.dividends+=public_part;
         const Q parent=f.parent>=0&&n.firms[f.parent].active?pct(f.dividend,f.parent_pct):0;
-        if(parent)n.firms[f.parent].cash+=parent;
+        if(parent){
+            // Distribution received is available for future dividends.
+            // It is neither another product sale nor new value added.
+            auto& recipient=n.firms[f.parent];
+            recipient.cash+=parent;
+            recipient.retained=phaseb::add_checked(recipient.retained,parent);
+        }
         const auto private_part=f.dividend-public_part-parent;
         const Q workers=std::min(private_part,pct(f.dividend,f.worker_pct));
         for(int k=0;k<2;++k){

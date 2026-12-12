@@ -666,7 +666,7 @@ class PlayPanel:
         for group, mapping in (("세입", {"wages_tax":"임금세", "consumption":"소비세", "dividend_tax":"배당세",
                                        "dividends":"정부 배당", "poll":"인두세", "land":"토지세", "tariff":"관세"}),
                                ("세출", {"civil":"공무원 급여", "army":"군인 급여", "welfare":"복지",
-                                       "procurement":"물자 조달", "construction_paid":"공공 건설",
+                                       "procurement":"조달·시설 유지", "construction_paid":"공공 건설",
                                        "interest":"이자", "subsidies":"보조금"}),
                                ("자금 조달", {"raised":"신규 차입", "redeemed":"원금 상환"})):
             for key, label in mapping.items():
