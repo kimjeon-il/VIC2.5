@@ -28,7 +28,8 @@ inline std::int32_t IntegratedWorld::p1_region_decree_bonus_ppm(
 inline int IntegratedWorld::p1_consumption_tax_authority_cost(
         const std::string& country,const std::string& good)const {
     const int base=canonical_consumption_tax_authority_cost(aggregate_&&good=="food"?"groceries":
-                    aggregate_&&good=="fiber"?"fabric":good);
+                    aggregate_&&good=="fiber"?"fabric":
+                    aggregate_&&good=="power"?"electricity":good);
     if(!base||!has_country_treasury(country))return 0;
     const auto law=p2_selected_law(country,"taxation");
     if(!law||!canonical_consumption_tax_ppm(*law,WageTaxLevel::medium))return 0;
@@ -47,7 +48,7 @@ IntegratedWorld::p1_consumption_tax_choices(const std::string& country)const {
     if(!p1_consumption_tax_rate(country))return options;
     const auto budget=p1_authority_budget(country);
     if(aggregate_&&country=="A") {
-        for(auto good:{"grain","fish","meat","wood","oil","clothes","tools","food","fiber"}) {
+        for(auto good:{"grain","fish","meat","wood","oil","clothes","power","food","fiber"}) {
             const auto index=std::find(aggregate::labels.begin(),aggregate::labels.end(),std::string_view(good));
             if(index==aggregate::labels.end()||!aggregate_->market[index-aggregate::labels.begin()].buy)continue;
             const int cost=p1_consumption_tax_authority_cost(country,good);

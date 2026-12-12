@@ -318,6 +318,7 @@ def main():
                 now["national"]["military"] == 3 and now["national"]["duty"] == 20 and
                 now["national"]["subsidy"] == 100 and now["national"]["private_paid"] >= 0 and
                 now["national"]["market"]["power"]["imports"] == 0 and
+                now["national"]["gold_reference"] == max(1000, now["national"]["value_added"] * 73) and
                 now == run_a[11]["status"] and run_a[10]["status"] == run_a[12]["status"] and
                 all(not row["ok"] and row["status"] == run_a[12]["status"] for row in run_a[13:16]),
                 "aggregate policy, invalid action or replay mismatch")

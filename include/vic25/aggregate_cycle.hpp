@@ -293,11 +293,9 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     order(r,book.civil,treasury);
     const Q escrow=cost(r,book.civil);treasury-=escrow;
     book.public_ratio=ratio(escrow,requested);
-    const Q inactive=b.slice(r.pop[dependents].id).count;
-    if(law.welfare==1||law.welfare==2){
-        const auto target=law.welfare==1?inactive/4:n.jobless(b,k);
-        auto& p=r.pop[law.welfare==1?dependents:seekers];
-        const auto amount=pay(std::min(target,r.relief)*(law.welfare==1?4:6),out.welfare);
+    if(law.welfare==2){
+        auto& p=r.pop[seekers];
+        const auto amount=pay(std::min(n.jobless(b,k),r.relief)*6,out.welfare);
         p.cash+=amount;p.income+=amount;
     } else if(law.welfare==3){
         Q cap=r.relief;
@@ -333,6 +331,25 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
         book.works[tools]=book.builders/10;
     }
     order(r,book.works,book.builders*14);
+}
+// Pay a common rate after both regions have funded payroll and procurement.
+// Neither a new loan nor the order of the states can increase a pension.
+inline void pensions(Nation& n,const phaseb::World& b,Q& treasury){
+    std::array<Q,2> eligible{};
+    for(int k=0;k<2;++k){
+        const auto& r=n.states[k];
+        eligible[k]=std::min(b.slice(r.pop[dependents].id).count/4,r.relief);
+    }
+    const Q total=eligible[0]+eligible[1];
+    if(!total)return;
+    const Q rate=std::min<Q>(4,std::max<Q>(0,treasury-n.flow.raised)/total);
+    for(int k=0;k<2;++k){
+        const Q payment=eligible[k]*rate;
+        auto& p=n.states[k].pop[dependents];
+        p.cash+=payment;p.income+=payment;
+        treasury-=payment;n.flow.welfare+=payment;
+    }
+    n.flow.unfunded+=total*(4-rate);
 }
 inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law) {
     auto& r=n.states[k];
@@ -525,7 +542,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         const auto count=b.slice(p.id).count;
         const auto saving=std::max<Q>(0,p.cash-count*50)/(i==owners?8:30);
         // Subscribe part of new saving as equity. A subscription cannot be lent again.
-        const Q equity=pct(saving,n.pool<60'000?75:n.pool<180'000?50:25);
+        const Q equity=pct(saving,policy::equity_share(n.pool));
         p.cash-=saving;n.savings+=saving-equity;n.liquidity+=saving-equity;n.pool+=equity;
         if(n.days%7==6){
             // Political hardship uses actual consumption. Wealth also considers
@@ -630,7 +647,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         labor(n,b,k,law);
         for(auto& p:r.pop)p.income=0;
         for(int i=office;i<=barracks;++i)anticipated+=n.jobs(b,k,i)*(r.sites[i].wage+9);
-        if(law.welfare)anticipated+=b.slice(r.pop[dependents].id).count;
+        if(law.welfare>1)anticipated+=b.slice(r.pop[dependents].id).count;
         if(n.public_work.site>=0)anticipated+=pct(n.jobs(b,k,construction)*44,100-law.private_share);
     }
     finance(n,treasury,law,anticipated);
@@ -647,8 +664,9 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         for(auto& m:r.market){const Q previous=m.price;m={};m.price=previous;}
         produce(n,b,books[k],k,law);
         services(n,b,books[k],k,law,treasury);
-        consume(n,b,books[k],k,law);
     }
+    if(law.welfare==1)pensions(n,b,treasury);
+    for(int k=0;k<2;++k)consume(n,b,books[k],k,law);
     clear(n,law,b);
     for(int k=0;k<2;++k)settle(n,b,books[k],k,law,treasury);
     const auto works_cost=n.private_paid+n.flow.construction_paid;

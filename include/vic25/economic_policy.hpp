@@ -28,6 +28,14 @@ constexpr Amount throughput(Amount previous,Amount fill) {
     if(fill<50)return std::clamp<Amount>(previous-1,50,95);
     return std::min<Amount>(100,previous+1);
 }
+// The treasury is the gold reserve. Annualise current value added for a
+// guideline only. A second balance would create spendable cash twice.
+constexpr Amount gold_reference(Amount daily_value){
+    return std::max<Amount>(1000,73*std::clamp<Amount>(daily_value,0,1'000'000'000'000LL));
+}
+constexpr Amount equity_share(Amount pool){
+    return pool<60'000?75:pool<180'000?50:25;
+}
 constexpr Amount births(Amount wealth){
     return 4500-260*std::clamp<Amount>(wealth-10,0,15);
 }

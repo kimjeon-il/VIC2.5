@@ -71,6 +71,27 @@ static void check_aggregate(){
     auto fixture=ag::start();
     fixture.advance_day();
     const auto& b=fixture.engine().base().core().core().people();
+    {
+        auto pensions=economy_of(fixture);
+        pensions.flow={};
+        pensions.flow.raised=100;
+        ag::Q available=110;
+        pensions.states[0].relief=2;pensions.states[1].relief=3;
+        const auto first=pensions.states[0].pop[ag::dependents].cash;
+        const auto second=pensions.states[1].pop[ag::dependents].cash;
+        ag::pensions(pensions,b,available);
+        check(available==100&&pensions.flow.welfare==10&&pensions.flow.unfunded==10&&
+              pensions.states[0].pop[ag::dependents].cash-first==4&&
+              pensions.states[1].pop[ag::dependents].cash-second==6,"loan-funded or uneven pensions");
+        ag::Opening lean;lean.cash=0;
+        auto pension=ag::start(lean);
+        lean.welfare="no_social_security";
+        auto control=ag::start(lean);
+        pension.advance_day();control.advance_day();
+        check(!economy_of(pension).flow.welfare&&economy_of(pension).flow.raised>0&&
+              economy_of(pension).flow.raised==economy_of(control).flow.raised,
+              "pension demand raised borrowing");
+    }
     const auto route_test=[&](bool rail,bool closed,bool blockade){
         auto n=economy_of(fixture);
         for(auto& r:n.states)for(auto& q:r.market)q={};
@@ -128,4 +149,17 @@ static void check_aggregate(){
           "unserviceable national debt");
     check(end.defaults==0&&end.value_added>0&&end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
           end.mechanized&&end.prospecting&&end.states[0].survey>=100,"missing national activity");
+    for(int d=367;d<=1096;++d){
+        world.advance_day();
+        const auto& c=world.engine().base().core().core();
+        const auto& n=economy_of(world);
+        check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money()&&
+              c.people().population()==population+n.births-n.deaths,"long-run accounting");
+        if(d==731||d==1096)
+            std::cerr<<"national day "<<d<<" foreign "<<n.foreign<<" bank "<<n.liquidity
+                     <<" cash "<<c.cash("A")<<" debt "<<n.debt()<<" default "<<n.defaults
+                     <<" output "<<n.value_added<<" private "<<n.completed<<" public "<<n.public_done
+                     <<" failures "<<n.failed<<" unemployment "<<n.jobless(c.people(),0)+n.jobless(c.people(),1)
+                     <<" pool "<<n.pool<<" income "<<n.flow.receipts()<<" costs "<<n.flow.expenses()<<'\n';
+    }
 }

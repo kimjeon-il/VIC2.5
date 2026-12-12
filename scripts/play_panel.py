@@ -63,7 +63,7 @@ class PlayPanel:
     TAX_LEVELS = {"매우 낮음": "very_low", "낮음": "low", "보통": "medium",
                   "높음": "high", "매우 높음": "very_high"}
 
-    TAX_GOODS = {"food": "가공식품", "fiber": "직물 원료", "tools": "공구", "grain": "곡물", "fish": "생선", "fabric": "직물", "wood": "목재",
+    TAX_GOODS = {"power": "전력", "food": "가공식품", "fiber": "직물 원료", "tools": "공구", "grain": "곡물", "fish": "생선", "fabric": "직물", "wood": "목재",
                  "groceries": "식료품", "clothes": "의류", "furniture": "가구", "paper": "종이",
                  "services": "서비스", "transportation": "운송", "electricity": "전기",
                  "oil": "석유", "meat": "육류", "fruit": "과일", "coal": "석탄"}
@@ -636,6 +636,11 @@ class PlayPanel:
                 cap("well", r["petroleum"]) if r["survey"] >= 100 else "미발견",
                 cap("logging", r["timber"]), cap("fishery", r["fishing"]), r["rail"],
                 f"{r['access']}%", f"{r['collection']}%")
+        row("재정", "금 보유고", f"{self.current['treasury']:,}", "국고 잔액")
+        row("재정", "금 보유 기준", f"{n['gold_reference']:,}" if n["days"] else "—", "부가가치 연환산액의 20%")
+        row("재정", "가계 저축", f"{n['savings']:,}", "금융 부문")
+        row("재정", "가용 유동성", f"{n['liquidity']:,}", "금융 부문")
+        row("재정", "누적 대손", f"{n['credit_losses']:,}", "금융 부문")
         for group, mapping in (("세입", {"wages_tax":"임금세", "consumption":"소비세", "dividend_tax":"배당세",
                                        "dividends":"정부 배당", "poll":"인두세", "land":"토지세", "tariff":"관세"}),
                                ("세출", {"civil":"공무원 급여", "army":"군인 급여", "welfare":"복지",
