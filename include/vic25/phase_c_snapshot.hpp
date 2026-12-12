@@ -557,6 +557,10 @@ struct SnapshotCodec {
         if(!w.cabinets_.empty()) {
             ar(std::string("VIC25_PHASEC_MINISTRIES_1"));
             ar(w.cabinets_);ar(w.appointments_);
+            if(!w.retired_candidates_.empty()) {
+                ar(std::string("VIC25_PHASEC_RETIRED_CANDIDATES_1"));
+                ar(w.retired_candidates_);
+            }
         }
         if(!w.p1_lost_confidence_.empty()) {
             ar(std::string("VIC25_PHASEC_P1_CONFIDENCE_1"));
@@ -899,6 +903,11 @@ struct SnapshotCodec {
                 ar(w.cabinets_);ar(w.appointments_);
                 if(w.cabinets_.empty()||w.cabinets_.size()>100'000||w.appointments_.size()>100'000)
                     throw std::runtime_error("invalid cabinet extension");
+            } else if(extension=="VIC25_PHASEC_RETIRED_CANDIDATES_1"&&
+                      seen_ministries&&w.retired_candidates_.empty()) {
+                ar(w.retired_candidates_);
+                if(w.retired_candidates_.empty()||w.retired_candidates_.size()>1'000'000)
+                    throw std::runtime_error("invalid retired candidate history");
             } else if(extension=="VIC25_PHASEC_P1_CONFIDENCE_1"&&
                        !seen_confidence) {
                 seen_confidence=true;

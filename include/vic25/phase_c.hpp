@@ -2814,7 +2814,8 @@ public:
                            const std::string& anchor, const std::string& party) {
         require_stage({9});
         ensure(!election_id.empty() && !district.empty() && !party.empty() &&
-               person_anchors_.contains(anchor), "unknown election identity");
+               person_anchors_.contains(anchor)&&!retired_candidates_.contains(anchor),
+               "unknown election identity");
         const Id slice=person_anchors_.at(anchor);
         ensure(people_.has_slice(slice), "voter no longer exists");
         const auto& dem=people_.demographic(people_.slice(slice).key.demographic);
@@ -2831,7 +2832,8 @@ public:
     // Phase E uses the Phase C eligibility and named-person registry,
     // not a duplicated writable population/electoral ledger.
     [[nodiscard]] Id phase_e_anchor_slice(const std::string& anchor)const {
-        ensure(person_anchors_.contains(anchor),"unknown election anchor");
+        ensure(person_anchors_.contains(anchor)&&!retired_candidates_.contains(anchor),
+               "unknown election anchor");
         return person_anchors_.at(anchor);
     }
     [[nodiscard]] People phase_e_eligible_slice(Id slice)const {
@@ -5498,6 +5500,7 @@ public:
                 staged.people_.finish_native_calendar_month();
                 staged.people_.release_ineligible();
             }
+            if(n==10&&!staged.cabinets_.empty())staged.reconcile_cabinet_residents();
             if(n==10&&(!staged.p3_groups_.empty()||
                        !staged.p3_attitudes_.empty()||
                        !staged.p3_movements_.empty()||
@@ -5562,6 +5565,7 @@ public:
             if (n == 11) {
                 stage.reprice_markets();
             }
+            if(n==10&&!stage.cabinets_.empty())stage.reconcile_cabinet_residents();
             if(n==10&&(!stage.p3_groups_.empty()||
                        !stage.p3_attitudes_.empty()||
                        !stage.p3_movements_.empty()||
@@ -5596,7 +5600,7 @@ public:
                    !retired_typed_ids_.contains(newid),"invalid lineage/retirement");
 
         for (const auto& [anchor, slice]:person_anchors_) {
-            (void)anchor;
+            if(retired_candidates_.contains(anchor))continue;
             ensure(people_.has_slice(slice) && anchor_counts_.at(slice)<=people_.slice(slice).count,
                    "orphaned or duplicate voter identity");
         }
@@ -6703,6 +6707,8 @@ private:
     std::map<std::string, GovernmentState> governments_;
     // P1 stores constitutional choices and coalition identity only.
     std::map<std::string,Cabinet> cabinets_;
+    std::set<std::string> retired_candidates_;
+    void reconcile_cabinet_residents();
     using OfficeKey=std::pair<std::string,std::string>;
     std::map<std::int64_t,std::map<OfficeKey,Appointment>> appointments_;
     [[nodiscard]] bool ministry_enabled(const std::string&,const Portfolio&)const;

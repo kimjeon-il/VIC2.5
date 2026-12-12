@@ -6,7 +6,9 @@ inline bool IntegratedWorld::separate_executive(const std::string& country)const
     const auto& order=p1_constitution(country);
     if(order.governance==P1GovernancePrinciple::presidential_republic)return false;
     if(p1_formation_rule(order)!=P1FormationRule::head_appointment)return true;
-    return cabinets_.at(country).separate_appointee||!p1_authority(country).direct_executive;
+    if(order.governance==P1GovernancePrinciple::monarchy)
+        return !p1_authority(country).direct_executive;
+    return cabinets_.at(country).separate_appointee;
 }
 inline const std::string& IntegratedWorld::executive_head(const std::string& country)const {
     return separate_executive(country)?governments_.at(country).prime_minister:state_head(country);
@@ -177,6 +179,28 @@ inline void IntegratedWorld::appoint_minister(const std::string& country,
     orders.emplace(key,Appointment{executive,person,governments_.at(country).revision});
     events_.push_back("minister-nominated:"+country+":"+office+":"+person);
 }
+inline void IntegratedWorld::reconcile_cabinet_residents() {
+    // Aggregate POP loss does not identify individuals. Only retire a named
+    // candidate when its slice no longer has enough places. Keep historical
+    // references intact, without retaining a living vote or fabricating a POP.
+    for(const auto& [country,cabinet]:cabinets_) {
+        for(const auto& [person,profile]:cabinet.candidates) {
+            (void)profile;
+            if(retired_candidates_.contains(person))continue;
+            const auto slice=person_anchors_.at(person);
+            auto& places=anchor_counts_.at(slice);
+            if(people_.has_slice(slice)&&places<=people_.slice(slice).count)continue;
+            ensure(places>0,"invalid resident count");
+            --places;
+            retired_candidates_.insert(person);
+            p1_characters_.at(person).active=false;
+            if(separate_executive(country)&&executive_head(country)==person)
+                p1_coalitions_.at(country).caretaker=true;
+            events_.push_back("cabinet-resident-ended:"+country+":"+person);
+        }
+    }
+    retire_ineligible_ministers();
+}
 inline void IntegratedWorld::retire_ineligible_ministers() {
     for(auto& [country,cabinet]:cabinets_)
         std::erase_if(cabinet.ministers,[&](const auto& row) {
@@ -296,6 +320,19 @@ inline std::int64_t IntegratedWorld::institutional_effect_ppm(
 }
 
 inline void IntegratedWorld::validate_cabinets()const {
+    for(const auto& id:retired_candidates_) {
+        const auto& person=p1_characters_.at(id);
+        ensure(!person.active&&person_anchors_.contains(id)&&has_cabinet(person.country)&&
+               cabinets_.at(person.country).candidates.contains(id),"invalid retired candidate");
+    }
+    if(!cabinets_.empty()) {
+        auto remaining=anchor_counts_;
+        for(const auto& [person,slice]:person_anchors_)if(!retired_candidates_.contains(person)) {
+            ensure(remaining.at(slice)>0,"unbacked living identity");
+            --remaining.at(slice);
+        }
+        for(const auto& [slice,n]:remaining){(void)slice;ensure(n==0,"duplicate voter place");}
+    }
     for(const auto& [country,cabinet]:cabinets_) {
         ensure(p1_constitutions_.contains(country)&&
                (separate_executive(country)||state_head(country)==government(country).prime_minister),

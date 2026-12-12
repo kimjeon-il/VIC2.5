@@ -810,7 +810,12 @@ inline P2TermView IntegratedWorld::p2_term(
 inline bool IntegratedWorld::p2_candidate_eligible(
         const std::string& contest_id,const std::string& candidate)const {
     const auto& c=p4_contests_.at(contest_id);
-    if(candidate.empty())return false;
+    if(candidate.empty()||retired_candidates_.contains(candidate))return false;
+    if(has_cabinet(c.country)&&p1_characters_.contains(candidate)) {
+        const auto& person=p1_characters_.at(candidate);
+        if(!person.active||person.politically_exiled||person.country!=c.country||
+           !p1_character_available(candidate))return false;
+    }
     const auto rule=p2_term(contest_id);
     int cumulative=0,consecutive=0;
     const auto personal=p4_person_terms_.find({contest_id,candidate});

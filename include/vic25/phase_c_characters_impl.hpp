@@ -5,7 +5,8 @@ namespace vic25::phasec {
 inline bool IntegratedWorld::p1_character_available(
         const std::string& person)const {
     const auto it=person_anchors_.find(person);
-    if(it==person_anchors_.end()||!people_.has_slice(it->second)||
+    if(retired_candidates_.contains(person)||
+       it==person_anchors_.end()||!people_.has_slice(it->second)||
        people_.slice(it->second).count<=0)return false;
     const auto& demo=people_.demographic(
         people_.slice(it->second).key.demographic);

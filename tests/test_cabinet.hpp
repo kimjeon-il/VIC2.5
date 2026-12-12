@@ -56,6 +56,81 @@ static void check_cabinet() {
         check(!core(constrained).ministry("A","education").operation_ppm,
               "missing staff or finance invented service");
     }
+    {
+        auto chamber=opening(G::monarchy,true,true,true);
+        phasegh::World::Plan censure;
+        censure[9].push_back([day=chamber.day_index()](phasegh::Stage& s){
+            auto& state=s.phase_c();
+            state.hold_country_election("A",20,0,{{"OPP",20}});
+            state.p1_vote_no_confidence("A",{"OPP"},day);
+        });
+        chamber.advance_day(censure);
+        check(core(chamber).p1_coalition("A").caretaker&&
+              !core(chamber).ministry("A","education").can_replace,
+              "caretaker granted voluntary appointments");
+        phasegh::World::Plan majority;
+        majority[9].push_back([day=chamber.day_index()](phasegh::Stage& s){
+            s.phase_c().schedule_p1_cabinet_daily("A","H","A-C3",{{},{"OPP"},false},
+                                                   day+1,"actual confidence");
+        });
+        chamber.advance_day(majority);
+        check(core(chamber).executive_head("A")=="PM","cabinet formed early");
+        chamber.advance_day();
+        check(core(chamber).executive_head("A")=="A-C3"&&
+              core(chamber).state_head("A")=="H"&&
+              !core(chamber).p1_coalition("A").caretaker&&
+              core(chamber).ministry("A","education").holder!="A-C3",
+              "prime minister retained duplicate portfolio");
+    }
+    {
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.seed_province(1,"R","AUS");geo.seed_unit(11,"AUS","HOME");geo.seed_assignment(1,11);
+        auto& state=geo.seed_core().seed_core();
+        state.seed_actor("AUS",100);
+        state.seed_government("AUS","EMPEROR","EMPEROR",5,3);
+        state.seed_p1_constitution("AUS",{G::monarchy,P1PowerDistribution::autocracy,
+                                        P1LegislatureKind::none,"charter"});
+        state.p1_mark_player_country("AUS",true);
+        state.p2_seed_base({"RULE","AUS","distribution_of_power","national","law_autocracy","law"});
+        seed_campaign_cabinet(state,"AUS",add_worker(gh,20));
+        state.p2_seed_amendment({"amendment_geheime_staatskonferenz","RULE","council","",
+            {{"association","AUS",P2ClauseKind::political_association_allowed,1}}});
+        auto monarchy=daily::World::adopt(std::move(gh),12);
+        const auto& emperor=core(monarchy);
+        check(!emperor.separate_executive("AUS")&&
+              !emperor.ministry("AUS","finance").can_replace,"voluntary reform not locked");
+        const auto before=daily::SnapshotCodec::encode(monarchy);
+        phasegh::World::Plan invalid;
+        invalid[9].push_back([day=monarchy.day_index()](phasegh::Stage& s) {
+            s.phase_c().appoint_minister("AUS","EMPEROR","finance","AUS-C11",day);
+        });
+        bool blocked=false;
+        try{monarchy.advance_day(invalid);}catch(const std::exception&){blocked=true;}
+        check(blocked&&daily::SnapshotCodec::encode(monarchy)==before,"reform lock bypass");
+        phasegh::World::Plan succession;
+        succession[9].push_back([day=monarchy.day_index()](phasegh::Stage& s) {
+            s.phase_c().schedule_p1_head_succession_daily("AUS","EMPEROR","HEIR",day+1,"succession");
+        });
+        monarchy.advance_day(succession);
+        monarchy.advance_day();
+        check(core(monarchy).state_head("AUS")=="HEIR"&&core(monarchy).executive_head("AUS")=="HEIR",
+              "direct executive succession left a phantom premier");
+    }
+    {
+        auto depleted=opening(G::presidential_republic,true,true,false);
+        phasegh::World::Plan loss;
+        loss[10].push_back([](phasegh::Stage& s) {
+            auto& state=s.phase_c();
+            state.phase_time_death(state.phase_e_anchor_slice("A-C3"),20);
+        });
+        depleted.advance_day(loss);
+        auto loaded=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(depleted));
+        loaded.advance_day();
+        const auto office=core(loaded).ministry("A","education");
+        check(office.holder.empty()&&office.choices.empty()&&!office.operation_ppm&&
+              !core(loaded).p1_character_available("A-C3"),"unbacked candidate revived");
+    }
     auto w=opening(G::presidential_republic,true,true,true);
     const auto& c=core(w);
     const auto m=c.ministry("A","education");
