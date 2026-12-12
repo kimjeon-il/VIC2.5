@@ -3170,6 +3170,9 @@ public:
     }
     [[nodiscard]] std::int64_t institutional_effect_ppm(
         const std::string&,P1InstitutionKind,std::string_view)const;
+    [[nodiscard]] int finance_office_bonus_ppm(const std::string& country)const{
+        return office_bonus(country,*portfolio("finance"));
+    }
     [[nodiscard]] int office_operation_ppm(const std::string& country,
                                             std::string_view office)const {
         if(!has_cabinet(country))return 1'000'000;

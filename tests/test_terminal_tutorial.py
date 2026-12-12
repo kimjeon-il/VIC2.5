@@ -307,6 +307,9 @@ def main():
                 duty[3]["status"]["national"]["fiscal"]["consumption"] > 0 and
                 duty[5]["status"]["national"]["fiscal"]["consumption"] == 0,
                 str([row.get("error") for row in duty]))
+        require(duty[0]["status"]["income_tax_ppm"] == 150000 and
+                not duty[0]["status"]["national"]["trend"] and
+                len(duty[1]["status"]["national"]["trend"]) == 2, "opening tax and economic observations")
         factories = duty[1]["status"]["national"]["regions"]["PORT"]["groups"]
         for plant, staff in (("mill", 28), ("workshop", 26), ("textile", 28), ("bakery", 24)):
             site = factories[plant]
@@ -320,6 +323,12 @@ def main():
                       "step 7", "priority port VALLEY", "tariff 51", f"load DETAILED-A {national}", "quit")
         require(all(row["ok"] for row in run_a[:13]), str([row.get("error") for row in run_a]))
         now = run_a[8]["status"]
+        series = now["national"]["trend"]
+        require(len(series) == 28 and series[-1]["day"] == now["national"]["days"] and
+                series[-1]["day"] - series[0]["day"] == 27 and
+                sum(item["added"] for item in series) // 28 == now["national"]["average_added"] and
+                all(item["consumption"] >= 0 and 0 <= item["jobless"] <= item["workforce"] <= item["population"]
+                    for item in series), "four-week history drift")
         require(now["income_tax_ppm"] == 250000 and now["government_wage_level"] == "low" and
                 now["national"]["military"] == 3 and now["national"]["duty"] == 20 and
                 now["national"]["subsidy"] == 100 and now["national"]["private_paid"] >= 0 and

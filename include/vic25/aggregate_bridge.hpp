@@ -31,7 +31,7 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     const auto admin=c.p1_bureaucracy("A");
     rules.waste=admin.tax_waste_ppm;
     rules.construction_bonus=admin.construction_bonus_ppm;
-    rules.office_bonus=c.office_bonus("A",*phasec::portfolio("finance"));
+    rules.office_bonus=c.finance_office_bonus_ppm("A");
     rules.mechanized=knowledge.level("A","mechanization")==phased::KnowledgeLevel::usable;
     rules.discovery=knowledge.level("A","surveying")==phased::KnowledgeLevel::usable;
     using K=phasec::P1InstitutionKind;

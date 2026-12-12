@@ -57,6 +57,10 @@ def run(exe):
         panel.month_button.invoke()
         wait(root, panel)
         assert "민간" in panel.policy.get() and "고용" in panel.diplomacy.get()
+        trend = panel.economic_tables["4주 추세"]
+        assert len(trend.get_children()) == 4
+        assert all(trend.set(item, "관측일수") == "7" and trend.set(item, "실업률").endswith("%")
+                   for item in trend.get_children())
         panel.economic_window.destroy()
         panel.country.set("A")
         panel.new_button.invoke()

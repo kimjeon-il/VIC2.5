@@ -533,6 +533,7 @@ class PlayPanel:
         self.economic_tables = {}
         for label, cols in (
             ("시장", "상품 기준가 시장가 내륙가 해안가 구매 공급 충족률 수입 수출"),
+            ("4주 추세", "기간 관측일수 생산 소비 인당소비 실업률 민간투자 수입액 수출액"),
             ("기업", "기업 매출 비용 이익 현금 부채 배당 정부지분 최대점유"),
             ("사업장", "주 산업 소유기업 규모 고용 정원 단계당정원 일급 산출 매출 비용 생산방식"),
             ("POP", "주 소속 인구 고용 문해율 자격 소득 소비 생활수준 급진화"),
@@ -541,6 +542,9 @@ class PlayPanel:
         ):
             page = ttk.Frame(tabs)
             tabs.add(page, text=label)
+            if label == "4주 추세":
+                ttk.Label(page, text="최근 28일의 하루 평균입니다. 생산과 소비는 기준가로, 교역은 실제 결제액으로 표시합니다.",
+                          wraplength=670).pack(anchor="w", pady=(4, 8))
             columns = cols.split()
             tree = self.economic_tables[label] = ttk.Treeview(page, columns=columns, show="headings")
             for i, title in enumerate(columns):
@@ -610,6 +614,20 @@ class PlayPanel:
         def row(table, *values):
             tables[table].insert("", "end", values=values)
         regions = n["regions"]
+        trend = n["trend"]
+        if not trend:
+            row("4주 추세", "관측 전")
+        for offset in range(0, len(trend), 7):
+            window = trend[max(0, len(trend)-offset-7):len(trend)-offset]
+            def total(key):
+                return sum(entry[key] for entry in window)
+            def mean(key):
+                return f"{total(key)/len(window):,.0f}"
+            row("4주 추세", "최근" if not offset else f"{offset//7}주 전", len(window),
+                mean("output"), mean("consumption"),
+                f"{total('consumption')/max(1, total('population')):,.2f}",
+                f"{total('jobless')*100/max(1, total('workforce')):.1f}%",
+                mean("investment"), mean("imports"), mean("exports"))
         for name, q in n["market"].items():
             row("시장", self._good_name(name), q["base"], q["price"],
                 *(r["market"][name]["price"] for r in regions.values()), q["buy"], q["sell"],
@@ -625,10 +643,12 @@ class PlayPanel:
             title = self._regions[area]
             for name, p in r["groups"].items():
                 if p.get("levels"):
-                    row("사업장", title, self._sites[name], self._firms[p["owner"]], p["levels"],
+                    operator = "휴업" if p["idle_days"] else self._firms[p["owner"]]
+                    method = ("자동화" if p["factory"] else "전동화") if p["advanced"] else "기본"
+                    row("사업장", title, self._sites[name], operator, p["levels"],
                         p["jobs"], p["job_capacity"], p["jobs_per_level"], p["wage"],
                         p["produced"], p["revenue"], p["cost"],
-                        ("자동화" if p["factory"] else "전동화") if p["advanced"] else "기본")
+                        f"휴업 {p['idle_days']}일" if p["idle_days"] else method)
                 row("POP", title, self._sites[name], p["count"], p["jobs"], f"{p['literacy']}%",
                     p["skill"], p["income"], p["spent"], p["standard"], f"{p['radical_ppm']/10000:.1f}%")
             def cap(site, total):
@@ -638,7 +658,8 @@ class PlayPanel:
                 cap("logging", r["timber"]), cap("fishery", r["fishing"]), r["rail"],
                 f"{r['access']}%", f"{r['collection']}%")
         row("재정", "금 보유고", f"{self.current['treasury']:,}", "국고 잔액")
-        row("재정", "금 보유 기준", f"{n['gold_reference']:,}" if n["days"] else "—", "부가가치 연환산액의 20%")
+        row("재정", "금 보유 기준", f"{n['gold_reference']:,}" if trend else "—", "최근 4주 평균 부가가치 연환산액의 20%")
+        row("재정", "해외시장 자금", f"{n['foreign']:,}", "무역과 대외 신용의 가용 잔액")
         row("재정", "가계 저축", f"{n['savings']:,}", "금융 부문")
         row("재정", "가용 유동성", f"{n['liquidity']:,}", "금융 부문")
         row("재정", "누적 대손", f"{n['credit_losses']:,}", "금융 부문")
@@ -654,7 +675,7 @@ class PlayPanel:
             f"{self.current['date']}   ·   민간 건설 배분 {n['share']}%   ·   {list(self._sites.values())[n['focus']]} "
             f"지원 {x['subsidies']}/{n['subsidy']}   ·   관세 {n['duty']}%   ·   미집행 {x['unfunded']:,}\n"
             f"대출 금리 {n['rate']/100:g}%   ·   국가채무 평균금리 {n['coupon']/100:g}%   ·   "
-            f"신용 한도 {n['limit']:,}   ·   채무 상환 예정 {n['due']:,}   ·   기업 파산 {n['failed']}건"))
+            f"신용 한도 {n['limit']:,}   ·   채무 상환 예정 {n['due']:,}   ·   파산 {n['failed']}건 · 인수 {n['acquisitions']}건"))
 
     def _update_controls(self):
         ready = not (self.busy or self.closing or self.disconnected)

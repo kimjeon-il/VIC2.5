@@ -922,6 +922,8 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
        <<R"(,"defaulted":)"<<(n.defaulted?"true":"false")
        <<R"(,"gold_reference":)"<<(n.days?ag::policy::gold_reference(n.average_added()):0)
        <<R"(,"average_added":)"<<n.average_added()
+       <<R"(,"acquisitions":)"<<n.acquisitions<<R"(,"foreign":)"<<n.foreign
+       <<R"(,"partner_index":)"<<n.partner_index
        <<R"(,"pool":)"<<n.pool<<R"(,"liquidity":)"<<n.liquidity<<R"(,"domestic":)"<<n.domestic
        <<R"(,"external":)"<<n.external<<R"(,"rate":)"<<n.rate<<R"(,"coupon":)"<<n.coupon
        <<R"(,"due":)"<<n.due<<R"(,"limit":)"<<n.limit<<R"(,"crisis":)"<<n.crisis
@@ -941,6 +943,17 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
        <<R"(,"welfare":)"<<x.welfare<<R"(,"procurement":)"<<x.procurement<<R"(,"construction_paid":)"<<x.construction_paid
        <<R"(,"interest":)"<<x.interest<<R"(,"subsidies":)"<<x.subsidies<<R"(,"raised":)"<<x.raised
        <<R"(,"redeemed":)"<<x.redeemed<<R"(,"unfunded":)"<<x.unfunded<<'}';
+    out<<R"(,"trend":[)";
+    for(ag::Q d=n.observations;d>0;--d){
+        const auto& h=n.recent(d-1);
+        if(d<n.observations)out<<',';
+        out<<R"({"day":)"<<n.days-d+1<<R"(,"output":)"<<h.output
+           <<R"(,"consumption":)"<<h.consumption<<R"(,"population":)"<<h.population
+           <<R"(,"workforce":)"<<h.workforce<<R"(,"jobless":)"<<h.jobless
+           <<R"(,"investment":)"<<h.investment<<R"(,"imports":)"<<h.imports
+           <<R"(,"exports":)"<<h.exports<<R"(,"added":)"<<h.added<<'}';
+    }
+    out<<']';
     auto project=[&](const char* name,const ag::Project& p){
         out<<','<<json_string(name)<<R"(:{"region":)"<<json_string(ag::regions[p.region])
            <<R"(,"company":)"<<json_string(ag::firm_names[p.firm])
@@ -1018,7 +1031,8 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
                 const auto& s=r.sites[i];
                 out<<R"(,"owner":)"<<json_string(ag::firm_names[s.owner])
        <<R"(,"levels":)"<<s.levels<<R"(,"jobs_per_level":)"<<ag::jobs_per_level(i,s.advanced)
-       <<R"(,"job_capacity":)"<<ag::job_capacity(i,s)<<R"(,"factory":)"<<ag::factory(i)
+       <<R"(,"idle_days":)"<<s.idle_days
+       <<R"(,"job_capacity":)"<<(s.idle_days?0:ag::job_capacity(i,s))<<R"(,"factory":)"<<ag::factory(i)
        <<R"(,"wage":)"<<s.wage<<R"(,"revenue":)"<<s.revenue
        <<R"(,"cost":)"<<s.cost<<R"(,"advanced":)"<<s.advanced<<R"(,"efficiency":)"<<s.efficiency
        <<R"(,"produced":)"<<s.produced;
