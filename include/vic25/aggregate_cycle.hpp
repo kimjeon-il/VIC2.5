@@ -104,6 +104,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
     const Q capital=n.pool+investable(n);
     if(capital<1'200)return;
     Q best=0,seed=0;
+    bool recapitalize=false;
     Project selected;
     for(int k=0;k<2;++k) {
         const auto& r=n.states[k];
@@ -111,8 +112,13 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
         for(int i=0;i<=trade;++i){
             const auto& s=r.sites[i];
             const bool idle=s.idle_days>0;
+            // A solvent group can have a plant starved of operating
+            // cash. Fund a restart in place instead of building a duplicate.
+            const bool stalled=i<construction&&!idle&&s.levels&&n.firms[s.owner].active&&
+                n.observations==policy::review_days&&n.days%policy::review_days==0&&
+                !n.jobs(b,k,i)&&!n.activity(k,i).made;
             if(i==construction||(i==trade&&(!k||(!idle&&s.levels)))||
-               (!idle&&!r.remaining(i))||s.owner==state||(idle&&s.idle_days<14)||
+               (!idle&&!stalled&&!r.remaining(i))||s.owner==state||(idle&&s.idle_days<14)||
                (n.public_work.region==k&&n.public_work.site==i)||
                (i<=plantation&&n.public_work.region==k&&n.public_work.site>=0&&
                 n.public_work.site<=plantation&&r.remaining(i)<2))continue;
@@ -124,12 +130,12 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
             else {
                 const auto h=n.activity(k,i);
                 const auto& q=r.market[recipes[i].product];
-                if(!idle&&s.levels&&(h.revenue<h.expense||ratio(h.sold,h.made)<85))continue;
+                if(!idle&&!stalled&&s.levels&&(h.revenue<h.expense||ratio(h.sold,h.made)<85))continue;
                 const Q volume=output_at(i,method,staff);
                 const Q orders=std::max<Q>(0,h.orders-h.made)/n.observations;
                 const Q additional=std::min(volume,orders);
                 if(additional*4<volume)continue;
-                if(!idle&&s.levels&&n.jobs(b,k,i)*2<job_capacity(i,s))continue;
+                if(!idle&&!stalled&&s.levels&&n.jobs(b,k,i)*2<job_capacity(i,s))continue;
                 const Q crew=(staff*additional+volume-1)/volume;
                 operating=crew_cost(s,i,method,crew)+cost(r,input_orders(i,method,crew));
                 const Q expected=h.sold?(q.price+h.revenue/h.sold)/2:q.price;
@@ -141,8 +147,9 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
             // Compare incremental earnings per funded unit. Reopening needs
             // working capital but does not buy another building level.
             const Q working=std::max(policy::capital_seed,operating*policy::working_days);
-            if(gain<=0||(idle&&capital<working))continue;
-            const Q cost_basis=working+(idle?0:work_required*40/(law.mechanized?2:1));
+            if(gain<=0||((idle||stalled)&&capital<working))continue;
+            if(stalled&&n.firms[s.owner].cash>=working)continue;
+            const Q cost_basis=working+((idle||stalled)?0:work_required*40/(law.mechanized?2:1));
             const Q score=gain*1'000'000/cost_basis;
             if(score<=best)continue;
             int owner=s.owner;
@@ -159,7 +166,8 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 }
             }else if(!s.levels&&!n.firms[entrant].active&&capital>=12'000)owner=entrant;
             if(!idle&&!n.firms[owner].active&&capital<12'000)continue;
-            best=score;selected={k,i,owner,0};seed=idle?working:0;
+            best=score;selected={k,i,owner,0};seed=(idle||stalled)?working:0;
+            recapitalize=stalled;
         }
     }
     if(selected.site<0)return;
@@ -169,6 +177,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
     subscribe(n,std::max<Q>(0,seed-n.pool));
     if(f.active){n.pool-=seed;issue(f,seed);}
     else found(n,f,seed);
+    if(recapitalize)return;
     s.owner=selected.firm;s.idle_days=s.loss_days=s.margin=0;s.efficiency=100;
     ++n.acquisitions;
 }

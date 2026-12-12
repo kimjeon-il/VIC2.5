@@ -114,6 +114,15 @@ inline void check_recovery(const daily::World& fixture){
         }
         s.idle_days=14;
         if(site==ag::textile){
+            auto stalled=n;
+            stalled.states[1].sites[site].idle_days=0;
+            auto& operator_firm=stalled.firms[old];
+            operator_firm.active=true;
+            const auto initial=stalled.money(),pool=stalled.pool;
+            ag::choose(stalled,law,b);
+            check(operator_firm.cash>0&&operator_firm.cash==pool-stalled.pool&&
+                  stalled.money()==initial&&!stalled.acquisitions&&stalled.investment.site<0&&
+                  stalled.states[1].sites[site].levels==levels,"restart did not use existing capacity and equity");
             auto loss=n;
             loss.focus=site;loss.subsidy=500;
             loss.states[1].market[ag::clothes].price=10;
