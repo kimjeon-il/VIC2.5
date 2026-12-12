@@ -243,6 +243,15 @@ inline void IntegratedWorld::p2_sync_constitution(
     ensure(valid_p1_constitution(proposed),
            "P2 constitutional law requires an existing lawful legislature");
     p1_constitutions_[law.country]=std::move(proposed);
+    if(has_cabinet(law.country)) {
+        auto& g=governments_.at(law.country);
+        ++g.revision;
+        if(!p1_authority(law.country).assembly_confidence_required) {
+            p1_lost_confidence_.erase(law.country);
+            p1_coalitions_.at(law.country).caretaker=false;
+        }
+        refresh_cabinet(law.country,true);
+    }
     events_.push_back("p2-constitutional-law-effective:"+id);
 }
 
@@ -638,7 +647,12 @@ inline std::int32_t IntegratedWorld::p2_political_strength_ppm(
         {"education_system","law_religious_schools",P1InstitutionKind::education,P3GroupType::devout},
         {"education_system","law_private_schools",P1InstitutionKind::education,P3GroupType::intelligentsia}
     };
-    for(const auto& row:institutional_rows) {
+    if(has_cabinet(country)&&*group_id) {
+        for(const auto& p:portfolios)
+            if(p.service!=P1InstitutionKind::administration)
+                strength=phaseb::add_checked(strength,institutional_effect_ppm(
+                    country,p.service,metric));
+    } else for(const auto& row:institutional_rows) {
         if(row.group!=group)continue;
         const auto selected=p2_selected_law(country,row.department);
         if(!selected||p2_catalog_canonical_choice(*selected)!=row.source)continue;
@@ -873,7 +887,7 @@ inline void IntegratedWorld::p2_sync_country_rules(
 inline void IntegratedWorld::p2_submit_bill(P2Bill bill,std::int64_t today) {
     require_stage({9});
     ensure(today>=0&&!bill.id.empty()&&!bill.country.empty()&&
-           (bill.proposer==governments_.at(bill.country).prime_minister||
+           (bill.proposer==executive_head(bill.country)||
             (p1_legislative_powers(bill.country).party_initiative&&
              p1_constitution(bill.country).legislature!=P1LegislatureKind::none&&
              p4_parties_.contains(bill.proposer)&&
@@ -981,7 +995,7 @@ inline void IntegratedWorld::p2_approve_bill(
     auto& bill=p2_bills_.at(bill_id);
     ensure(bill.status==P2BillStatus::submitted&&
            p2_enactment_ready(bill_id)&&
-           (bill.proposer==governments_.at(bill.country).prime_minister||
+           (bill.proposer==executive_head(bill.country)||
             (p4_parties_.contains(bill.proposer)&&
              p4_parties_.at(bill.proposer).country==bill.country&&
              country_elections_.contains(bill.country)&&
@@ -1035,7 +1049,7 @@ inline void IntegratedWorld::p2_promulgate_bill(
     auto& bill=p2_bills_.at(bill_id);
     ensure(bill.status==P2BillStatus::approved&&
            today>=bill.introduced_day&&
-           governments_.at(bill.country).head_of_state==incumbent_head,
+           state_head(bill.country)==incumbent_head,
            "P2 invalid approval, promulgator or effective date");
     if(p1_legislative_powers(bill.country).veto!=P1VetoRule::none) {
         const auto it=p2_assents_.find(bill_id);

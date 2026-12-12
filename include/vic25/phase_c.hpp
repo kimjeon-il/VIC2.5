@@ -6,6 +6,7 @@
 // separate future modules (see docs/phase-c/integration/).
 #include "vic25/phase_b.hpp"
 #include "vic25/phase_c_p1.hpp"
+#include "vic25/phase_c_cabinet.hpp"
 #include "vic25/phase_c_judiciary.hpp"
 #include "vic25/phase_c_p1_capacities.hpp"
 #include "vic25/phase_c_economic_statistics.hpp"
@@ -846,7 +847,7 @@ public:
                p.drill_fee>=0&&p.repair_fee>=0,
                "unlawful or invalid military programme");
         if(stage_==9)
-            ensure(governments_.at(p.country).prime_minister==prime,
+            ensure(executive_head(p.country)==prime,
                    "military programme lacks legal executive authorization");
         if(p.daily_drill_limit>0||p.daily_repair_limit>0)
             ensure(actors_.contains(p.service_provider)&&
@@ -1511,7 +1512,7 @@ public:
                               std::int64_t maturity_day) {
         require_stage({1});
         ensure(governments_.contains(country)&&
-               governments_.at(country).prime_minister==prime_minister&&
+               executive_head(country)==prime_minister&&
                has_country_treasury(country)&&
                !sovereign_bonds_.contains(id)&&coupon_ppm>=0&&
                coupon_ppm<=1'000'000&&today>=0&&maturity_day>today,
@@ -3074,6 +3075,38 @@ public:
     [[nodiscard]] P1JudiciaryView p1_judiciary_view(
         const std::string&)const;
     void p1_observe_legal_disputes(std::int64_t);
+    // New scenarios opt in at creation. Older saves have no cabinet block.
+    void seed_cabinet(const std::string&,std::map<std::string,MinisterProfile>,bool separate=false);
+    [[nodiscard]] bool has_cabinet(const std::string& country)const {
+        return cabinets_.contains(country);
+    }
+    [[nodiscard]] bool separate_executive(const std::string&)const;
+    [[nodiscard]] const std::string& executive_head(const std::string&)const;
+    [[nodiscard]] const std::string& state_head(const std::string& country)const {
+        return governments_.at(country).head_of_state;
+    }
+    [[nodiscard]] MinistryView ministry(const std::string&,const std::string&)const;
+    void appoint_minister(const std::string&,const std::string&,const std::string&,
+                          const std::string&,std::int64_t today);
+    void open_cabinets(std::int64_t today);
+    void retire_ineligible_ministers();
+    [[nodiscard]] bool cabinet_due(std::int64_t day)const {
+        return appointments_.contains(day);
+    }
+    [[nodiscard]] std::int64_t institutional_effect_ppm(
+        const std::string&,P1InstitutionKind,std::string_view)const;
+    [[nodiscard]] Money statutory_wage_floor(const std::string& country)const {
+        const auto floor=p2_rule(country,country,
+            P2ClauseKind::minimum_monthly_contract_wage).value_or(0);
+        if(!has_cabinet(country)||floor<=0)return floor;
+        Money wage=floor;
+        for(auto kind:{P1InstitutionKind::welfare,P1InstitutionKind::labor}) {
+            const auto delta=institutional_effect_ppm(country,kind,"building_minimum_wage_mult");
+            wage=phaseb::add_checked(wage,delta>=0?p4_scaled(floor,delta,1'000'000):
+                -p4_scaled(floor,-delta,1'000'000));
+        }
+        return std::max<Money>(wage,0);
+    }
     [[nodiscard]] P1LegitimacyView p1_legitimacy(const std::string&)const;
     // National capacities derive from enacted laws, actual organizations and
     // ongoing policy commitments; they are never spendable financial stocks.
@@ -3530,7 +3563,7 @@ public:
         require_stage({9});
         ensure(daily_cap>=0,"invalid civilian spending cap");
         ensure(has_civilian_spending_cap_authority(country)&&
-               government(country).prime_minister==proposer,
+               executive_head(country)==proposer,
                "unauthorized civilian spending cap");
         schedule_civilian_spending_cap(country,daily_cap);
     }
@@ -3540,7 +3573,7 @@ public:
         require_stage({9});
         ensure(daily_cap>=0,"invalid civilian spending cap");
         ensure(has_elected_civilian_spending_cap_authority(country)&&
-               government(country).prime_minister==proposer,
+               executive_head(country)==proposer,
                "unauthorized elected civilian spending cap");
         require_elected_support(country,supporting_parties,
             "P4 dissolved parliament cannot enact a civilian spending cap");
@@ -3584,7 +3617,7 @@ public:
         ensure(national_income_tax_rate_permitted(country,ppm),
                "P2 national tax proposal outside binding legal rate limits");
         const auto& g=governments_.at(country);
-        ensure(g.prime_minister==proposer&&!has_pending_country_tax(country),
+        ensure(executive_head(country)==proposer&&!has_pending_country_tax(country),
                "unauthorized or duplicate national income-tax bill");
         if(country_tax_uses_direct_executive(country)) {
             ensure(supporting_parties.empty(),
@@ -4450,8 +4483,7 @@ public:
         const auto country=sovereignty_.find(dem.region);
         Money legal=0;
         if(country!=sovereignty_.end()) {
-            legal=p2_rule(country->second,country->second,
-                 P2ClauseKind::minimum_monthly_contract_wage).value_or(0);
+            legal=statutory_wage_floor(country->second);
             ensure(wage>=legal,
                    "P2 minimum wage law forbids underpaid new labor contracts");
         }
@@ -4588,7 +4620,7 @@ public:
             const std::string& proposer,WageTaxLevel level) {
         require_stage({9});
         ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
-               governments_.at(country).prime_minister==proposer&&!pending_country_tax(country),
+               executive_head(country)==proposer&&!pending_country_tax(country),
                "unauthorized or pending historical wage tax policy");
         const auto law=p2_selected_law(country,"taxation");
         const auto ppm=law?canonical_wage_tax_ppm(*law,level):std::nullopt;
@@ -4609,7 +4641,7 @@ public:
             const std::string& proposer,GovernmentWageLevel level) {
         require_stage({9});
         ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
-               governments_.at(country).prime_minister==proposer&&p1_has_office(country),
+               executive_head(country)==proposer&&p1_has_office(country),
                "unauthorized government wage policy");
         ensure(static_cast<std::size_t>(level)<government_wage_level_names.size()&&
                country_government_wage_level(country)!=level,
@@ -5170,7 +5202,8 @@ public:
                 colonization=static_cast<std::int64_t>(std::llround(
                     p2_catalog_raw_modifier(p2_catalog_canonical_choice(*choice),
                         unincorporated_migration_key)*1'000'000.0));
-            // Internal Colonization's separate per-institution row is not flat.
+            colonization=phaseb::add_checked(colonization,institutional_effect_ppm(
+                country,P1InstitutionKind::colonies,unincorporated_migration_key));
             return phaseb::add_checked(colonization,active_attraction_amendment(
                 country,"amendment_homestead_acts","land_reform",
                 unincorporated_migration_key));
@@ -5198,6 +5231,7 @@ public:
         using InstitutionKey=std::pair<std::string,P1InstitutionKind>;
         std::map<InstitutionKey,int> institution_levels;
         for(const auto& [id,link]:p1_institutions_) {
+            if(has_cabinet(link.country))continue;
             if(link.kind!=P1InstitutionKind::healthcare&&
                link.kind!=P1InstitutionKind::education)continue;
             const auto& service=public_institutions_.at(id);
@@ -5229,6 +5263,7 @@ public:
                 P1InstitutionKind kind,const std::optional<std::string>& law,
                 const char* key)->std::int64_t {
             if(!law)return 0;
+            if(has_cabinet(country))return institutional_effect_ppm(country,kind,key);
             const auto level=institution_levels.find({country,kind});
             if(level==institution_levels.end())return 0;
             const auto canonical=p2_catalog_canonical_choice(*law);
@@ -5882,6 +5917,7 @@ public:
                    p1_coalitions_.contains(country)&&
                    p1_coalitions_.at(country).caretaker,
                    "P1 censured government must remain caretaker");
+        validate_cabinets();
         ensure(p1_constitutions_.size()==p1_coalitions_.size(),
                "P1 constitution/coalition mismatch");
         for(const auto& [country,order]:p1_constitutions_) {
@@ -5980,7 +6016,7 @@ public:
                    p1_constitutions_.contains(entry.country)&&
                    public_institutions_.contains(id)&&entry.level<=5&&
                    static_cast<unsigned>(entry.kind)<=
-                      static_cast<unsigned>(P1InstitutionKind::elections)&&
+                      static_cast<unsigned>(P1InstitutionKind::colonies)&&
                    sovereignty_.contains(public_institutions_.at(id).region)&&
                    sovereignty_.at(public_institutions_.at(id).region)==entry.country,
                    "P1 invalid or foreign public institution");
@@ -6002,7 +6038,7 @@ public:
         for(const auto& [id,character]:p1_characters_)
             ensure(id==character.person_id&&person_anchors_.contains(id)&&
                    governments_.contains(character.country)&&
-                   character.roles>0&&character.roles<=31&&
+                   character.roles>0&&character.roles<=63&&
                    character.popularity_ppm>=-1'000'000&&
                    character.popularity_ppm<=1'000'000,
                    "P1 political character is not POP backed");
@@ -6644,6 +6680,19 @@ private:
     std::map<std::int64_t,std::map<Id,People>> scheduled_strikes_;
     std::map<std::string, GovernmentState> governments_;
     // P1 stores constitutional choices and coalition identity only.
+    std::map<std::string,Cabinet> cabinets_;
+    using OfficeKey=std::pair<std::string,std::string>;
+    std::map<std::int64_t,std::map<OfficeKey,Appointment>> appointments_;
+    [[nodiscard]] bool ministry_enabled(const std::string&,const Portfolio&)const;
+    [[nodiscard]] bool cabinet_candidate(const std::string&,const std::string&)const;
+    [[nodiscard]] MinisterChoice rate_candidate(const std::string&,const Portfolio&,
+                                                 const std::string&)const;
+    [[nodiscard]] int minister_efficiency(const std::string&,const Portfolio&)const;
+    [[nodiscard]] int service_operation(const std::string&,P1InstitutionKind,
+                                        MinistryView* view=nullptr)const;
+    [[nodiscard]] bool cabinet_locked(const std::string&)const;
+    void refresh_cabinet(const std::string&,bool reform);
+    void validate_cabinets()const;
     std::map<std::string,P1Constitution> p1_constitutions_;
     std::map<std::string,P1Coalition> p1_coalitions_;
     // One procedural marker per unseated cabinet; not a new legislature.
@@ -7056,6 +7105,7 @@ private:
 } // namespace vic25::phasec
 
 #include "vic25/phase_c_p1_impl.hpp"
+#include "vic25/phase_c_cabinet_impl.hpp"
 #include "vic25/phase_c_judiciary_impl.hpp"
 #include "vic25/phase_c_p1_capacities_impl.hpp"
 #include "vic25/phase_c_p1_power_projection_impl.hpp"

@@ -25,7 +25,7 @@ inline void IntegratedWorld::p2_propose_catalogue_reform(
     bill.id="P2:auto:"+country+":"+domain+":"+
             std::to_string(today);
     bill.country=country;
-    bill.proposer=governments_.at(country).prime_minister;
+    bill.proposer=executive_head(country);
     bill.legal_basis=provenance;
     const P2BaseLaw* templ=nullptr;
     for(const auto& [id,law]:p2_laws_)

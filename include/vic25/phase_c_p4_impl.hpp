@@ -467,7 +467,7 @@ inline void IntegratedWorld::p4_dissolve(
            !legal_basis.empty()&&
            p1_constitutions_.contains(contest.country)&&
            p1_authority(contest.country).legislature_exists&&
-           governments_.at(contest.country).head_of_state==incumbent_head&&
+           state_head(contest.country)==incumbent_head&&
            today>=0&&early_poll_day>today&&
            early_poll_day<contest.next_poll_day,
            "P4 unlawful dissolution or election date");
@@ -512,7 +512,7 @@ inline void IntegratedWorld::p4_schedule_term_amendment(
            !law.law_id.empty()&&
            static_cast<unsigned>(law.term_mode)<=
                static_cast<unsigned>(P4TermMode::fixed_cycle)&&
-           governments_.at(contest.country).prime_minister==current_prime,
+           executive_head(contest.country)==current_prime,
            "P4 invalid constitutional term amendment");
     const auto formation=p1_authority(contest.country);
     if(!formation.direct_executive) {

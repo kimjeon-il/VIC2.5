@@ -74,6 +74,12 @@ void fields(Archive& a,T& x) {
         V(holder_id);V(region_id);V(good_id);
     } else if constexpr(std::is_same_v<X,GovernmentState>){
         V(country);V(head_of_state);V(prime_minister);V(chamber_seats);V(quorum);V(revision);
+    } else if constexpr(std::is_same_v<X,MinisterProfile>){
+        V(specialty);V(party);
+    } else if constexpr(std::is_same_v<X,Cabinet>){
+        V(separate_appointee);V(candidates);V(ministers);
+    } else if constexpr(std::is_same_v<X,Appointment>){
+        V(executive);V(person);V(revision);
     } else if constexpr(std::is_same_v<X,P1Constitution>){
         V(governance);V(power);V(legislature);V(legal_basis);
     } else if constexpr(std::is_same_v<X,P1Coalition>){
@@ -548,6 +554,10 @@ struct SnapshotCodec {
             ar(std::string("VIC25_PHASEC_ESTATE_CLOSURES_1"));
             ar(w.completed_liquidations_);
         }
+        if(!w.cabinets_.empty()) {
+            ar(std::string("VIC25_PHASEC_MINISTRIES_1"));
+            ar(w.cabinets_);ar(w.appointments_);
+        }
         if(!w.p1_lost_confidence_.empty()) {
             ar(std::string("VIC25_PHASEC_P1_CONFIDENCE_1"));
             ar(w.p1_lost_confidence_);
@@ -748,7 +758,7 @@ struct SnapshotCodec {
              seen_enactment=false,seen_campaigns=false,
              seen_characters=false,seen_political_dynamics=false,
              seen_political_ai=false,seen_political_policies=false,
-             seen_separation=false,seen_confidence=false,
+             seen_separation=false,seen_confidence=false,seen_ministries=false,
              seen_peacetime_military=false,seen_daily_unmet=false,seen_occupational_education=false;
         while(is.peek()!=std::char_traits<char>::eof()) {
             std::string extension;
@@ -884,6 +894,11 @@ struct SnapshotCodec {
                 ar(w.completed_liquidations_);
                 if(w.completed_liquidations_.size()>1'000'000)
                     throw std::runtime_error("oversized closed estate records");
+            } else if(extension=="VIC25_PHASEC_MINISTRIES_1"&&!seen_ministries) {
+                seen_ministries=true;
+                ar(w.cabinets_);ar(w.appointments_);
+                if(w.cabinets_.empty()||w.cabinets_.size()>100'000||w.appointments_.size()>100'000)
+                    throw std::runtime_error("invalid cabinet extension");
             } else if(extension=="VIC25_PHASEC_P1_CONFIDENCE_1"&&
                        !seen_confidence) {
                 seen_confidence=true;

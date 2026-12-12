@@ -65,7 +65,7 @@ inline void IntegratedWorld::set_executive_consumption_tax(
         bool active,std::int64_t today) {
     require_stage({9});
     ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
-           government(country).prime_minister==proposer,"unauthorized consumption tax order");
+           executive_head(country)==proposer,"unauthorized consumption tax order");
     if(active) {
         p1_activate_mandate({unique("executive-consumption-tax"),country,good,
             P1PoliticalMandateKind::consumption_tax,P1DecreeKind::construction_drive,

@@ -22,7 +22,7 @@ inline void IntegratedWorld::p1_register_political_character(
     ensure(!person.person_id.empty()&&p1_character_available(person.person_id)&&
            !p1_characters_.contains(person.person_id)&&
            governments_.contains(person.country)&&
-           person.roles>0&&person.roles<=31&&
+           person.roles>0&&person.roles<=63&&
            person.popularity_ppm>=-1'000'000&&
            person.popularity_ppm<=1'000'000&&
            (person.interest_group.empty()||

@@ -69,6 +69,10 @@ inline void IntegratedWorld::p1_register_commander(P1CommanderEvidence officer) 
 }
 inline bool IntegratedWorld::p1_office_funded(const std::string& country,
                                                const std::string& operator_id) const {
+    if(has_cabinet(country))for(const auto& [id,claim]:wage_arrears_) {
+        (void)id;
+        if(claim.employer==operator_id&&claim.outstanding>0)return false;
+    }
     return cash(operator_id)>0||
         (has_country_treasury(country)&&cash(country_treasury(country))>0);
 }
@@ -294,7 +298,14 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         const auto supply=phaseb::add_checked(
             phaseb::mul_checked(nominal/needed,productive),
             phaseb::mul_checked(nominal%needed,productive)/needed);
-        v.office_output=phaseb::add_checked(v.office_output,supply);
+        auto output=supply;
+        if(has_cabinet(country)) {
+            int sum=0;
+            for(const auto& p:portfolios)
+                if(p.service==P1InstitutionKind::administration)sum+=minister_efficiency(country,p);
+            output=p4_scaled(supply,sum,3'000'000);
+        }
+        v.office_output=phaseb::add_checked(v.office_output,output);
     }
     // Distinct P1 institutions are only charged once per legal family, not
     // once per regional facility. A source-less institution level is unknown.
@@ -304,7 +315,8 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         if(link.country!=country||
            link.kind==P1InstitutionKind::administration||
            link.kind==P1InstitutionKind::elections)continue;
-        institutions[link.kind]=std::max(institutions[link.kind],link.level);
+        institutions[link.kind]=has_cabinet(country)&&service_portfolio(link.kind)?
+            5:std::max(institutions[link.kind],link.level);
     }
     // Here "investment" means the recurring bureaucracy committed by the
     // existing institution level, not an upgrade fee or a treasury outlay.
@@ -361,9 +373,12 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             phaseb::mul_checked(v.incorporated_population%100'000,10)/
             100'000);
         // Ordinary Law Enforcement still has its base and general cost.
-        // The distinct Home Affairs institution is not represented here.
+        // Home Affairs has a separate statutory cost.
         const char* law_key=nullptr;
         switch(kind) {
+            case P1InstitutionKind::interior:
+                law_key="country_institution_cost_institution_home_affairs_mult";
+                break;
             case P1InstitutionKind::healthcare:
                 law_key="country_institution_cost_institution_health_system_mult";
                 break;
@@ -376,6 +391,8 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             default:break;
         }
         auto cost=phaseb::mul_checked(rate,level);
+        if(has_cabinet(country)&&service_portfolio(kind))
+            cost=p4_scaled(cost,service_operation(country,kind),1'000'000);
         if(law_key||general_institution_cost_ppm!=0) {
             // Welfare's two workhouse discounts have exact national
             // poor-law parents. Generic same-ID attachments cannot reduce
@@ -453,7 +470,10 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
     auto legal=phaseb::add_checked(
         p2_modifier_ppm(country,bureaucracy_key),
         p3_trait_modifier_ppm(country,bureaucracy_key));
-    if(const auto welfare=p2_selected_law(country,"welfare");
+    if(has_cabinet(country))
+        legal=phaseb::add_checked(legal,institutional_effect_ppm(
+            country,P1InstitutionKind::welfare,bureaucracy_key));
+    else if(const auto welfare=p2_selected_law(country,"welfare");
        welfare && p2_catalog_canonical_choice(*welfare)=="law_chiefs_distribute_aid") {
         // Existing service capacity is independent of this bureaucracy
         // calculation. An unfunded, unstaffed or unavailable link cannot

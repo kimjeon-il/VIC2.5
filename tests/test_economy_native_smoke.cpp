@@ -1642,7 +1642,7 @@ static void industrial_year() {
           core(scarce).financial().balanced(),"insolvency erased claims or workers");
     phasegh::World::Plan reform;
     reform[9].push_back([](phasegh::Stage& s) {
-        s.phase_c().propose_tax_law("A","PREMIER",{},150'000);
+        s.phase_c().propose_tax_law("A",s.phase_c().executive_head("A"),{},150'000);
     });
     game.advance_day(reform);
     check(core(game).income_tax_ppm("A")==100'000&&core(game).has_pending_country_tax("A"),
@@ -1680,7 +1680,9 @@ static void industrial_year() {
           daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(resumed.world()),
           "industrial year diverged after save/load");
 }
+#include "test_cabinet.hpp"
 int main() {
+    check_cabinet();
     method_catalogue();
     power_trial(6,true);
     power_trial(6,true,true);

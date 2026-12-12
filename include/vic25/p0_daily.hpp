@@ -1543,7 +1543,7 @@ public:
             if(!offer.elected_appropriation||!c.has_country_treasury(country)||
                c.country_treasury(country)!=offer.project.client||
                c.sovereignty(offer.project.region)!=country||proposer.empty()||
-               c.government(country).prime_minister!=proposer||
+               c.executive_head(country)!=proposer||
                c.country_tax_uses_direct_executive(country)||
                c.p1_constitution(country).legislature!=phasec::P1LegislatureKind::unicameral||
                c.command_processed(public_build_key(offer.project.id)))
@@ -1815,10 +1815,7 @@ public:
                         decisions.daily_food_units_per_person,dim):
                     wage_it->second;
                 const auto& country=game_c.sovereignty(facility.region);
-                wage=std::max<Money>(wage,game_c.p2_rule(
-                    country,country,
-                    phasec::P2ClauseKind::minimum_monthly_contract_wage)
-                    .value_or(0));
+                wage=std::max<Money>(wage,game_c.statutory_wage_floor(country));
                 if(wage<=0)continue;
                 regional_wages[key]=wage;
                 Money input_cost=industry.power_cost(recipe,facility.region);
@@ -1894,8 +1891,7 @@ public:
                    src.owner==(governed?game_c.country_treasury(country):country))
                     continue;
                 const Money wage=std::max<Money>(observed->second,
-                    game_c.p2_rule(country,country,
-                        phasec::P2ClauseKind::minimum_monthly_contract_wage).value_or(0));
+                    game_c.statutory_wage_floor(country));
                 const Money wage_day=daily_increment(wage,date.day,dim);
                 if(wage_day<=0)continue;
                 // Match Stage4's highest contracted daily cost without
@@ -2225,7 +2221,7 @@ public:
                 if(face<=0)return;
                 const auto id="P0:SOVEREIGN:"+financing.country+":"+
                               std::to_string(today);
-                const auto& prime=c.government(financing.country).prime_minister;
+                const auto& prime=c.executive_head(financing.country);
                 c.issue_sovereign_bond(id,financing.country,prime,
                     financing.investor,face,financing.annual_coupon_ppm,
                     today,phaseb::add_checked(today,financing.maturity_days));
@@ -2305,7 +2301,7 @@ public:
                             const auto id="P0:AUCTION:"+national.country+":"+
                                 std::to_string(today)+":"+bid.buyer;
                             const auto& prime=
-                                c.government(national.country).prime_minister;
+                                c.executive_head(national.country);
                             c.issue_sovereign_bond(id,national.country,prime,
                                                   bid.buyer,purchase,coupon,today,
                                 phaseb::add_checked(today,national.maturity_days));
@@ -2534,7 +2530,7 @@ public:
                     auto it=gh.diplomacy().tariffs.find(key);
                     if(it==gh.diplomacy().tariffs.end()||it->second.ppm==0)
                         continue;
-                    const auto& prime=c.government(country).prime_minister;
+                    const auto& prime=c.executive_head(country);
                     if(!gh.automatic_tariff_authorized(country,prime))continue;
                     gh.adopt_tariff_daily(
                         "P0:auto-food-import-relief:"+country+":"+
@@ -3739,7 +3735,7 @@ public:
                 const auto& org=gh.diplomacy().organizations.at(dues.organization);
                 if(!org.active||!org.members.contains(dues.country)||
                    org.dues_per_member<=0)return;
-                if(gh.phase_c().government(dues.country).prime_minister!=
+                if(gh.phase_c().executive_head(dues.country)!=
                    dues.prime_minister)
                     throw std::invalid_argument("P0_DUES_UNAUTHORIZED_GOVERNMENT");
                 pay_outstanding_dues(gh,org,dues.country,false);
@@ -3758,7 +3754,7 @@ public:
         });
         for(const auto& ai:decisions.crisis_mandates)
             plan[9].push_back([ai](phasegh::Stage& gh) {
-                if(gh.phase_c().government(ai.country).prime_minister!=
+                if(gh.phase_c().executive_head(ai.country)!=
                    ai.prime_minister)
                     throw std::invalid_argument("P0_CRISIS_UNAUTHORIZED_GOVERNMENT");
                 for(const auto& [id,crisis]:gh.diplomacy().crises) {
@@ -3802,7 +3798,7 @@ public:
         for(const auto& rule:decisions.treaty_ratifications)
             plan[9].push_back([rule](phasegh::Stage& gh){
                 auto& c=gh.phase_c();
-                if(c.government(rule.country).prime_minister!=rule.prime_minister)
+                if(c.executive_head(rule.country)!=rule.prime_minister)
                     throw std::invalid_argument("P0_H_TREATY_UNAUTHORIZED_PRIME");
                 for(const auto& [id,t]:gh.diplomacy().treaties) {
                     if(t.parties.empty()||!t.parties.contains(rule.country)||
@@ -3859,13 +3855,13 @@ public:
                 if(!org.active||org.decisions.contains(rule.decision_id))
                     return;
                 if(!org.members.contains(rule.proposer)||
-                   gh.phase_c().government(rule.proposer).prime_minister!=
+                   gh.phase_c().executive_head(rule.proposer)!=
                          rule.prime_minister)
                     throw std::invalid_argument("P0_H_COUNCIL_NO_PROPOSER");
                 std::map<std::string,phasegh::VoteChoice> votes;
                 for(const auto& m:rule.member_rules) {
                     if(!org.members.contains(m.country)||
-                       gh.phase_c().government(m.country).prime_minister!=
+                       gh.phase_c().executive_head(m.country)!=
                             m.prime_minister)
                         throw std::invalid_argument("P0_H_COUNCIL_UNAUTHORIZED_MEMBER");
                     const Money actual=gh.phase_c().phase_d_cash_available(gh.phase_c().country_financial_wallet(m.country));
@@ -3906,7 +3902,7 @@ public:
                        !c.has_government(crisis.claimant)||
                        !c.has_government(crisis.respondent))
                         continue;
-                    const auto& pm=c.government(crisis.claimant).prime_minister;
+                    const auto& pm=c.executive_head(crisis.claimant);
                     (void)gh.begin_war_from_crisis(id,crisis.claimant,pm);
                 }
             });
@@ -4010,9 +4006,9 @@ public:
                         }
                     }
                     const auto& first_pm=
-                        c.government(war.attacker).prime_minister;
+                        c.executive_head(war.attacker);
                     const auto& second_pm=
-                        c.government(war.defender).prime_minister;
+                        c.executive_head(war.defender);
                     gh.propose_treaty_package(treaty_id,
                         {war.attacker,war.defender},std::move(terms),
                         war.attacker,first_pm);
@@ -4931,7 +4927,7 @@ public:
                     if(cap==caps.end()||cap->second<=0)continue;
                     const auto& treasury=c.country_treasury(country);
                     if(has_active_public_project(gh,treasury))continue;
-                    const auto& proposer=c.government(country).prime_minister;
+                    const auto& proposer=c.executive_head(country);
                     const PublicConstructionOffer* chosen=nullptr;
                     for(const auto& category:categories) {
                         for(const auto& offer:offers) {

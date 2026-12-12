@@ -1,5 +1,6 @@
 #pragma once
 #include "vic25/p0_daily.hpp"
+#include "vic25/campaign_cabinet.hpp"
 
 namespace vic25::economy {
 inline constexpr auto origin="panel:industrial-economy-v1:A";
@@ -35,7 +36,7 @@ inline daily::World start(bool failed_harvest=false) {
     auto& d=geo.seed_core();
     auto& c=d.seed_core();
     c.seed_actor("A",0);c.seed_actor("SAVINGS",4150);c.seed_actor("CIVIL",0);
-    c.seed_government("A","HEAD","PREMIER",5,3);
+    c.seed_government("A","HEAD","HEAD",5,3);
     c.seed_p1_constitution("A",{phasec::P1GovernancePrinciple::monarchy,
         phasec::P1PowerDistribution::autocracy,phasec::P1LegislatureKind::none,
         "valley:charter"});
@@ -70,6 +71,7 @@ inline daily::World start(bool failed_harvest=false) {
             owner.starts_with("WORKS:")&&owner!="WORKS:furniture"?n/10:0;
         const auto resident=pop.seed_population(demo,employee,home,n-technicians,serial++);
         c.seed_actor("HH:"+std::to_string(home),n*40);
+        if(owner=="SOURCE:grain")phasec::seed_campaign_cabinet(c,"A",resident);
         if(owner=="SEEKERS")return;
         c.seed_actor(owner,failed_harvest&&owner=="WORKS:groceries"?0:n*4200);
         if(owner.starts_with("WORKS:"))
