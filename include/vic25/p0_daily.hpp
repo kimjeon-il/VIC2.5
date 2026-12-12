@@ -2060,9 +2060,7 @@ public:
                                 public_program.daily_spending_limit);
                     // Opening contractual principal is a funding requirement,
                     // not new gross borrowing headroom (C-E4-4 / E4-5).
-                    const auto debt_service=phaseb::add_checked(
-                        fiscal.unpaid_coupons,
-                        c.matured_sovereign_bond_principal(country,today));
+                    const auto debt_service=c.sovereign_service_due(country,today);
                     if(real_need<=0&&debt_service<=0)continue;
                     // Preserve the zero envelope for otherwise payable
                     // programs; absence would bypass the shared Stage5 cap.
@@ -2138,11 +2136,12 @@ public:
                         const auto fiscal=c.country_fiscal(national.country);
                         const Money desired=phaseb::add_checked(
                             national.target_cash,national.maximum_daily_spending);
-                        if(fiscal.cash>=desired||
+                        const Money available=std::max<Money>(0,c.phase_d_cash_available(fiscal.treasury));
+                        if(available>=desired||
                            fiscal.bond_principal>=
                              national.maximum_total_bond_principal)return;
                         Money want=std::min({
-                            desired-fiscal.cash,
+                            desired-available,
                             national.maximum_daily_new_bonds,
                             national.maximum_total_bond_principal-
                                 fiscal.bond_principal});
@@ -4247,7 +4246,8 @@ public:
         auto budget_spent_today=
             std::make_shared<std::map<std::string,Money>>();
         if(has_budget_plan)
-            plan[5].push_back([national_day,date,dim,budget_spent_today,public_build_floor]
+            plan[5].push_back([national_day,date,dim,budget_spent_today,public_build_floor,
+                               today=world_.day_index()]
                               (phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 for(const auto& [country,budget]:national_day->by_country) {
@@ -4255,6 +4255,8 @@ public:
                        budget.maximum_daily_spending<=0||
                        !c.has_country_treasury(country))continue;
                     const auto& treasury=c.country_treasury(budget.country);
+                    const auto protect=phaseb::add_checked(c.sovereign_service_due(country,today),
+                        std::max(budget.reserve_cash,public_build_floor(gh,treasury)));
                     for(const auto& [id,svc]:c.public_institutions()) {
                         const auto slots=c.public_clinic_fundable_slots(id,budget.country);
                         if(slots<=0||!c.has_market(svc.region,svc.good))continue;
@@ -4268,8 +4270,7 @@ public:
                         if(unit<=0)continue;
                         const auto daily_left=budget.maximum_daily_spending-
                             (*budget_spent_today)[budget.country];
-                        const auto cash_left=c.phase_d_cash_available(treasury)-
-                            std::max(budget.reserve_cash,public_build_floor(gh,treasury));
+                        const auto cash_left=c.phase_d_cash_available(treasury)-protect;
                         if(daily_left<=0||cash_left<=0)break;
                         const auto intended=phaseb::mul_checked(
                             std::min<Quantity>(available_slots,
@@ -4287,12 +4288,14 @@ public:
         // wallet to an existing service provider with a declared policy cap.
         // An absent provider or empty treasury cannot produce "free" output.
         for(const auto& program:decisions.public_budget)
-            plan[5].push_back([program,national_day,budget_spent_today,public_build_floor]
+            plan[5].push_back([program,national_day,budget_spent_today,public_build_floor,
+                               today=world_.day_index()]
                               (phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 if(!valid_public_budget_recipient(c,program))return;
                 const auto& treasury=c.country_treasury(program.country);
-                const Money free=c.phase_d_cash_available(treasury);
+                const Money free=c.phase_d_cash_available(treasury)-
+                    c.sovereign_service_due(program.country,today);
                 const Money floor=std::max(program.treasury_cash_reserve,
                                            public_build_floor(gh,treasury));
                 if(free<=floor)return;
@@ -4347,11 +4350,7 @@ public:
                     if(has_explicit)floor=std::max(floor,explicit_budget->reserve_cash);
                     const Money cash=c.phase_d_cash_available(treasury);
                     if(cash<=floor)continue;
-                    const auto fiscal=c.country_fiscal(country);
-                    const auto debt_due=phaseb::add_checked(
-                        phaseb::add_checked(fiscal.unpaid_coupons,
-                            c.new_sovereign_coupons_due_today(country,today)),
-                        c.matured_sovereign_bond_principal(country,today));
+                    const auto debt_due=c.sovereign_service_due(country,today);
                     Money available=cash-floor;
                     if(available<=debt_due)continue;
                     available-=debt_due;

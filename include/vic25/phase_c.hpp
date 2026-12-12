@@ -1506,6 +1506,16 @@ public:
         }
         return total;
     }
+    // Read at auction and before discretionary payments. Actual interest
+    // accrual and redemption remain exclusively in bond servicing.
+    [[nodiscard]] Money sovereign_service_due(const std::string& country,
+                                               std::int64_t today)const {
+        Money due=matured_sovereign_bond_principal(country,today);
+        for(const auto& [key,amount]:sovereign_coupon_due_)
+            if(sovereign_bonds_.at(key.first).country==country)
+                due=phaseb::add_checked(due,amount);
+        return phaseb::add_checked(due,new_sovereign_coupons_due_today(country,today));
+    }
     void phase_time_service_sovereign_bonds(std::int64_t today) {
         require_stage({5});
         ensure(today>=0,"invalid sovereign bond servicing day");

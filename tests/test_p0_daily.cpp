@@ -318,6 +318,35 @@ static void public_employment_pays_net_without_self_tax_revenue() {
                      daily::SnapshotCodec::encode(arrears_replay.world()),
                  "public same-wallet arrears must survive exact resume");
 }
+static void protect_today_coupon_from_discretionary_spending() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("BUYER",365);
+    core.seed_actor("WORKS",0);core.seed_actor("PROGRAM",0);
+    core.seed_government("A","HEAD","PM",5,3);
+    auto world=daily::World::adopt(std::move(gh),143);
+    phasegh::World::Plan issue;
+    issue[1].push_back([day=world.day_index()](phasegh::Stage& s){
+        s.phase_c().issue_sovereign_bond("ONE","A","PM","BUYER",365,1'000'000,day,day+365);
+    });
+    issue[5].push_back([](phasegh::Stage& s){s.phase_c().pay("A","WORKS",364);});
+    world.advance_day(issue);
+    p0::Policies rules;
+    rules.public_budget.push_back({"A","PROGRAM",10,0});
+    p0::DailyGame game(std::move(world),rules);
+    require_test(c(game).sovereign_service_due("A",game.world().day_index())==1,
+                 "unissued or already-paid interest entered today's forecast");
+    game.advance_day();
+    require_test(c(game).cash("PROGRAM")==0&&c(game).cash("BUYER")==1&&
+                 c(game).country_fiscal("A").unpaid_coupons==0&&c(game).financial().balanced(),
+                 "optional service consumed a due coupon");
+    game.advance_day();
+    require_test(c(game).country_fiscal("A").unpaid_coupons==1&&
+                 c(game).sovereign_service_due("A",game.world().day_index())==2,
+                 "treasury shortfall must retain prior debt plus today's accrual once");
+}
 static void small_public_wages_reduce_expense_without_recording_tax_revenue() {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -4769,6 +4798,7 @@ int main(){
         fitting_purchase_requires_wages_and_consumes_real_stock();
         independent_workshop_must_pay_for_its_real_inputs();
         public_employment_pays_net_without_self_tax_revenue();
+        protect_today_coupon_from_discretionary_spending();
         small_public_wages_reduce_expense_without_recording_tax_revenue();
         automatic_wage_withholding_rereads_office_funding();
         civilian_payroll_changes_actual_prestige();
