@@ -281,6 +281,41 @@ void fields(Archive& a,T& x) {
         V(drill_fee);V(repair_fee);
     } else if constexpr(std::is_same_v<X,PeacetimeMilitaryState>) {
         V(proficiency_ppm);V(worn_equipment);
+    } else if constexpr(std::is_same_v<X,aggregate::Quote>){
+        V(buy);V(sell);V(price);V(fill);V(sold);V(taken);
+        V(imports);V(exports);
+    } else if constexpr(std::is_same_v<X,aggregate::Cohort>){
+        V(id);V(cash);V(standard);V(income);V(spent);V(needs);
+        V(birth_credit);V(death_credit);V(education_credit);
+    } else if constexpr(std::is_same_v<X,aggregate::Building>){
+        V(owner);V(levels);V(wage);V(revenue);V(cost);V(loss_days);
+        V(produced);V(efficiency);V(advanced);
+    } else if constexpr(std::is_same_v<X,aggregate::Region>){
+        V(pop);V(sites);V(market);V(arable);V(timber);V(iron);
+        V(petroleum);V(fishing);V(survey);V(rail);V(roads);V(ports);
+        V(ships);V(access);V(collection);V(civil);V(education);V(health);
+        V(relief);V(vacant);V(attraction);
+    } else if constexpr(std::is_same_v<X,aggregate::Firm>){
+        V(cash);V(debt);V(revenue);V(cost);V(profit);V(dividend);
+        V(interest);V(limit);V(distress);V(generation);V(parent);V(public_pct);
+        V(worker_pct);V(parent_pct);V(active);
+    } else if constexpr(std::is_same_v<X,aggregate::Project>){
+        V(region);V(site);V(firm);V(progress);
+    } else if constexpr(std::is_same_v<X,aggregate::Route>){
+        V(distance);V(capacity);V(wanted);V(used);V(freight);V(cut);
+    } else if constexpr(std::is_same_v<X,aggregate::Fiscal>){
+        V(wages_tax);V(dividend_tax);V(consumption);V(poll);V(land);V(tariff);
+        V(dividends);V(civil);V(army);V(welfare);V(procurement);V(construction_paid);
+        V(interest);V(subsidies);V(raised);V(redeemed);V(unfunded);
+    } else if constexpr(std::is_same_v<X,aggregate::Nation>){
+        V(states);V(firms);V(market);V(inland);V(sea);V(investment);
+        V(public_work);V(flow);V(pool);V(liquidity);V(foreign);V(domestic);
+        V(external);V(rate);V(coupon);V(due);V(limit);V(crisis);
+        V(days);V(defaults);V(failed);V(founded);V(completed);V(public_done);
+        V(capacity);V(share);V(private_paid);V(population_at_start);V(births);V(deaths);
+        V(migrated);V(innovation);V(study);V(savings);V(credit_losses);V(duty);
+        V(military);V(subsidy);V(value_added);V(transport_income);V(priority);V(location);
+        V(focus);V(defaulted);V(blockaded);V(mechanized);V(prospecting);
     } else {
         static_assert(sizeof(X)==0,"SnapshotCodec needs an explicit struct layout");
     }
@@ -558,6 +593,10 @@ struct SnapshotCodec {
             ar(std::string("VIC25_PHASEC_ESTATE_CLOSURES_1"));
             ar(w.completed_liquidations_);
         }
+        if(w.aggregate_) {
+            ar(std::string("VIC25_PHASEC_AGGREGATE_1"));
+            ar(*w.aggregate_);
+        }
         if(!w.cabinets_.empty()) {
             ar(std::string("VIC25_PHASEC_MINISTRIES_1"));
             ar(w.cabinets_);ar(w.appointments_);
@@ -773,7 +812,9 @@ struct SnapshotCodec {
         while(is.peek()!=std::char_traits<char>::eof()) {
             std::string extension;
             ar(extension);
-            if(extension=="VIC25_PHASEC_LIVING_1"&&!seen_living) {
+            if(extension=="VIC25_PHASEC_AGGREGATE_1"&&!w.aggregate_){
+                ar(w.aggregate_.emplace());
+            } else if(extension=="VIC25_PHASEC_LIVING_1"&&!seen_living) {
                 seen_living=true;
                 ar(w.living_);
                 if(w.living_.empty()||w.living_.size()>5'000'000)

@@ -661,6 +661,7 @@ public:
     [[nodiscard]] phasec::IntegratedWorld& phase_c() { return spatial_.phase_c(); }
     [[nodiscard]] const DiplomacyState& diplomacy() const { return diplomacy_; }
     [[nodiscard]] const TradeState& commerce() const { return trade_; }
+    void national_cycle(bool population_only);
     void record_infamy(const std::string&,const std::string&,
                        const std::string&,std::int64_t);
     void phase_time_infamy_decay(

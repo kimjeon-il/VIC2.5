@@ -1158,6 +1158,21 @@ public:
     [[nodiscard]] std::int64_t month() const {return d_.opening_month;}
     [[nodiscard]] phasec::IntegratedWorld& phase_c() {return c_;}
     [[nodiscard]] const DomainState& state() const {return d_;}
+    void review_public_study() {
+        must(9);
+        require(c_.aggregate_.has_value(),"no funded aggregate study");
+        auto& n=*c_.aggregate_;
+        constexpr std::array topics{"education_administration","social_insurance","public_health",
+            "mechanization","surveying","modern_policing","colonial_administration"};
+        if(n.study<0||n.study>=static_cast<std::int64_t>(topics.size())||n.innovation<1400)return;
+        const std::string topic=topics[static_cast<std::size_t>(n.study)];
+        const auto& tech=d_.technologies.at(topic);
+        for(const auto& prior:tech.prerequisites)
+            if(d_.level("A",prior)!=KnowledgeLevel::usable)return;
+        n.innovation-=1400;++n.study;
+        d_.promotions[d_.opening_month+1].push_back({"A",topic,KnowledgeLevel::usable});
+        d_.append(c_.month(),"public-study-next-month",topic);
+    }
     void command_once(const std::string& external_id,
                       const std::function<void(Stage&)>& operation) {
         require(!external_id.empty() && static_cast<bool>(operation),

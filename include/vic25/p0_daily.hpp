@@ -1585,6 +1585,8 @@ public:
     // Campaign/save data owns the policy definitions; base day snapshots remain
     // fully compatible and replay exactly when the same policy set is restored.
     daily::DayReport advance_day(const phasegh::World::Plan& additional_today={}) {
+        if(world_.engine().base().core().core().national_economy())
+            return world_.advance_day(additional_today);
         const auto date=world_.date();
         const int dim=daily::days_in_month(date.year,date.month);
         // Scenario policies are preferences, not a required exhaustive list

@@ -1,0 +1,204 @@
+#pragma once
+#include "vic25/phase_b.hpp"
+#include "vic25/phase_c_p1.hpp"
+#include <set>
+#include <array>
+#include <algorithm>
+#include <string>
+#include <numeric>
+#include <optional>
+#include <stdexcept>
+
+namespace vic25::aggregate {
+using Q=std::int64_t;
+inline constexpr auto origin="panel:aggregate-economy-v1:A";
+inline constexpr auto scenario="aggregate-economy-v1";
+inline constexpr std::array regions{"VALLEY","PORT"};
+enum Good { grain,fish,meat,fiber,wood,ore,oil,steel,tools,clothes,food,power,goods };
+inline constexpr std::array labels{"grain","fish","meat","fiber","wood","ore","oil","steel","tools","clothes","food","power"};
+inline constexpr std::array<Q,goods> base{10,11,15,14,12,14,18,30,27,26,19,9};
+enum Site { farm,ranch,plantation,logging,mine,well,fishery,mill,workshop,textile,bakery,
+            generator,construction,trade,office,school,hospital,barracks,subsistence,seekers,owners,dependents,groups };
+inline constexpr std::array names{"farm","ranch","plantation","logging","mine","well","fishery","mill",
+    "workshop","textile","bakery","generator","construction","trade","office","school","hospital",
+    "barracks","subsistence","seekers","owners","dependents"};
+inline constexpr std::array professions{"farmer","rancher","planter","logger","miner","driller","fisher",
+    "steelworker","machinist","weaver","baker","engineer","builder","merchant","bureaucrat",
+    "civil_servant","medical_staff","soldier","peasant","worker","capitalist","dependent"};
+enum Company { estates,industrial,consumer,utility,commerce,entrant,state,companies };
+inline constexpr std::array firm_names{"Rural","Iron","Union","Grid","Exchange","Pioneer","Public"};
+inline constexpr std::array default_owners{estates,estates,estates,estates,industrial,industrial,estates,
+    industrial,industrial,consumer,consumer,utility,industrial,commerce,state,state,state,state,estates};
+struct Recipe {Good product; Q volume; Good input=goods; Q need=0; Good second=goods; Q extra=0;};
+inline constexpr std::array<Recipe,12> recipes{{
+    {grain,160},{meat,105,grain,22},{fiber,115},{wood,136},{ore,135,tools,7},
+    {oil,95,tools,10},{fish,120},{steel,81,ore,70,wood,26},{tools,70,steel,25},
+    {clothes,88,fiber,61},{food,133,grain,84},{power,185,wood,33}
+}};
+inline constexpr int railway=groups,port=groups+1,road=groups+2,shipping=groups+3;
+inline constexpr int labor_per_level=32;
+inline constexpr Q work_required=1200;
+inline Q pct(Q x,Q rate){return phaseb::mul_checked(x,rate)/100;}
+inline Q ratio(Q part,Q total){return total?std::clamp<Q>(part*100/total,0,100):100;}
+inline void check(bool ok,const char* what){if(!ok)throw std::logic_error(what);}
+using Basket=std::array<Q,goods>;
+struct Quote {
+    Q buy{},sell{},price{},fill{100},sold{},taken{},imports{},exports{};
+};
+struct Cohort {
+    phaseb::Id id{};
+    Q cash{},standard{12},income{},spent{},needs{},birth_credit{},death_credit{},education_credit{};
+};
+struct Building {
+    int owner{};
+    Q levels{},wage{30},revenue{},cost{},loss_days{},produced{},efficiency{100};
+    bool advanced{};
+};
+struct Region {
+    std::array<Cohort,groups> pop{};
+    std::array<Building,subsistence+1> sites{};
+    std::array<Quote,goods> market{};
+    Q arable{},timber{},iron{},petroleum{},fishing{},survey{},rail{},roads{1},ports{},ships{};
+    Q access{100},collection{90},civil{},education{},health{},relief{},vacant{},attraction{};
+    Q used()const{return sites[farm].levels+sites[ranch].levels+sites[plantation].levels;}
+    Q remaining(int i)const {
+        if(i<=plantation)return arable-used();
+        if(i==mine)return iron-sites[i].levels;
+        if(i==well)return (survey>=100?petroleum:0)-sites[i].levels;
+        if(i==logging)return timber-sites[i].levels;
+        if(i==fishery)return fishing-sites[i].levels;
+        return 1000-(i<subsistence?sites[i].levels:i==railway?rail:i==port?ports:i==road?roads:ships);
+    }
+};
+inline Q slots(const Region& r,phasec::P1InstitutionKind kind,bool nominal=false) {
+    using K=phasec::P1InstitutionKind;
+    if(kind==K::education)return nominal?r.sites[school].levels*800:r.education;
+    if(kind==K::healthcare)return nominal?r.sites[hospital].levels*2400:r.health;
+    if(kind==K::welfare)return nominal?r.sites[office].levels*640:r.relief;
+    return 0;
+}
+struct Firm {
+    Q cash{},debt{},revenue{},cost{},profit{},dividend{},interest{},limit{},distress{},generation{};
+    // Remainder goes to the capital-owning class.
+    int parent{-1};
+    Q public_pct{},worker_pct{},parent_pct{};
+    bool active{};
+};
+struct Project {
+    int region{},site{-1},firm{};
+    Q progress{};
+};
+struct Route {
+    Q distance{},capacity{},wanted{},used{},freight{};
+    bool cut{};
+};
+struct Fiscal {
+    Q wages_tax{},dividend_tax{},consumption{},poll{},land{},tariff{},dividends{};
+    Q civil{},army{},welfare{},procurement{},construction_paid{},interest{},subsidies{};
+    Q raised{},redeemed{},unfunded{};
+    Q receipts()const{return wages_tax+dividend_tax+consumption+poll+land+tariff+dividends;}
+    Q expenses()const{return civil+army+welfare+procurement+construction_paid+interest+subsidies;}
+};
+struct Nation {
+    std::array<Region,2> states{};
+    std::array<Firm,companies> firms{};
+    std::array<Quote,goods> market{};
+    Route inland{180},sea{460};
+    Project investment{},public_work{};
+    Fiscal flow{};
+    Q pool{},liquidity{},foreign{},domestic{},external{},rate{400},coupon{},due{},limit{},crisis{};
+    Q days{},defaults{},failed{},founded{},completed{},public_done{},capacity{},share{},private_paid{};
+    Q population_at_start{},births{},deaths{},migrated{},innovation{},study{},savings{},credit_losses{};
+    Q duty{5},military{2},subsidy{},value_added{},transport_income{};
+    int priority{railway},location{},focus{mill};
+    bool defaulted{},blockaded{},mechanized{},prospecting{};
+    Q money()const {
+        Q n=pool+liquidity+foreign;
+        for(const auto& f:firms)n=phaseb::add_checked(n,f.cash);
+        for(const auto& r:states)for(const auto& p:r.pop)n=phaseb::add_checked(n,p.cash);
+        return n;
+    }
+    Q debt()const{return domestic+external;}
+    Q credit()const{
+        Q total=domestic;
+        for(const auto& f:firms)total+=f.debt;
+        return total;
+    }
+    Q population(const phaseb::World& b,int r)const{
+        Q n=0;
+        for(const auto& p:states[r].pop)n+=b.slice(p.id).count;
+        return n;
+    }
+    Q jobs(const phaseb::World& b,int r,int i)const{return b.employed(states[r].pop[i].id);}
+    Q jobless(const phaseb::World& b,int r)const {
+        Q n=0;
+        for(int i=0;i<=seekers;++i)n+=b.unemployed_in_slice(states[r].pop[i].id);
+        return n;
+    }
+    Q rural_share(int r)const{return states[r].sites[farm].owner;}
+    Q concentration(int firm,int good)const {
+        Q total=0,owned=0;
+        for(const auto& r:states)for(int i=0;i<construction;++i)if(recipes[i].product==good){
+            total+=r.sites[i].produced;
+            if(r.sites[i].owner==firm)owned+=r.sites[i].produced;
+        }
+        return total?ratio(owned,total):0;
+    }
+    void validate(const phaseb::World& b,Q balance)const;
+};
+struct Rules {
+    Q wage_tax{},dividend_tax{},goods_tax{},civil_wage{},waste{},office_bonus{},construction_bonus{};
+    Q participation{45},private_share{70},welfare{},minimum_wage{},trade_rate{};
+    std::array<Q,2> education{},health{},welfare_effect{};
+    std::array<bool,2> migration{};
+    bool capitation{},land_tax{},homestead{},serfdom{},closed{},war{},blockade{},mechanized{},discovery{};
+    std::array<bool,goods> embargo{},free{};
+};
+inline void Nation::validate(const phaseb::World& b,Q balance)const {
+    check(balance==money()&&balance>=0&&balance<=1'000'000'000'000LL,"aggregate funding mismatch");
+    check(b.population()==population_at_start+births-deaths&&b.population()<=100'000'000,
+          "aggregate population drift");
+    check(liquidity>=0&&pool>=0&&foreign>=0&&domestic>=0&&external>=0&&
+          domestic<=1'000'000'000LL&&external<=1'000'000'000LL&&duty>=0&&duty<=50&&military>=0&&military<=4&&
+          subsidy>=0&&subsidy<=500&&focus>=0&&focus<construction&&
+          (priority==-1||(priority>=0&&priority<=shipping&&!(priority>=subsistence&&priority<railway)))&&
+          location>=0&&location<2&&rate>=0&&rate<=5000&&coupon>=0&&coupon<=5000,
+          "invalid national policy or credit");
+    std::set<phaseb::Id> ids;
+    for(int k=0;k<2;++k){
+        const auto& r=states[k];
+        check(r.used()<=r.arable&&r.arable>=0&&r.arable<=1000&&r.rail>=0&&r.rail<=1000&&
+              r.ports>=0&&r.ports<=1000&&r.ships>=0&&r.ships<=1000&&r.roads>=0&&r.roads<=1000&&
+              r.collection>=0&&r.collection<=100&&r.access>=0&&r.access<=100,"invalid aggregate state");
+        for(int i=0;i<groups;++i){
+            const auto& p=r.pop[i];
+            const auto& s=b.slice(p.id);
+            check(ids.insert(p.id).second&&b.demographic(s.key.demographic).region==regions[k]&&
+                  b.economic(s.key.economic).profession==professions[i]&&p.cash>=0&&p.standard>=1&&p.standard<=60,
+                  "invalid POP binding");
+        }
+        for(int i=0;i<=subsistence;++i){
+            const auto& s=r.sites[i];
+            check(s.owner>=0&&s.owner<companies&&s.levels>=0&&s.levels<=1000&&
+                  s.wage>=1&&s.wage<=1000&&s.efficiency>=0&&s.efficiency<=100&&r.remaining(i)>=0,
+                  "invalid aggregate building");
+        }
+        for(int i=0;i<goods;++i){
+            const auto& q=r.market[i];
+            check(q.price>=1&&q.price<=base[i]*3&&q.fill>=0&&q.fill<=100&&q.buy>=q.taken&&q.sell>=q.sold&&
+                  q.sold>=0&&q.taken>=0,"invalid aggregate quote");
+        }
+    }
+    check(ids.size()==b.slices().size(),"unbound aggregate POP");
+    for(const auto& f:firms)
+        check(f.cash>=0&&f.debt>=0&&f.debt<=1'000'000'000LL&&f.parent>=-1&&f.parent<companies&&
+              f.public_pct>=0&&f.parent_pct>=0&&f.worker_pct>=0&&f.parent_pct+f.public_pct+f.worker_pct<=100&&
+              (!f.parent_pct||f.parent>=0),"invalid corporate financing");
+    for(const auto& p:{investment,public_work})
+        check(p.region>=0&&p.region<2&&p.site>=-1&&p.site<=shipping&&
+              (p.site<subsistence||p.site>=railway)&&p.firm>=0&&p.firm<companies&&
+              p.progress>=0&&p.progress<work_required,"invalid aggregate project");
+    for(const auto& route:{inland,sea})check(route.distance>=0&&route.distance<=10000&&
+        route.used>=0&&route.used<=route.capacity,"invalid route capacity");
+}
+} // namespace vic25::aggregate

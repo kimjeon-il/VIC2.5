@@ -5,6 +5,7 @@
 // Implements actual staged transactions; high-detail political/war models remain
 // separate future modules (see docs/phase-c/integration/).
 #include "vic25/phase_b.hpp"
+#include "vic25/aggregate_economy.hpp"
 #include "vic25/phase_c_p1.hpp"
 #include "vic25/phase_c_cabinet.hpp"
 #include "vic25/phase_c_judiciary.hpp"
@@ -343,6 +344,41 @@ public:
     }
 
     [[nodiscard]] const phaseb::World& people() const { return people_; }
+    [[nodiscard]] const auto& national_economy()const{return aggregate_;}
+    void seed_national_economy(aggregate::Nation n) {
+        ensure(stage_==-1&&commit_id_==0&&!aggregate_&&has_country_treasury("A"),
+               "invalid aggregate opening");
+        seed_actor("SECTOR",n.money());
+        n.validate(people_,cash("SECTOR"));
+        aggregate_=std::move(n);
+    }
+    void economic_order(const std::string& executive,std::string_view action,int value,int region=0) {
+        require_stage({9});
+        ensure(aggregate_&&executive_head("A")==executive&&country_tax_uses_direct_executive("A"),
+               "unauthorized economic order");
+        auto& n=*aggregate_;
+        ensure(region>=0&&region<2,"invalid region");
+        if(action=="priority") {
+            ensure(value==-1||value==aggregate::railway||value==aggregate::road||
+                   (region==1&&(value==aggregate::port||value==aggregate::shipping))||
+                   value==aggregate::office||value==aggregate::school||value==aggregate::hospital||
+                   value==aggregate::construction||value==aggregate::mill||value==aggregate::generator,
+                   "invalid public priority");
+            ensure(value<0||n.states[region].remaining(value)>0,"no development capacity");
+            n.priority=value;n.location=region;
+        } else if(action=="military-wage") {
+            ensure(value>=0&&value<5,"invalid military pay");n.military=value;
+        } else if(action=="tariff") {
+            ensure(value>=0&&value<=50&&p2_selected_law("A","trade_policy")!="free_trade"&&
+                   p2_selected_law("A","trade_policy")!="isolationism","invalid tariff");
+            n.duty=value;
+        } else if(action=="subsidy") {
+            ensure(value>=0&&value<=500,"invalid subsidy ceiling");n.subsidy=value;
+        } else if(action=="focus") {
+            ensure(value>=0&&value<aggregate::construction,"invalid industrial priority");n.focus=value;
+        } else throw std::invalid_argument("unknown national policy");
+        events_.push_back("aggregate-policy:"+std::string(action));
+    }
     phaseb::World& seed_population() {
         ensure(stage_ == -1 && commit_id_ == 0, "population seed after simulation start");
         return people_;
@@ -3222,6 +3258,8 @@ public:
     }
     void p1_register_office(P1OfficeEvidence);
     [[nodiscard]] bool p1_has_office(const std::string& country) const {
+        if(aggregate_&&country=="A")for(const auto& r:aggregate_->states)
+            if(r.sites[aggregate::office].levels)return true;
         for(const auto& [id,office]:p1_offices_)
             if(p1_institutions_.at(id).country==country)return true;
         return false;
@@ -3580,7 +3618,7 @@ public:
         const auto operating=country_operating_totals(country);
         return {country,treasury,cash(treasury),
                 outstanding_loan(treasury),income_tax_ppm(country),
-                sovereign_bond_principal(country),due,
+                aggregate_&&country=="A"?aggregate_->debt():sovereign_bond_principal(country),due,
                 operating.revenue,operating.expenditure,consumption,dividend_tax,minting,
                 receipts("interest_payable"),weekly_base_minting,
                 outstanding_worker_wages(treasury),country_recent_operating_flow(country)};
@@ -5659,6 +5697,11 @@ public:
         for(const auto& [key,units]:previous_daily_unmet_)
             ensure(units>0&&markets_.contains(key),"invalid daily market observation");
         ensure(people_.validate(), "invalid population registry");
+        if(aggregate_) {
+            ensure(has_country_treasury("A")&&markets_.empty()&&facilities_.empty()&&
+                   !demography_enabled_&&sovereign_bonds_.empty(),"mixed economic authorities");
+            aggregate_->validate(people_,cash("SECTOR"));
+        }
         for(const auto& [key,id]:typed_entities_) {
             ensure(id.kind==key.first && id.id!=0 &&
                    typed_active_ids_.contains(id.id) &&
@@ -6775,6 +6818,7 @@ private:
     std::map<std::int64_t,std::map<Id,People>> scheduled_strikes_;
     std::map<std::string, GovernmentState> governments_;
     // P1 stores constitutional choices and coalition identity only.
+    std::optional<aggregate::Nation> aggregate_;
     std::map<std::string,Cabinet> cabinets_;
     std::set<std::string> retired_candidates_;
     void reconcile_cabinet_residents();

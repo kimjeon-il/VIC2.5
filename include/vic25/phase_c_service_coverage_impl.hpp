@@ -4,6 +4,23 @@ inline std::map<std::string,People> IntegratedWorld::service_population(
         const std::string& country,P1InstitutionKind kind)const {
     using K=P1InstitutionKind;
     std::map<std::string,People> result;
+    if(aggregate_&&country=="A") {
+        for(int k=0;k<2;++k){
+            const auto& r=aggregate_->states[k];
+            const auto inactive=people_.slice(r.pop[aggregate::dependents].id).count;
+            auto n=aggregate_->population(people_,k);
+            if(kind==K::welfare){
+                const auto law=p2_selected_law(country,"welfare");
+                n=law=="old_age_pension"?inactive/4:law=="poor_laws"?aggregate_->jobless(people_,k):
+                   law=="wage_subsidies"?n-inactive-aggregate_->jobless(people_,k)-
+                        people_.slice(r.pop[aggregate::owners].id).count:0;
+            } else if(kind==K::education)n=inactive/2;
+            else if(kind==K::labor)n-=inactive;
+            else if(kind==K::colonies)n=0;
+            if(n>0)result[aggregate::regions[k]]=n;
+        }
+        return result;
+    }
     const auto welfare=kind==K::welfare?p2_selected_law(country,"welfare"):std::nullopt;
     for(const auto& [id,row]:people_.slices()) {
         const auto& region=people_.demographic(row.key.demographic).region;
@@ -71,6 +88,8 @@ inline std::int64_t IntegratedWorld::regional_effect_ppm(const std::string& coun
     const auto* p=service_portfolio(kind);
     if(!p||!has_cabinet(country)||!policy_active(country,*p))return 0;
     People capacity=0;
+    if(aggregate_&&country=="A")for(int i=0;i<2;++i)
+        if(aggregate::regions[i]==region)capacity=aggregate::slots(aggregate_->states[i],kind);
     for(const auto& [id,link]:p1_institutions_) {
         if(link.country==country&&link.kind==kind&&public_institutions_.at(id).region==region)
             capacity=phaseb::add_checked(capacity,p1_institution_capacity(id).usable_slots);

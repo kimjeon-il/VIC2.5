@@ -1685,7 +1685,9 @@ static void industrial_year() {
           "industrial year diverged after save/load");
 }
 #include "test_cabinet.hpp"
+#include "test_aggregate.hpp"
 int main() {
+    check_aggregate();
     check_cabinet();
     method_catalogue();
     power_trial(6,true);

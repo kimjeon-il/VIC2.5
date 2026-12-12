@@ -303,6 +303,11 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             phaseb::add_checked(supply,p4_scaled(supply,office_bonus(country,*portfolio("finance")),1'000'000)):supply;
         v.office_output=phaseb::add_checked(v.office_output,output);
     }
+    if(aggregate_&&country=="A")for(const auto& r:aggregate_->states) {
+        const auto supply=r.civil*2;
+        v.office_output+=supply+p4_scaled(supply,office_bonus(country,*portfolio("finance")),1'000'000);
+        for(const auto& s:r.sites)if(s.owner==aggregate::state)v.nationalized_cost+=s.levels;
+    }
     // Distinct P1 institutions are only charged once per legal family, not
     // once per regional facility. A source-less institution level is unknown.
     std::map<P1InstitutionKind,std::uint8_t> institutions;

@@ -63,6 +63,7 @@ public:
     }
     [[nodiscard]] std::int64_t age_months_slice(Id slice_id)const {
         const auto& s=slice(slice_id);
+        if(grouped(slice_id))return economic(s.key.economic).profession=="dependent"?0:30*12;
         const auto months=age_months(s.key.demographic);
         const int born=exact_birth_day(slice_id);
         if(native_day_of_month_<=0||born==0)return months;
@@ -216,6 +217,37 @@ public:
         *this=std::move(staged);
     }
     // Birth uses the same household pool as the source mother, but nonworker economics.
+    // These slices describe an entire occupational group, never a birth cohort.
+    // Reuse the stable ID so elected characters and fractional rates remain bound.
+    bool grouped(Id id)const{return household(slice(id).key.household).pooling_policy=="aggregate";}
+    void group_birth(Id id,People count) {
+        require(grouped(id)&&count>0&&economic(slice(id).key.economic).livelihood=="inactive",
+                "invalid aggregate birth");
+        auto& s=slices_.at(id);
+        s.count=add_checked(s.count,count);
+        ++s.revision;
+        log(EventKind::birth,0,id,count,0,"aggregate births");
+    }
+    void group_move(Id from,Id to,People n) {
+        const auto dest=slice(to).key;
+        const auto& src=demographic(slice(from).key.demographic);
+        const auto& target=demographic(dest.demographic);
+        require(grouped(from)&&grouped(to)&&n>0&&n<slice(from).count&&
+                src.culture==target.culture&&src.religion==target.religion&&
+                slice(from).key.partition==dest.partition,"invalid aggregate transfer");
+        const auto event=src.region==target.region?EventKind::occupation:EventKind::migration;
+        require(transfer(from,n,dest.demographic,dest.economic,dest.household,event,0,
+                         "aggregate mobility")==to,"aggregate partition mismatch");
+    }
+    void group_train(Id id) {
+        require(grouped(id),"invalid aggregate training");
+        auto next=economic(slice(id).key.economic);
+        auto ed=education(next.education);
+        if(ed.literacy<100)++ed.literacy;
+        if(ed.occupational_skill<100)++ed.occupational_skill;
+        next.education=education_profile(ed);
+        rekey_economic(id,next,EventKind::schooling,"aggregate education");
+    }
     void birth(Id household_id, const Demographic& baby, Id nonworker_economic, Sex sex, People count) {
         require(count > 0, "invalid births");
         Demographic newborn = baby; newborn.birth_month = month_; newborn.sex = sex;

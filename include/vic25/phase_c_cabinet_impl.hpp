@@ -269,6 +269,10 @@ inline int IntegratedWorld::service_operation(const std::string& country,
         P1InstitutionKind kind,MinistryView* view)const {
     People capacity=0,served=0;
     if(kind==P1InstitutionKind::administration) {
+        if(aggregate_&&country=="A")for(const auto& r:aggregate_->states){
+            capacity+=r.sites[aggregate::office].levels*aggregate::labor_per_level;
+            served+=r.civil;
+        }
         for(const auto& [id,office]:p1_offices_) {
             if(p1_institutions_.at(id).country!=country)continue;
             const auto& service=public_institutions_.at(id);
@@ -281,6 +285,11 @@ inline int IntegratedWorld::service_operation(const std::string& country,
     } else {
         const auto targets=service_population(country,kind);
         std::map<std::string,People> usable;
+        if(aggregate_&&country=="A")for(int i=0;i<2;++i){
+            const auto& r=aggregate_->states[i];
+            capacity+=aggregate::slots(r,kind,true);
+            usable[aggregate::regions[i]]=aggregate::slots(r,kind);
+        }
         for(const auto& [id,link]:p1_institutions_) {
             if(link.country!=country||link.kind!=kind)continue;
             const auto& service=public_institutions_.at(id);
