@@ -876,7 +876,8 @@ def main():
                           "public-build", "step 27", "step 29", "step 31", "step 30")
         late_timber = panel(*opening_months, *["step 1"] * 31, f"save {timber_close}",
                             *["step 1"] * 30, f"save {timber_final}", "quit")
-        require(all(row["ok"] for row in late_timber), "the ordinary timber campaign must run without intervention")
+        require(all(row["ok"] for row in late_timber),
+                f"ordinary timber campaign failed {[(i, r.get('error')) for i, r in enumerate(late_timber) if not r['ok']][:3]}")
         may_close_index = len(opening_months)-1+31
         june_close_index = may_close_index+1+30
         may_open, june_open, july_open = (

@@ -248,6 +248,9 @@ struct TreatyDecisionMandate {
     bool allow_trade_constraints{};
     bool allow_military_commitments{};
     bool allow_territorial_cession{};
+    // A scenario may assign a standing AI policy to the office. Named
+    // personal mandates retain the original strict incumbent check.
+    bool follow_executive{};
 };
 struct CouncilMemberRule {
     std::string country,prime_minister;
@@ -3798,7 +3801,10 @@ public:
         for(const auto& rule:decisions.treaty_ratifications)
             plan[9].push_back([rule](phasegh::Stage& gh){
                 auto& c=gh.phase_c();
-                if(c.executive_head(rule.country)!=rule.prime_minister)
+                const auto& incumbent=c.executive_head(rule.country);
+                if(incumbent!=rule.prime_minister&&
+                   !(rule.follow_executive&&c.has_cabinet(rule.country)&&
+                     !c.p1_is_player_country(rule.country)))
                     throw std::invalid_argument("P0_H_TREATY_UNAUTHORIZED_PRIME");
                 for(const auto& [id,t]:gh.diplomacy().treaties) {
                     if(t.parties.empty()||!t.parties.contains(rule.country)||
@@ -3846,7 +3852,7 @@ public:
                        fiscal_exposure>rule.maximum_new_fiscal_obligation||
                        fiscal_exposure>c.phase_d_cash_available(c.country_financial_wallet(rule.country)))
                         continue;
-                    gh.ratify_package_member(id,rule.country,rule.prime_minister);
+                    gh.ratify_package_member(id,rule.country,incumbent);
                 }
             });
         for(const auto& rule:decisions.council_decisions)

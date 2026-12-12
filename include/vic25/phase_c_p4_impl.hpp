@@ -55,8 +55,8 @@ inline void IntegratedWorld::p4_seed_contest(P4Contest contest) {
                (contest.jurisdiction.empty()||contest.jurisdiction=="national")&&
                contest.seats==governments_.at(contest.country).chamber_seats,
                "P4 national parliamentary contest must match real chamber");
-        // Current P1 is unicameral. Do not let two contests overwrite one
-        // authoritative C legislature; bicameral support needs P1/P4 expansion.
+        // There is exactly one lower chamber. Upper-house contests
+        // retain their own schedule and separate seat ledger.
         for(const auto& [id,existing]:p4_contests_) {
             (void)id;
             ensure(existing.country!=contest.country||
@@ -130,7 +130,7 @@ inline People IntegratedWorld::p4_eligible(
         const auto jurisdiction=sovereignty_.find(d.region);
         if(jurisdiction==sovereignty_.end()||
            jurisdiction->second!=contest.country||
-           (contest.office==P4Office::local&&
+           ((contest.office==P4Office::local||contest.office==P4Office::local_head)&&
             d.region!=contest.jurisdiction)||
            d.citizenship!="citizen"||
            d.service==phaseb::Service::active||
@@ -190,7 +190,7 @@ inline P4Ballot IntegratedWorld::p4_autonomous_ballot(
         const auto jurisdiction=sovereignty_.find(d.region);
         if(jurisdiction==sovereignty_.end()||
            jurisdiction->second!=contest.country||
-           (contest.office==P4Office::local&&
+           ((contest.office==P4Office::local||contest.office==P4Office::local_head)&&
             d.region!=contest.jurisdiction)||
            d.citizenship!="citizen"||
            d.service==phaseb::Service::active||

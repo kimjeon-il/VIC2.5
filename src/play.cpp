@@ -1225,7 +1225,7 @@ p0::Policies law_policies(const daily::World& world,LegislativeTrial trial) {
         // on opening or restore; H checks it live at ratification as well.
         if(is_ore_pact_campaign(world)&&campaign_can_decree_foreign_policy(world.engine(),"B")) {
             const auto& b=world.engine().base().core().core();
-            p.treaty_ratifications.push_back({"B",b.executive_head("B"),0,false,false,false});
+            p.treaty_ratifications.push_back({"B",b.executive_head("B"),0,false,false,false,true});
         }
         p.allow_endogenous_staffing=has_campaign_supply(world);
         const bool buffered_ore=world.migration_origin()==campaign_ore_inventory_origin||
@@ -2728,7 +2728,7 @@ void run_panel() {
                                                     today+1,"panel:recorded-majority");
                     });
                 }
-                session->game.advance_day(order);
+                advance_panel_day(session->game,std::move(order));
                 last_status=panel_status(session->game,tag);
             } else if(command=="ore-pact"&&arg.empty()) {
                 if(!session||!is_ore_pact_campaign(session->game.world()))

@@ -29,6 +29,7 @@ jobs:
       - name: Check political orders, government turnover and campaign saves
         run: python3 tests/test_terminal_tutorial.py /tmp/vic25-play
       - name: Exercise the Korean cabinet window
+        if: success() || failure()
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb python3-tk
