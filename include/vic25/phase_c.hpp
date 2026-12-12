@@ -1069,8 +1069,7 @@ public:
                         *model,"state_conscription_rate_add");
                     if(rate&&rate->value_ppm>0&&!rate->boolean)
                         recruited=std::min(recruited,p4_scaled(
-                            row.count,std::clamp<std::int64_t>(
-                                rate->value_ppm,0,1'000'000),1'000'000));
+                            row.count,conscription_limit_ppm(p.country,rate->value_ppm),1'000'000));
                 }
                 if(recruited<=0)continue;
                 mobilize(id,recruited,unit);
@@ -3120,6 +3119,12 @@ public:
         const auto authorized=p4_scaled(ceiling,rate,1'000'000);
         return p4_scaled(authorized,std::min(eligible,view.served),eligible);
     }
+    [[nodiscard]] std::int64_t conscription_limit_ppm(
+            const std::string& country,std::int64_t base)const {
+        return std::clamp<std::int64_t>(phaseb::add_checked(base,
+            institutional_effect_ppm(country,P1InstitutionKind::interior,
+                "state_conscription_rate_add")),0,1'000'000);
+    }
     [[nodiscard]] Money statutory_wage_floor(const std::string& country)const {
         const auto floor=p2_rule(country,country,
             P2ClauseKind::minimum_monthly_contract_wage).value_or(0);
@@ -3218,6 +3223,8 @@ public:
     }
     void p4_set_group_affinity(const std::string&,const std::string&,int);
     void p4_seed_contest(P4Contest);
+    void p4_seed_general_election(std::string country,std::string id,
+        std::string legal_basis,std::int64_t first_day,std::int32_t turnout_ppm);
     // Named nominees must bind to actual P1 PersonAnchor/POP, not phantom
     // politician populations. Party-only legacy lists remain supported.
     void p4_nominate(const std::string&,const std::string&,
@@ -4991,8 +4998,7 @@ public:
                 if(const auto rate=politics::catalogue().modifier(
                        *model,"state_conscription_rate_add");
                    rate&&rate->value_ppm>0&&!rate->boolean) {
-                    const auto ppm=std::clamp<std::int64_t>(
-                        rate->value_ppm,0,1'000'000);
+                    const auto ppm=conscription_limit_ppm(country,rate->value_ppm);
                     ensure(n<=p4_scaled(s.count,ppm,1'000'000),
                            "P2 army conscription exceeds actual legal POP quota");
                 }

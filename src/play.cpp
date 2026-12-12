@@ -1293,9 +1293,7 @@ daily::World law_world(LegislativeTrial trial) {
     c.p4_register_party({"WORKERS","A","",700'000,true,true});
     c.p4_register_party({"OTHER","A","",300'000,true,true});
     const auto election=daily::to_day_index({2000,1,2});
-    c.p4_seed_contest({law_chamber,"A","national","trial:actual-ballot",
-        P4Office::legislature,P4BallotMethod::list_dhondt,P4TermMode::restart_after_poll,
-        48,1'000'000,5,election,election,-1,true,true,false});
+    c.p4_seed_general_election("A",law_chamber,"trial:actual-ballot",election,1'000'000);
     c.seed_interest_group(law_backers);
     c.p3_seed_group({"A",law_backers,"","","",P3GroupType::custom,0,0});
     c.p4_set_official_affiliation("A",law_backers,"WORKERS",daily::to_day_index({2000,1,1}));
@@ -1337,9 +1335,7 @@ daily::World law_world(LegislativeTrial trial) {
             "campaign:peer-parliament"});
         c.p4_register_party({"B-MAJORITY","B","",800'000,true,true});
         c.p4_register_party({"B-OTHER","B","",200'000,true,true});
-        c.p4_seed_contest({campaign_chamber_b,"B","national","campaign:peer-election",
-            P4Office::legislature,P4BallotMethod::list_dhondt,P4TermMode::restart_after_poll,
-            48,1'000'000,5,election,election,-1,true,true,false});
+        c.p4_seed_general_election("B",campaign_chamber_b,"campaign:peer-election",election,1'000'000);
         const auto h=pop.household_profile({campaign_region_b,"peer-employees","shared",1});
         const auto emp=pop.economic_profile({campaign_region_b,"worker","wage","employee",
                                              pop.default_education()});

@@ -131,6 +131,41 @@ static void check_cabinet() {
         check(office.holder.empty()&&office.choices.empty()&&!office.operation_ppm&&
               !core(loaded).p1_character_available("A-C3"),"unbacked candidate revived");
     }
+    {
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.seed_province(1,"R","A");geo.seed_unit(11,"A","HOME");geo.seed_assignment(1,11);
+        geo.seed_province(2,"S","A");geo.seed_unit(12,"A","NORTH");geo.seed_assignment(2,12);
+        auto& state=geo.seed_core().seed_core();
+        state.seed_actor("A",100);
+        state.seed_government("A","H","H",5,3);
+        state.seed_p1_constitution("A",{G::presidential_republic,P1PowerDistribution::universal_vote,
+                                       P1LegislatureKind::unicameral,"charter"});
+        state.p1_mark_player_country("A",true);
+        state.p4_register_party({"WIN","A","A-C8",1'000'000,true,true});
+        seed_campaign_cabinet(state,"A",add_worker(gh,20),"WIN","WIN");
+        const auto day=daily::to_day_index({2000,1,1});
+        state.p4_seed_contest({"POLL","A","national","law",P4Office::head_of_state,
+            P4BallotMethod::plurality,P4TermMode::restart_after_poll,48,1'000'000,1,day,day});
+        state.p4_seed_contest({"MAYOR","A","S","law",P4Office::local_head,
+            P4BallotMethod::plurality,P4TermMode::fixed_cycle,24,1'000'000,1,day+20,day+20});
+        check(state.p4_eligible("MAYOR")==0&&state.p4_eligible("POLL")==20,
+              "local executive included other regions");
+        auto republic=daily::World::adopt(std::move(gh),12);
+        phasegh::World::Plan order;
+        order[9].push_back([day](phasegh::Stage& s) {
+            s.phase_c().appoint_minister("A","H","finance","A-C11",day);
+        });
+        republic.advance_day(order);
+        check(core(republic).executive_head("A")=="H","elected head took office early");
+        republic.advance_day();
+        check(core(republic).executive_head("A")=="A-C8"&&
+              core(republic).state_head("A")=="A-C8"&&
+              core(republic).ministry("A","finance").holder!="A-C8"&&
+              core(republic).ministry("A","finance").pending.empty()&&
+              core(republic).p4_contest("MAYOR").next_poll_day==day+20,
+              "national executive turnover rewrote a local term or kept the old mandate");
+    }
     auto w=opening(G::presidential_republic,true,true,true);
     const auto& c=core(w);
     const auto m=c.ministry("A","education");

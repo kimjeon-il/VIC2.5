@@ -206,7 +206,8 @@ inline void IntegratedWorld::p1_autonomous_politics(std::int64_t today) {
                         }
                     }
                 if(has_cabinet(country)) {
-                    if(successor==state_head(country))successor.clear();
+                    if(successor==state_head(country)||retired_candidates_.contains(successor))
+                        successor.clear();
                     if(successor.empty()) {
                         int best=-1'000'001;
                         for(const auto& [id,profile]:cabinets_.at(country).candidates) {

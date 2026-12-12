@@ -453,14 +453,28 @@ inline void IntegratedWorld::phase_time_apply_p1_government(std::int64_t today) 
     for(const auto& [country,change]:it->second) {
         auto& government=governments_.at(country);
         if(change.replace_head)government.head_of_state=change.new_head;
-        if(change.replace_prime) {
+        bool install=change.replace_prime;
+        if(install&&has_cabinet(country)) {
+            const bool eligible=change.new_prime==executive_head(country)?
+                !retired_candidates_.contains(change.new_prime):
+                cabinet_candidate(country,change.new_prime);
+            const bool confidence=p1_authority(country).assembly_confidence_required;
+            if(!eligible||(confidence&&(p4_parliament_dissolved(country)||
+                (p1_lost_confidence_.contains(country)&&
+                 change.new_prime==executive_head(country))))) {
+                install=false;
+                events_.push_back("cabinet-formation-lapsed:"+country);
+                if(!change.replace_head)continue;
+            }
+        }
+        if(install) {
             government.prime_minister=change.new_prime;
             p1_coalitions_.at(country)=change.coalition;
             if(!change.coalition.caretaker)
                 p1_lost_confidence_.erase(country);
         }
         ++government.revision;
-        if(has_cabinet(country))refresh_cabinet(country,change.replace_prime||
+        if(has_cabinet(country))refresh_cabinet(country,install||
             (change.replace_head&&!separate_executive(country)));
         events_.push_back("p1-daily-government-effective:"+country);
     }

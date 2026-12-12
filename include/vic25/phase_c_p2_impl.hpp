@@ -370,6 +370,8 @@ inline std::optional<std::string> IntegratedWorld::p2_selected_law(
     for(auto it=p2_active_base_.lower_bound(P2BaseSlot{country,{},{}});
         it!=p2_active_base_.end()&&std::get<0>(it->first)==country;++it) {
         const auto& law=p2_laws_.at(it->second);
+        if(has_cabinet(country)&&(law.tier==P2NormTier::local_ordinance||
+           (!law.scope.empty()&&law.scope!="national")))continue;
         if(politics::bare_group(law.domain)==normalized&&
            politics::catalogue().has(normalized,law.base_choice))
             return politics::bare_law(law.base_choice);

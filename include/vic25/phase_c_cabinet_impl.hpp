@@ -24,6 +24,7 @@ inline bool IntegratedWorld::can_confirm_cabinet(const std::string& country,
        !p1_authority(country).assembly_confidence_required||
        p1_lost_confidence_.contains(country)||p4_parliament_dissolved(country)||
        executive_head(country)==state_head(country)||
+       retired_candidates_.contains(executive_head(country))||
        !country_elections_.contains(country))return false;
     const auto due=p1_pending_.find(today);
     if(due!=p1_pending_.end()&&due->second.contains(country))return false;
@@ -36,7 +37,8 @@ inline bool IntegratedWorld::can_confirm_cabinet(const std::string& country,
     return support>=government(country).quorum;
 }
 inline bool IntegratedWorld::cabinet_locked(const std::string& country)const {
-    if(p1_authority(country).assembly_confidence_required&&country_elections_.contains(country)) {
+    if(p1_authority(country).assembly_confidence_required) {
+        if(!country_elections_.contains(country))return true;
         const auto& seats=country_election(country).seats;
         People backing=0;
         for(const auto& id:p1_coalition(country).ruling_parties)
@@ -111,7 +113,11 @@ inline void IntegratedWorld::refresh_cabinet(const std::string& country,bool ref
         const auto* p=portfolio(row.first);
         return !p||!ministry_enabled(country,*p)||!cabinet_candidate(country,row.second);
     });
-    if(cabinet_locked(country))return;
+    // The initial roster represents the outgoing government until the
+    // first recorded election. Voluntary orders always need confidence.
+    const bool opening=stage_==-1&&commit_id_==0&&!country_elections_.contains(country)&&
+        !p1_coalition(country).caretaker;
+    if(!opening&&cabinet_locked(country))return;
     if(reform)cabinet.ministers.clear();
     std::set<std::string> taken;
     for(const auto& [office,id]:cabinet.ministers){(void)office;taken.insert(id);}
@@ -211,13 +217,10 @@ inline void IntegratedWorld::retire_ineligible_ministers() {
 }
 inline void IntegratedWorld::open_cabinets(std::int64_t today) {
     require_stage({0});
-    for(const auto& [country,cabinet]:cabinets_){
-        (void)cabinet;
-        refresh_cabinet(country,false);
-    }
     auto due=appointments_.find(today);
-    if(due==appointments_.end())return;
-    for(const auto& [key,a]:due->second) {
+    // Honour lawful pending choices before assigning the remaining pool
+    // to unrelated vacancies created overnight.
+    if(due!=appointments_.end())for(const auto& [key,a]:due->second) {
         const auto& [country,office]=key;
         auto& holders=cabinets_.at(country).ministers;
         if(executive_head(country)!=a.executive||governments_.at(country).revision!=a.revision||
@@ -232,7 +235,11 @@ inline void IntegratedWorld::open_cabinets(std::int64_t today) {
         holders[office]=a.person;
         events_.push_back("minister-effective:"+country+":"+office+":"+a.person);
     }
-    appointments_.erase(due);
+    if(due!=appointments_.end())appointments_.erase(due);
+    for(const auto& [country,cabinet]:cabinets_){
+        (void)cabinet;
+        refresh_cabinet(country,false);
+    }
 }
 
 inline int IntegratedWorld::service_operation(const std::string& country,
