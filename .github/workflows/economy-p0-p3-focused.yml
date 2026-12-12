@@ -17,3 +17,19 @@ jobs:
         run: g++ -std=c++20 -O0 -g0 -Iinclude tests/test_p0_daily_longrun.cpp -o /tmp/vic25-economy-longrun
       - name: Check pension caps, debt service and year-long replay
         run: /tmp/vic25-economy-longrun
+  cabinet-panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile the native country panel and command interface
+        run: g++ -std=c++20 -O0 -g0 -Iinclude src/play.cpp -o /tmp/vic25-play
+      - name: Check political orders, government turnover and campaign saves
+        run: python3 tests/test_terminal_tutorial.py /tmp/vic25-play
+      - name: Exercise the Korean cabinet window
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb python3-tk
+          xvfb-run -a /usr/bin/python3 tests/test_play_panel.py /tmp/vic25-play
