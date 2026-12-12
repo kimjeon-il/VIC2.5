@@ -73,6 +73,15 @@ inline void vacancies(){
     rights.known=true;rights.government=false;
     ag::labor(f.n,f.b,0,f.law);
     const auto capacity=ag::job_capacity(ag::mill,mill);
+    {
+        auto limited=f;
+        auto& state=limited.n.states[0];
+        const auto budget=ag::payroll(state,limited.b,ag::mill);
+        const Q paid=ag::fund_production(state,limited.b,ag::mill,budget);
+        const Q active=limited.n.jobs(limited.b,0,ag::mill);
+        ag::check(active>0&&active<capacity&&paid+ag::cost(state,ag::input_orders(ag::mill,true,active))<=budget,
+                  "crew hired with no cash left for its inputs");
+    }
     ag::check(f.n.jobs(f.b,0,ag::mill)==capacity&&!f.n.jobs(f.b,0,ag::office),
               "vacancy shared twice or government restriction ignored");
     std::array<Q,3> hired{};

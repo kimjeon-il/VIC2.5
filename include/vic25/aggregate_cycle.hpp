@@ -375,6 +375,24 @@ inline Funding production_funding(Nation& n,const phaseb::World& b){
     }
     return need;
 }
+// A paid crew also needs the inputs for its run. With limited cash,
+// reserve their posted cost before committing another wage.
+inline Q fund_production(Region& r,phaseb::World& b,int i,Q budget){
+    Q paid=0,crew=0;
+    for(auto& p:r.pop)if(p.id&&p.site==i){
+        const Q employed=b.employed(p.id);
+        Q low=0,high=employed;
+        while(low<high){
+            const Q mid=(low+high+1)/2;
+            const Q inputs=cost(r,input_orders(i,r.sites[i].advanced,crew+mid));
+            if(paid+mid*p.pay+inputs<=budget)low=mid;
+            else high=mid-1;
+        }
+        if(low<employed)b.release(p.id,employed-low);
+        crew+=low;paid+=low*p.pay;
+    }
+    return paid;
+}
 inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law,Funding& need){
     auto& r=n.states[k];
     for(int i=0;i<construction;++i){
@@ -385,7 +403,7 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         auto& remaining=need[s.owner];
         const Q budget=remaining>f.cash?phaseb::mul_checked(f.cash,required)/remaining:required;
         remaining-=required;
-        const auto payroll=fund_staff(r,b,i,budget);
+        const auto payroll=budget>=required?aggregate::payroll(r,b,i):fund_production(r,b,i,budget);
         const auto funded=n.jobs(b,k,i);
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
         wages(r,b,i,payroll,law,n.flow);
@@ -394,10 +412,11 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         auto& inputs=book.inputs[i];
         inputs=input_orders(i,s.advanced,funded);
         const Q target=cost(r,inputs);
+        check(target+payroll<=budget,"unfunded production inputs");
         order(r,inputs,budget-payroll);
         const Q escrow=cost(r,inputs);
         f.cash-=escrow;
-        if(escrow<target)s.efficiency=policy::throughput(s.efficiency,ratio(escrow,target));
+        check(escrow==target,"production order was not fully reserved");
     }
     auto& peasants=r.sites[subsistence];
     peasants.produced=n.jobs(b,k,subsistence)*2;
