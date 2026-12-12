@@ -378,9 +378,14 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
         if(i==barracks)book.military+=paid;
         else book.staff+=paid;
     }
-    book.civil[wood]=(book.staff+3)/4;
-    book.civil[tools]=(book.staff+7)/8+book.military*(law.war?2:1)/4;
+    // Offices and schools use furnishings and supplies, hospitals use
+    // food and linen. An unstaffed facility cannot create these orders.
+    const Q schools=n.jobs(b,k,school),clinics=n.jobs(b,k,hospital);
+    book.civil[wood]=(book.staff+1)/2+schools;
+    book.civil[tools]=(book.staff+1)/2+book.military*(law.war?2:1)/4;
     book.civil[steel]=book.military*(law.war?2:1)/4;
+    book.civil[clothes]=clinics+book.military/2;
+    book.civil[food]=clinics*2;
     const Q requested=cost(r,book.civil);
     order(r,book.civil,treasury);
     const Q escrow=cost(r,book.civil);treasury-=escrow;
@@ -662,7 +667,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
         if(f.retained<=0||n.days%7!=6)continue;
         const Q surplus=std::min(std::max<Q>(0,f.cash-policy::working_days*f.cost-f.debt),f.retained);
         f.retained-=surplus;
-        const Q reinvest=i==state||n.investment.site<0?0:std::min(std::max<Q>(0,120'000-n.pool),
+        const Q reinvest=i==state?0:std::min(std::max<Q>(0,(n.investment.site<0?16'000:120'000)-n.pool),
             pct(surplus,i==estates?10:i==commerce?20:30));
         f.dividend=surplus-reinvest;
         f.cash-=surplus;n.pool+=reinvest;

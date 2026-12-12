@@ -1,8 +1,95 @@
 #pragma once
+#include <sstream>
 
 namespace balance_test {
 namespace ag=vic25::aggregate;
 using Q=ag::Q;
+inline void check_history(const ag::Nation& n,const phaseb::World& b){
+    using namespace phasec::persistence_detail;
+    for(int version:{1,2,3}){
+        std::stringstream bytes;
+        BinaryWriter out{bytes,version};out(n);
+        BinaryReader in{bytes,version};
+        ag::Nation decoded;in(decoded);
+        decoded.validate(b,n.money());
+        check(bytes.peek()==std::char_traits<char>::eof()&&decoded.days==n.days&&
+              decoded.pool==n.pool&&decoded.debt()==n.debt()&&decoded.savings==n.savings&&
+              decoded.observations==(version==3?n.observations:0),"incompatible economic history");
+        if(version==3)check(decoded.average_added()==n.average_added()&&
+              decoded.recent().consumption==n.recent().consumption,"trend snapshot");
+    }
+}
+inline void check_recovery(const daily::World& fixture){
+    const auto& c=fixture.engine().base().core().core();
+    auto base=*c.national_economy();
+    const auto& pop=c.people();
+    check_history(base,pop);
+    // With the old one-pass settlement, exporting an earlier product could
+    // never draw on an import of a later one when foreign cash started at zero.
+    auto trial=[&](bool blocked){
+        auto n=base;n.foreign=0;n.flow={};
+        for(auto& r:n.states)for(auto& item:r.market)item={};
+        n.inland.cut=true;
+        auto& quotes=n.states[1].market;
+        quotes[ag::grain].sell=150;quotes[ag::grain].price=1;
+        quotes[ag::steel].buy=150;quotes[ag::steel].price=40;
+        ag::Rules law;
+        law.blockade=blocked;
+        ag::clear(n,law,pop);
+        return n;
+    };
+    auto open=trial(false);
+    check(!trial(true).sea.used&&open.market[ag::grain].exports>0&&
+          open.market[ag::steel].imports>0&&open.foreign==open.market[ag::steel].imports*open.trade_price(ag::steel)-
+          open.market[ag::grain].exports*open.trade_price(ag::grain),"two-sided trade or blockade");
+    ag::Basket orders{},margin{};
+    orders[1]=orders[2]=orders[3]=250;
+    margin[1]=margin[2]=1;margin[3]=2;
+    const auto granted=ag::shipping_slots(orders,margin,200);
+    check(granted[1]==50&&granted[2]==50&&granted[3]==100,"proportional shipping");
+    for(int site:{ag::textile,ag::trade}){
+        auto n=base;
+        auto b=pop;
+        auto& s=n.states[1].sites[site];
+        const int old=s.owner;
+        const Q levels=s.levels;
+        auto& f=n.firms[old];f.cash=f.limit=f.revenue=0;f.distress=6;
+        ag::Q treasury=0;
+        ag::Rules law;law.civil_wage=32;law.minimum_wage=15;
+        ag::companies_close(n,b,law,treasury);
+        check(!f.active&&s.idle_days&&s.levels==levels&&!n.jobs(b,1,site),"bankruptcy destroyed idle capacity");
+        n.days=n.observations=28;
+        n.investment={};n.public_work={};n.priority=-1;
+        n.sea.cut=false;n.sea.freight=2;
+        for(auto& r:n.states)for(auto& quote:r.market){quote={};quote.price=10;}
+        for(auto& record:n.history)record={};
+        auto& market=n.states[1].market;
+        if(site==ag::trade){
+            market[ag::steel].price=42;market[ag::steel].buy=400;
+        }else{
+            market[ag::clothes].price=26;
+            for(auto& record:n.history)record.plants[1][site].orders=300;
+        }
+        s.idle_days=14;
+        const auto before=n.money();
+        auto short_funds=n;short_funds.pool=short_funds.savings=0;
+        ag::choose(short_funds,law,b);
+        check(!short_funds.acquisitions,"unfunded takeover");
+        ag::choose(n,law,b);
+        check(n.acquisitions==1&&n.money()==before&&s.levels==levels&&s.owner!=old&&
+              n.firms[s.owner].active&&!s.idle_days,"funded takeover");
+        ag::labor(n,b,1,law);
+        check(n.jobs(b,1,site)>0,"no hiring after takeover");
+    }
+    // An unprofitable expansion must not consume the pool.
+    base.days=base.observations=28;base.priority=-1;base.public_work={};base.investment={};
+    for(auto& record:base.history){
+        record={};
+        record.plants[1][ag::mill]={200,80,300,500,700};
+    }
+    ag::choose(base,{},pop);
+    check(base.investment.site<0,"oversupply still attracted investment");
+}
 struct Annual {
     Q volume{},consumed{},people{},jobless{},workforce{},invested{},imports{},exports{},days{},stopped{};
     void add(const ag::Nation& n) {
@@ -22,6 +109,28 @@ struct Annual {
             <<" completed "<<n.completed<<" pop "<<people/days<<" stopped "<<stopped<<'\n';
     }
 };
+// Compare two lawful opening brackets on the same industry and population.
+inline void check_tax_choice(){
+    const auto run=[](phasec::WageTaxLevel level){
+        ag::Opening opening;opening.taxes=level;
+        auto game=ag::start(opening);
+        Q wages=0,consumed=0;
+        for(int i=0;i<90;++i){
+            game.advance_day();
+            const auto& c=game.engine().base().core().core();
+            const auto& n=c.national_economy().value();
+            check(c.country_wage_tax_level("A")==level,"campaign overwrote player tax choice");
+            wages+=n.flow.wages_tax;consumed+=n.recent().consumption;
+        }
+        auto cash=game.engine().base().core().core().cash("A");
+        std::cerr<<"tax variant "<<static_cast<int>(level)<<" wages tax "<<wages
+                 <<" treasury "<<cash<<" real consumption "<<consumed<<'\n';
+        return std::array<Q,3>{wages,cash,consumed};
+    };
+    const auto low=run(phasec::WageTaxLevel::low);
+    const auto high=run(phasec::WageTaxLevel::high);
+    check(high[0]>low[0]&&high[1]>low[1]&&high[2]!=low[2],"tax incidence missing");
+}
 // Starting with the actual first campaign year, keep its enacted laws and
 // applied research fixed while the economic engine runs through year 30.
 inline void project(const daily::World& world,Annual first){

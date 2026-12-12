@@ -218,7 +218,7 @@ inline void Nation::validate(const phaseb::World& b,Q balance)const {
           location>=0&&location<2&&rate>=0&&rate<=5000&&coupon>=0&&coupon<=5000,
           "invalid national policy or credit");
     check(history.size()==policy::review_days&&observations>=0&&observations<=policy::review_days&&
-          observations<=days&&partner_index>=45&&partner_index<=140&&acquisitions>=0&&acquisitions<=days,
+          observations<=days&&partner_index>=45&&partner_index<=185&&acquisitions>=0&&acquisitions<=days,
           "invalid economy observation window");
     for(const auto& h:history){
         constexpr Q bound=10'000'000'000'000LL;

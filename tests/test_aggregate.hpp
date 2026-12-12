@@ -122,6 +122,8 @@ static void check_aggregate(){
     auto fixture=ag::start();
     fixture.advance_day();
     const auto& b=fixture.engine().base().core().core().people();
+    balance_test::check_recovery(fixture);
+    balance_test::check_tax_choice();
     {
         auto pensions=economy_of(fixture);
         pensions.flow={};
@@ -201,17 +203,32 @@ static void check_aggregate(){
     check(automated_days>0,"factories never automated");
     check(end.defaults==0&&end.value_added>0&&end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
           end.mechanized&&end.prospecting&&end.states[0].survey>=100,"missing national activity");
-    for(int d=367;d<=1096;++d){
-        world.advance_day();
-        const auto& c=world.engine().base().core().core();
+    balance_test::Annual late;
+    first.report("campaign",1,end,world.engine().base().core().core().cash("A"));
+    for(int y=2;y<=10;++y){
+        balance_test::Annual annual;
+        const int days=daily::leap(1999+y)?366:365;
+        for(int d=1;d<=days;++d){
+            world.advance_day();
+            const auto& c=world.engine().base().core().core();
+            const auto& n=economy_of(world);
+            check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money()&&
+                  c.people().population()==population+n.births-n.deaths,"long-run accounting");
+            annual.add(n);
+            if(y>=8)late.add(n);
+            if(y==8&&d==120)checkpoint=daily::SnapshotCodec::encode(world);
+            if(y==8&&d==127){
+                auto reloaded=daily::SnapshotCodec::decode(checkpoint);
+                for(int k=0;k<7;++k)reloaded.advance_day();
+                check(daily::SnapshotCodec::encode(reloaded)==daily::SnapshotCodec::encode(world),
+                      "late-campaign checkpoint changed weekly results");
+                checkpoint.clear();
+            }
+        }
         const auto& n=economy_of(world);
-        check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money()&&
-              c.people().population()==population+n.births-n.deaths,"long-run accounting");
-        if(d==731||d==1096)
-            std::cerr<<"national day "<<d<<" foreign "<<n.foreign<<" bank "<<n.liquidity
-                     <<" cash "<<c.cash("A")<<" debt "<<n.debt()<<" default "<<n.defaults
-                     <<" output "<<n.value_added<<" private "<<n.completed<<" public "<<n.public_done
-                     <<" failures "<<n.failed<<" unemployment "<<n.jobless(c.people(),0)+n.jobless(c.people(),1)
-                     <<" pool "<<n.pool<<" income "<<n.flow.receipts()<<" costs "<<n.flow.expenses()<<'\n';
+        annual.report("campaign",y,n,world.engine().base().core().core().cash("A"));
+        check(!annual.stopped,"national production stopped");
     }
+    check(!economy_of(world).defaults&&late.consumed*first.people*100>=85*first.consumed*late.people,
+          "unattended campaign failed to sustain first-year consumption");
 }

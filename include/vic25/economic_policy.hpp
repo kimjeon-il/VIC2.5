@@ -45,14 +45,16 @@ constexpr Amount capital_seed=4'000;
 constexpr Amount working_days=7;
 constexpr Amount trade_float=900'000;
 constexpr Amount equity_share(Amount pool,Amount liquidity,Amount savings,bool project){
-    if(!project||pool>=120'000||liquidity<12'000+savings/5)return 0;
+    if(pool>=120'000)return 0;
+    if(pool<16'000)return project?40:15;
+    if(!project||liquidity<12'000+savings/5)return 0;
     return pool<40'000?60:25;
 }
 // A cash-poor overseas market offers its goods more cheaply. Repricing
 // changes the terms of new orders only, never the existing cash balance.
 constexpr Amount trade_index(Amount funds){
     if(funds<trade_float/2)return 45+55*funds/(trade_float/2);
-    if(funds>trade_float*3/2)return 100+std::min<Amount>(40,(funds-trade_float*3/2)/10'000);
+    if(funds>trade_float)return 100+std::min<Amount>(85,(funds-trade_float)/5'000);
     return 100;
 }
 constexpr Amount births(Amount wealth){
