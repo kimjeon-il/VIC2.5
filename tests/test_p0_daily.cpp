@@ -388,6 +388,25 @@ static void wage_origin_survives_late_payment() {
         daily::SnapshotCodec::encode(world)==daily::SnapshotCodec::encode(again),
         "later incorporation must not tax pre-incorporation wage debt");
 }
+static void bond_buyer_preserves_funded_payroll() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("BIDDER",50);
+    core.seed_government("A","HEAD","PM",5,3);core.seed_country_income_tax("A",0);
+    const auto worker=people(gh,"R",1,"worker");
+    core.seed_population().hire(worker,1,"BIDDER","worker",310,{});
+    p0::Policies p;
+    p.daily_food_units_per_person=p.monthly_clothing_units_per_person=0;
+    p.sovereign_financing.push_back({"A","BIDDER",50,0,50,50,100'000,90});
+    p0::DailyGame game(daily::World::adopt(std::move(gh),12),p);
+    game.advance_day();
+    const auto& live=c(game);
+    require_test(live.sovereign_bond_principal("A")==40&&live.cash("BIDDER")==0&&
+        live.outstanding_worker_wages("BIDDER")==0&&live.cash("A")==40&&live.financial().balanced(),
+        "a bond subscription spent today's earned payroll");
+}
 static void protect_today_coupon_from_discretionary_spending() {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -4870,6 +4889,7 @@ int main(){
         public_employment_pays_net_without_self_tax_revenue();
         actual_living_conditions_use_complete_weeks();
         wage_origin_survives_late_payment();
+        bond_buyer_preserves_funded_payroll();
         protect_today_coupon_from_discretionary_spending();
         small_public_wages_reduce_expense_without_recording_tax_revenue();
         automatic_wage_withholding_rereads_office_funding();

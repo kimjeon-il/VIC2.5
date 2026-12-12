@@ -333,12 +333,34 @@ struct DomainState {
         People qualified=0;
         const auto& pop=c.people();
         for(const auto& [id,job]:pop.jobs()) {
-            if(job.employer!=owner||job.count<=0)continue;
+            if(job.employer!=owner||job.count<=0||
+               pop.demographic(pop.slice(id).key.demographic).region!=c.facility(r.site).region)continue;
             const auto& eco=pop.economic(pop.slice(id).key.economic);
             if(pop.education(eco.education).occupational_skill>=m->skill)
                 qualified=phaseb::add_checked(qualified,job.count);
         }
         return std::max<People>(0,qualified-committed);
+    }
+    [[nodiscard]] static bool crew_available(const phasec::IntegratedWorld& c,
+            const IndustryRecipe& r,const std::string& owner,const std::string& region) {
+        const auto* m=production_method(r);
+        if(!m||!m->skill)return true;
+        if(c.facilities().contains(r.site)&&qualified_crews(c,r,owner)>0)return true;
+        const auto& pop=c.people();
+        phaseb::JobRequirements requirements;
+        requirements.minimum_skill=static_cast<std::uint8_t>(m->skill);
+        People employed=0;
+        bool qualified=false;
+        for(const auto& [id,row]:pop.slices()) {
+            if(pop.demographic(row.key.demographic).region!=region)continue;
+            const auto* job=pop.job(id);
+            if(job&&job->employer==owner)employed=phaseb::add_checked(employed,job->count);
+            if(job||!pop.unemployed_in_slice(id)||!pop.eligible_for(id,requirements))continue;
+            const auto& eco=pop.economic(row.key.economic);
+            if((eco.profession=="worker"||eco.profession=="unskilled_worker")&&
+               c.has_actor("HH:"+std::to_string(row.key.household)))qualified=true;
+        }
+        return employed<r.workers_per_batch&&qualified;
     }
     [[nodiscard]] Quantity resource_flow_limit(const phasec::IntegratedWorld& c,
             const ResourceSite& src,bool historical_ceiling=false)const {
@@ -414,6 +436,14 @@ struct DomainState {
                         level(a.owner,a.tech)==KnowledgeLevel::usable &&
                         licensed(a.owner,a.tech,c.month()),
                         "tech adoption missing knowledge, license or usable asset");
+                const bool legal=std::any_of(recipes.begin(),recipes.end(),[&](const auto& pair) {
+                    const auto& r=pair.second;
+                    return r.site==a.site&&r.tech_id==a.tech&&permits(c,r,facility.region);
+                });
+                if(!legal) {
+                    append(c.month(),"technique-blocked-by-law",a.site);
+                    continue;
+                }
                 active_site_tech[a.site]=a.tech;
                 append(c.month(),"technique-effective",a.site);
             }
@@ -968,13 +998,15 @@ public:
         if(old==d_.constructions.end()||ri==d_.recipes.end()||
            !old->second.commissioned||old->second.permit_required||
            old->second.inspection_required||old->second.allow_accrued_invoice_commission||
-           !ri->second.tech_id.empty()||ri->second.needs_retrofit||
+           (!ri->second.tech_id.empty()&&!production_method(ri->second))||ri->second.needs_retrofit||
            ri->second.requires_same_stage_nonstorable_energy||
            ri->second.site!=old->second.target_site||
            c_.firm_bankrupt(old->second.client)||
            c_.firm_bankrupt(old->second.contractor))return false;
         const auto& model=old->second;
-        if(!industry_financier_allowed(model)||!d_.permits(c_,ri->second,model.region))return false;
+        if(!industry_financier_allowed(model)||
+           !d_.operable(c_,ri->second,model.client,model.region)||
+           !d_.crew_available(c_,ri->second,model.client,model.region))return false;
         const auto& recipe=ri->second;
         if(model.work_required<=0||model.cash_price_per_work<=0||
            recipe.outputs.empty()||model.material_per_work<=0||
@@ -986,7 +1018,8 @@ public:
         // production recipe must exceed the quoted actual input costs.
         if(quote.unmet<=0)return false;
         const auto& output=recipe.outputs.front();
-        const Money revenue=product(output.per_unit,quote.price);
+        const auto units=recipe_yield_rule(d_,c_,recipe,model.region).adjusted(output.per_unit);
+        const Money revenue=product(units,quote.price);
         Money inputs=0;
         for(const auto& item:recipe.inputs) {
             if(!c_.has_market(model.region,item.good))return false;
@@ -1013,7 +1046,8 @@ public:
         // financed progress is inherited.
         const auto id="AUTO:PROJECT:"+new_id;
         const auto site="AUTO:SITE:"+new_id;
-        const auto recipe_id="AUTO:RECIPE:"+new_id;
+        const auto* selected=production_method(recipe);
+        const auto recipe_id=selected?selected->recipe(site).id:"AUTO:RECIPE:"+new_id;
         if(d_.constructions.contains(id)||d_.recipes.contains(recipe_id))
             return false;
         for(const auto& [project_id,p]:d_.constructions) {
@@ -1033,6 +1067,18 @@ public:
         production.id=recipe_id;production.site=site;
         d_.constructions.emplace(id,std::move(project));
         d_.recipes.emplace(recipe_id,std::move(production));
+        // Replicate compatible plans, never the active technique. A new line
+        // must commission and then adopt based on its own price observations.
+        if(selected) {
+            std::vector<IndustryRecipe> alternatives;
+            for(const auto& [key,other]:d_.recipes) {
+                (void)key;
+                if(other.site!=model.target_site)continue;
+                if(const auto* m=production_method(other);m&&m!=selected)
+                    alternatives.push_back(m->recipe(site));
+            }
+            for(auto& alternative:alternatives)d_.recipes.emplace(alternative.id,std::move(alternative));
+        }
         if(const auto bound=d_.site_archetypes.find(model.target_site);
            bound!=d_.site_archetypes.end())
             d_.site_archetypes.emplace(site,bound->second);

@@ -4170,8 +4170,22 @@ public:
                             governed?country:"",gross,today,governed);
         // The worker may change region or occupation before a partial
         // payment. Preserve source evidence on the outstanding claim only.
-        if(governed)wage_sources_.emplace(claim,std::make_tuple(demo.region,
-            std::string(sector),false));
+        if(governed) {
+            bool exempt=p1_region_incorporated(demo.region)==std::optional<bool>{false};
+            if(exempt) {
+                for(const auto& [id,member]:people_.slices()) {
+                    (void)id;
+                    if(member.key.household!=row.key.household||member.count<=0)continue;
+                    const auto& home=people_.demographic(member.key.demographic).region;
+                    if(!is_sovereign_region(home,country)||
+                       p1_region_incorporated(home)!=std::optional<bool>{false}) {
+                        exempt=false;
+                        break;
+                    }
+                }
+            }
+            wage_sources_.emplace(claim,std::make_tuple(demo.region,std::string(sector),exempt));
+        }
     }
     void phase_time_accrue_contract_wage(const std::string& claim_id,
                                           const std::string& employer,
@@ -4238,8 +4252,6 @@ public:
         for(auto it=wage_arrears_.begin();it!=wage_arrears_.end();) {
             auto& claim=it->second;
             const auto source=wage_sources_.find(claim.id);
-            if(source!=wage_sources_.end()&&claim.issued_day==today)
-                std::get<2>(source->second)=same_day_exempt(claim);
             const Money free=std::max<Money>(0,
                 phase_d_cash_available(claim.employer));
             Money enforceable=free;

@@ -40,6 +40,7 @@ inline daily::World start(bool failed_harvest=false) {
         phasec::P1PowerDistribution::autocracy,phasec::P1LegislatureKind::none,
         "valley:charter"});
     c.p1_mark_player_country("A",true);
+    c.p1_set_incorporation(district,true);
     const auto statute=[&](const std::string& group,const std::string& choice) {
         phasec::P2BaseLaw law;
         law.id="A:"+group;law.country="A";law.domain=group;
@@ -56,20 +57,32 @@ inline daily::World start(bool failed_harvest=false) {
     auto& pop=c.seed_population();
     phaseb::Education training;
     training.literacy=65;training.occupational_skill=45;
+    auto general=training;
+    general.occupational_skill=15;
     const auto employee=pop.economic_profile(
-        {district,"worker","wage","employee",pop.education_profile(training)});
+        {district,"worker","wage","employee",pop.education_profile(general)});
     const auto demo=pop.demographic_profile({district,23700,phaseb::Sex::female,
         "valley","local","citizen","free",pop.default_health(),phaseb::Service::civilian});
     phaseb::Id serial=1;
     const auto staff=[&](const std::string& owner,phaseb::People n) {
         const auto home=pop.household_profile({district,owner,"shared",n});
-        const auto resident=pop.seed_population(demo,employee,home,n,serial++);
+        const auto technicians=owner.starts_with("WORKS:")&&owner!="WORKS:furniture"?n/10:0;
+        const auto resident=pop.seed_population(demo,employee,home,n-technicians,serial++);
         c.seed_actor("HH:"+std::to_string(home),n*40);
         if(owner=="SEEKERS")return;
         c.seed_actor(owner,failed_harvest&&owner=="WORKS:groceries"?0:n*4200);
         if(owner.starts_with("WORKS:"))
             c.seed_shares("company:"+owner,"HH:"+std::to_string(home),100);
-        pop.hire(resident,n,owner,"worker",310,{});
+        pop.hire(resident,n-technicians,owner,"worker",310,{});
+        if(technicians) {
+            const auto profession=owner=="WORKS:steel"?"engineer":"machinist";
+            const auto specialist=pop.economic_profile(
+                {district,profession,"wage","employee",pop.education_profile(training)});
+            const auto crew=pop.seed_population(demo,specialist,home,technicians,serial++);
+            phaseb::JobRequirements req;
+            req.minimum_skill=30;
+            pop.hire(crew,technicians,owner,profession,310,req);
+        }
     };
     staff("SEEKERS",4);
     // The office must employ a real official, pay wages and consume paper.

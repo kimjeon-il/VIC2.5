@@ -144,7 +144,7 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
            domain.level(q.owner,recipe.tech_id)!=phased::KnowledgeLevel::usable||
            !domain.licensed(q.owner,recipe.tech_id,c.month()+1))return q;
     } else if(!domain.operable(c,recipe,q.owner,q.region))return q;
-    if(domain.qualified_crews(c,recipe,q.owner)==0)return q;
+    if(!domain.crew_available(c,recipe,q.owner,q.region))return q;
     // A real declared building must match this production recipe.
     if(const auto it=domain.site_archetypes.find(recipe.site);
        it!=domain.site_archetypes.end()) {

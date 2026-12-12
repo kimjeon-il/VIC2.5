@@ -1378,6 +1378,41 @@ static void explicit_household_only_spends_free_market_resources(bool hold_cash)
           "native replay diverged in the reservation-aware order");
 }
 
+static void skilled_hiring_and_fuel() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& c=geo.seed_core().seed_core();
+    c.seed_actor("A",0);c.seed_government("A","H","PM",5,3);
+    c.seed_actor("WORKSHOP",24);c.seed_actor("YARD",0);
+    const auto first=add_worker(gh);
+    auto& pop=c.seed_population();
+    const auto row=pop.slice(first);
+    auto profile=pop.economic(row.key.economic);
+    phaseb::Education training;training.occupational_skill=40;
+    profile.education=pop.education_profile(training);
+    const auto next=pop.seed_population(row.key.demographic,pop.economic_profile(profile),
+        row.key.household,1,2);
+    const auto wallet="HH:"+std::to_string(row.key.household);
+    c.seed_actor(wallet,20);
+    c.seed_market("R","coal",2,2,2);c.seed_market("R","wood",3,3,3);
+    c.seed_stock(wallet,"R","wood",1);c.seed_stock("YARD","coal",1);
+    c.seed_stock("YARD","wood",4);
+    p0::Policies p;
+    p.adaptive_households=true;
+    p.daily_food_units_per_person=p.monthly_clothing_units_per_person=0;
+    p.household_basket={{"coal","",62,2,true}};
+    p.staffing.push_back({"WORKSHOP","R",1,310,true,35,1});
+    p0::DailyGame game(daily::World::adopt(std::move(gh),11),p);
+    const auto report=game.advance_day();
+    const auto& live=game.world().engine().base().core().core();
+    check(live.people().employed(first)==0&&live.people().employed(next)==1,
+          "untrained applicant displaced the qualified crew");
+    const auto& settled=report.household_need_settlements.at({"R",row.key.household,"coal"});
+    check(settled.in_kind_fulfilled==1&&settled.fulfilled==4&&settled.cash_paid==8&&
+          live.cash("YARD")==8&&live.stock("YARD","R","wood")==2&&
+          live.stock("YARD","R","coal")==0,"physical fuel substitution was duplicated");
+}
 static void industrial_year() {
     auto p=economy::policies();
     p0::DailyGame game(economy::start(),p),scarce(economy::start(true),p);
@@ -1400,7 +1435,9 @@ static void industrial_year() {
         return score;
     };
     for(int day=0;day<14;++day) {
-        game.advance_day();scarce.advance_day();
+        const auto paid=game.advance_day();
+        scarce.advance_day();
+        check(!paid.household_pensions_paid.empty(),"active pension not settled");
     }
     check(core(game).sovereign_bond_principal("A")==3650&&core(game).cash("SAVINGS")==513,
           "bond subscription or accrued coupons not settled");
@@ -1422,7 +1459,12 @@ static void industrial_year() {
     game.advance_day(reform);
     check(core(game).income_tax_ppm("A")==100'000&&core(game).has_pending_country_tax("A"),
           "proposal changed an accrued wage");
-    for(int day=15;day<92;++day)game.advance_day();
+    bool distributed=false;
+    for(int day=15;day<92;++day) {
+        const auto report=game.advance_day();
+        distributed|=!report.household_registered_dividends_net.empty();
+    }
+    check(distributed,"household shareholder received no operating surplus");
     check(core(game).income_tax_ppm("A")==150'000&&core(game).sovereign_bond_principal("A")==0&&
           core(game).cash("SAVINGS")==4240&&core(game).cash("CIVIL")>0,
           "tax change, funded public expense or maturity failed");
@@ -1439,6 +1481,7 @@ static void industrial_year() {
           "industrial year diverged after save/load");
 }
 int main() {
+    skilled_hiring_and_fuel();
     industrial_year();
     explicit_household_only_spends_free_market_resources(false);
     explicit_household_only_spends_free_market_resources(true);
