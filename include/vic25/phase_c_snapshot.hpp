@@ -251,6 +251,9 @@ void fields(Archive& a,T& x) {
         V(quantity);V(loss);V(arrival_month);V(delivered);
     } else if constexpr(std::is_same_v<X,DividendDue>){
         V(asset);V(payer);V(holder);V(amount);V(due);
+    } else if constexpr(std::is_same_v<X,HouseholdLiving>) {
+        V(population);V(last_day);V(days);V(grade);V(realized_bp);V(satisfaction_sum);
+        V(receipts);V(basket);V(next_basket);V(priced);V(upgrade_priced);
     } else if constexpr(std::is_same_v<X,WageArrearsClaim>) {
         V(id);V(employer);V(worker);V(treasury);V(country);
         V(accrued);V(outstanding);V(issued_day);
@@ -509,6 +512,10 @@ struct SnapshotCodec {
             ar(w.wage_arrears_);
             ar(w.bankrupt_firms_);
         }
+        if(!w.living_.empty()) {
+            ar(std::string("VIC25_PHASEC_LIVING_1"));
+            ar(w.living_);
+        }
         if(!w.wage_sources_.empty()) {
             ar(std::string("VIC25_PHASEC_WAGE_SOURCES_1"));
             ar(w.wage_sources_);
@@ -730,7 +737,7 @@ struct SnapshotCodec {
         bool seen_elections=false,seen_fiscal=false,seen_interest=false,
              seen_civilian_spending=false,seen_wage_tax_levels=false,seen_base_minting=false,
              seen_government_wage_levels=false,seen_country_operating_samples=false,
-             seen_birth_days=false,seen_wages=false,seen_wage_sources=false,seen_wage_tax=false,seen_bonds=false,
+             seen_birth_days=false,seen_wages=false,seen_living=false,seen_wage_sources=false,seen_wage_tax=false,seen_bonds=false,
              seen_armies=false,seen_estates=false,seen_p1=false,
              seen_p1_capacities=false,seen_p1_bureaucracy=false,
              seen_value_added=false,seen_military_standing=false,
@@ -746,7 +753,12 @@ struct SnapshotCodec {
         while(is.peek()!=std::char_traits<char>::eof()) {
             std::string extension;
             ar(extension);
-            if(extension=="VIC25_PHASEC_WAGE_SOURCES_1"&&!seen_wage_sources) {
+            if(extension=="VIC25_PHASEC_LIVING_1"&&!seen_living) {
+                seen_living=true;
+                ar(w.living_);
+                if(w.living_.empty()||w.living_.size()>5'000'000)
+                    throw std::runtime_error("invalid living conditions extension");
+            } else if(extension=="VIC25_PHASEC_WAGE_SOURCES_1"&&!seen_wage_sources) {
                 seen_wage_sources=true;
                 ar(w.wage_sources_);
                 if(w.wage_sources_.empty()||w.wage_sources_.size()>5'000'000)

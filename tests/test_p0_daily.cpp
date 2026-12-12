@@ -318,6 +318,41 @@ static void public_employment_pays_net_without_self_tax_revenue() {
                      daily::SnapshotCodec::encode(arrears_replay.world()),
                  "public same-wallet arrears must survive exact resume");
 }
+static void actual_living_conditions_use_complete_weeks() {
+    phasec::HouseholdLiving sample;
+    for(int day=0;day<7;++day)sample.observe(day,10,10000,101,80,100);
+    require_test(sample.grade==0&&sample.realized_bp==10000,"101% must not upgrade");
+    for(int day=7;day<14;++day)sample.observe(day,10,10000,102,80,100);
+    require_test(sample.grade==1&&sample.realized_bp==10000,"102% must fund only future needs");
+    for(int day=14;day<21;++day)sample.observe(day,10,10000,98,100,120);
+    require_test(sample.grade==1&&sample.realized_bp>10000,"98% threshold or actual consumption");
+    for(int day=21;day<28;++day)sample.observe(day,10,5000,200,100,120);
+    require_test(sample.grade==0&&sample.realized_bp<10000,"income without real deliveries");
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("MILL",500);core.seed_actor("SELLER",0);
+    core.seed_government("A","HEAD","PM",5,3);core.seed_country_income_tax("A",0);
+    const auto worker=people(gh,"R",1,"worker");
+    auto& pop=core.seed_population();
+    const auto h=pop.slice(worker).key.household;
+    pop.hire(worker,1,"MILL","worker",310,{});
+    for(const auto* good:{"food","furniture"}) {
+        core.seed_market("R",good,2,2,2);
+        core.seed_stock("SELLER","R",good,20);
+    }
+    p0::Policies options; options.adaptive_households=true;
+    options.monthly_clothing_units_per_person=0;
+    p0::DailyGame game(daily::World::adopt(std::move(gh),21),options);
+    for(int d=0;d<5;++d)game.advance_day();
+    p0::DailyGame again(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),options);
+    for(int d=5;d<8;++d){game.advance_day();again.advance_day();}
+    require_test(c(game).household_grade(h)==1&&c(game).stock("SELLER","R","furniture")==19&&
+        c(game).cash("SELLER")==18&&c(game).financial().balanced()&&
+        daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(again.world()),
+        "weekly household promotion did not become a real market order after reload");
+}
 static void wage_origin_survives_late_payment() {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -4833,6 +4868,7 @@ int main(){
         fitting_purchase_requires_wages_and_consumes_real_stock();
         independent_workshop_must_pay_for_its_real_inputs();
         public_employment_pays_net_without_self_tax_revenue();
+        actual_living_conditions_use_complete_weeks();
         wage_origin_survives_late_payment();
         protect_today_coupon_from_discretionary_spending();
         small_public_wages_reduce_expense_without_recording_tax_revenue();

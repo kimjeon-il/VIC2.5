@@ -400,6 +400,7 @@ struct Policies {
     // company. Old scenarios remain unchanged without this native policy.
     std::map<std::string,Money> registered_dividend_reserves;
     std::map<std::string,std::string> job_migration_markets;
+    bool adaptive_households{false};
     void validate() const {
         for(const auto& [region,market]:job_migration_markets)
             if(region.empty()||market.empty())
@@ -803,7 +804,7 @@ household_daily_needs(
     Quantity food_per_day,Quantity clothing_per_month,
     const std::vector<HouseholdBasketRule>& basket,
     const std::set<std::pair<Id,std::string>>& explicit_goods={},
-    const phasec::IntegratedWorld* markets=nullptr) {
+    const phasec::IntegratedWorld* markets=nullptr,bool adaptive=false) {
     std::map<HouseholdNeedKey,HouseholdNeedAmount> needs;
     // Consolidate applicable slices of a household before daily integer
     // division. Partitioning a population must not reduce its fabric cap.
@@ -842,6 +843,12 @@ household_daily_needs(
                 times(pop.count,rule.units_per_person_per_month),day,days),
                 rule.priority);
         }
+        if(adaptive&&markets&&markets->has_market(demo.region,"furniture")&&
+           std::none_of(basket.begin(),basket.end(),[&](const auto& rule) {
+               return rule.good=="furniture"&&
+                   (rule.labor_class.empty()||rule.labor_class==econ.labor_class);
+           }))
+            add("furniture",times(pop.count,markets->household_grade(pop.key.household)),3);
         if(!custom_food||!custom_clothing) {
             const auto [it,added]=staple_choices.try_emplace(demo.region);
             if(added)it->second={
@@ -1559,6 +1566,7 @@ public:
         // of operating firms. Derive conservative supply plans from the live
         // C/D ledger for sites that have no explicitly managed policy.
         Policies decisions=policies_;
+        if(decisions.adaptive_households)decisions.observe_household_need_settlements=true;
         const auto& game_c=world_.engine().base().core().core();
         const auto& industry=world_.engine().base().core().state();
         std::set<std::string> payroll_needs_explicit_placement;
@@ -1582,7 +1590,7 @@ public:
             game_c.people(),date.day,dim,
             decisions.daily_food_units_per_person,
             decisions.monthly_clothing_units_per_person,
-            decisions.household_basket,explicit_demand,&game_c);
+            decisions.household_basket,explicit_demand,&game_c,decisions.adaptive_households);
         std::map<std::pair<std::string,std::string>,Quantity> regional_need;
         const auto add_regional_need=[&](const auto& region,const auto& good,Quantity n) {
             if(n<=0)return;
@@ -3201,11 +3209,11 @@ public:
             [explicitly_managed_demand,date,dim,observe_staple,need_settlements,observe_need,
              food_units=decisions.daily_food_units_per_person,
              clothing_monthly=decisions.monthly_clothing_units_per_person,
-             basket=decisions.household_basket]
+             basket=decisions.household_basket,adaptive=decisions.adaptive_households]
             (phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 const auto needs=household_daily_needs(c.people(),date.day,dim,
-                    food_units,clothing_monthly,basket,explicitly_managed_demand,&c);
+                    food_units,clothing_monthly,basket,explicitly_managed_demand,&c,adaptive);
                 std::vector<std::pair<HouseholdNeedKey,HouseholdNeedAmount>> ordered(
                     needs.begin(),needs.end());
                 std::sort(ordered.begin(),ordered.end(),
@@ -5029,6 +5037,63 @@ public:
                 };
                 for(auto& work:eligible)restock(work,false);
                 if(bank_credit)for(auto& work:eligible)restock(work,true);
+            });
+        }
+        if(decisions.adaptive_households) {
+            // Read the existing settlement evidence once, before any weekly
+            // movement. No observation posts an order, a tax or new money.
+            plan[10].push_back([need_settlements,contract_wages,registered_dividends,
+                                pension_receipts,day=world_.day_index()](phasegh::Stage& gh) {
+                auto& c=gh.phase_c();
+                std::map<Id,People> residents;
+                for(const auto& [id,pop]:c.people().slices()) {
+                    (void)id;
+                    auto& n=residents[pop.key.household];
+                    n=phaseb::add_checked(n,pop.count);
+                }
+                std::erase_if(c.living_,[&](const auto& row){return !residents.contains(row.first);});
+                for(const auto& [hh,n]:residents) {
+                    if(n<=0)continue;
+                    const auto& region=c.people().household(hh).region;
+                    const auto wallet="HH:"+std::to_string(hh);
+                    Money income=0;
+                    if(const auto it=contract_wages->find(wallet);it!=contract_wages->end())
+                        income=phaseb::add_checked(it->second.newly_paid_net,it->second.arrears_paid_net);
+                    for(const auto& transfers:{registered_dividends,pension_receipts})
+                        if(transfers&&transfers->contains(wallet))
+                            income=phaseb::add_checked(income,transfers->at(wallet));
+                    auto it=need_settlements->lower_bound({region,hh,{}});
+                    int weights=0,fulfilled=0;
+                    std::optional<Money> cost=0;
+                    Money furniture_quote=0;
+                    Quantity furniture_units=0;
+                    for(;it!=need_settlements->end()&&std::get<0>(it->first)==region&&
+                            std::get<1>(it->first)==hh;++it) {
+                        const auto& good=std::get<2>(it->first);
+                        const auto& need=it->second;
+                        if(!need.required)continue;
+                        const int weight=staple_food(good)?4:
+                            (staple_clothing(good)||good=="coal"||good=="wood"?2:1);
+                        weights+=weight;
+                        fulfilled+=weight*staple_coverage_bp({need.required,need.fulfilled});
+                        if(!cost||!need.required_cash_quote||
+                           *need.required_cash_quote>std::numeric_limits<Money>::max()-*cost)
+                            cost.reset();
+                        else *cost+=*need.required_cash_quote;
+                        if(good=="furniture") {
+                            furniture_quote=need.required_cash_quote.value_or(0);
+                            furniture_units=need.required-need.in_kind_fulfilled;
+                        }
+                    }
+                    if(!weights)continue;
+                    std::optional<Money> next;
+                    if(cost&&n<=std::numeric_limits<Quantity>::max()-furniture_units) {
+                        const auto larger=c.household_cash_quote(wallet,region,"furniture",furniture_units+n);
+                        if(larger&&*larger<=std::numeric_limits<Money>::max()-(*cost-furniture_quote))
+                            next=*cost-furniture_quote+*larger;
+                    }
+                    c.living_[hh].observe(day,n,fulfilled/weights,income,cost,next);
+                }
             });
         }
         if(migration_week) {

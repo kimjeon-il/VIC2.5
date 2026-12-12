@@ -719,18 +719,21 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
         const bool job_seeking=economic.labor_class=="employee" ||
                                economic.labor_class=="worker";
         const People employed=people_.employed(id);
-        const People unemployed=job_seeking?
-            row.count-employed:0;
+        const People unemployed=job_seeking?people_.unemployed_in_slice(id):0;
         const auto unemployment=unemployed>0?
              p3_fraction(unemployed,row.count):0;
         const People shortage=std::min(row.count,
              std::max<People>(0,food_grievance(dem.region)));
         const auto scarcity=shortage>0?
              p3_fraction(shortage,row.count):0;
+        // Count hardship once even when the staple gap is part of the basket.
+        const auto living=living_.find(row.key.household);
+        const int deprivation=living==living_.end()||living->second.realized_bp<0?0:
+            std::max(0,10000-living->second.realized_bp)*100;
         // Both changes use actually observed economic conditions. Political
         // memory evolves gradually, not a fixed trait of religion/culture.
         std::int64_t pressure=static_cast<std::int64_t>(
-            unemployment)/400+scarcity/250;
+            unemployment)/400+std::max<std::int64_t>(scarcity,deprivation)/250;
         // An actual source-qualified discriminatory law/POP identity
         // increases *existing observed* hardship-driven radicalisation.
         // A missing culture/religion source is Unsupported rather than
@@ -757,7 +760,7 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
             }
         }
         const std::int64_t relief=(employed>0?900:250)+
-                                    (scarcity==0?200:0);
+                                    (scarcity==0&&deprivation==0?200:0);
         attitude.radical_ppm=static_cast<std::int32_t>(
             std::clamp<std::int64_t>(
                 static_cast<std::int64_t>(attitude.radical_ppm)+

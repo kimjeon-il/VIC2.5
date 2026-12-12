@@ -279,6 +279,51 @@ struct AdvanceReport {
     std::uint64_t commit_id{};
 };
 
+// Statistics only. This seven-day sample never owns cash or inventory.
+// grade selects next week's optional furniture order; realized_bp measures
+// goods actually consumed. No quote is different from a fully in-kind day.
+struct HouseholdLiving {
+    People population{};
+    std::int64_t last_day{-1};
+    int days{}, grade{}, realized_bp{-1}, satisfaction_sum{};
+    Money receipts{}, basket{}, next_basket{};
+    bool priced{true}, upgrade_priced{true};
+    void observe(std::int64_t day,People residents,int satisfaction,Money income,
+                 std::optional<Money> cost,std::optional<Money> next) {
+        ensure(day>=0&&residents>0&&satisfaction>=0&&satisfaction<=10'000&&
+               income>=0&&(!cost||*cost>=0)&&(!next||*next>=0)&&day>last_day,
+               "invalid living conditions sample");
+        if(last_day!=day-1||population!=residents) {
+            // Never attribute a prior pool's income to new arrivals.
+            days=satisfaction_sum=0;
+            receipts=basket=next_basket=0;
+            priced=upgrade_priced=true;
+            realized_bp=-1;
+        }
+        population=residents;
+        last_day=day;
+        satisfaction_sum+=satisfaction;
+        receipts=phaseb::add_checked(receipts,income);
+        priced=priced&&cost.has_value();
+        upgrade_priced=upgrade_priced&&next.has_value();
+        if(priced)basket=phaseb::add_checked(basket,*cost);
+        if(upgrade_priced)next_basket=phaseb::add_checked(next_basket,*next);
+        if(++days<7)return;
+        const int filled=satisfaction_sum/7;
+        // A higher basket only adds welfare AFTER actual fulfillment.
+        const int observed=filled*(10+grade)/10;
+        realized_bp=realized_bp<0?observed:(3*realized_bp+observed)/4;
+        // Exact comparisons with 98% / 102% without multiplying money by 100.
+        if(grade>0&&(filled<9800||(priced&&receipts<basket-basket/50)))--grade;
+        else if(grade<3&&filled==10'000&&priced&&upgrade_priced&&next_basket>basket&&
+                receipts>=next_basket&&receipts-next_basket>=next_basket/50+(next_basket%50!=0))
+            ++grade;
+        days=satisfaction_sum=0;
+        receipts=basket=next_basket=0;
+        priced=upgrade_priced=true;
+    }
+};
+
 class IntegratedWorld {
     using P1PopulationTotals=std::map<std::string,People>;
     friend struct SnapshotCodec;
@@ -3206,6 +3251,11 @@ public:
     [[nodiscard]] bool p2_migration_permitted(
         Id pop_slice,const std::string& destination_region,
         MigrationRule rule=MigrationRule::scenario)const;
+    [[nodiscard]] const auto& living_conditions()const {return living_;}
+    [[nodiscard]] int household_grade(Id household)const {
+        const auto it=living_.find(household);
+        return it==living_.end()?0:it->second.grade;
+    }
     struct MarketJobMigrationRegion {
         std::string market;
         std::optional<int> staple_coverage_bp;
@@ -6285,6 +6335,14 @@ public:
             ensure(money_.has_account(account(holder,"bond_coupon_receivable"))&&
                    money_.balance(account(holder,"bond_coupon_receivable"))==
                      amount,"sovereign bond coupon creditor not backed");
+        for(const auto& [id,s]:living_) {
+            (void)people_.household(id);
+            ensure(s.population>0&&s.last_day>=0&&s.days>=0&&s.days<7&&
+                   s.grade>=0&&s.grade<=3&&s.realized_bp>=-1&&s.realized_bp<=13000&&
+                   s.receipts>=0&&s.basket>=0&&s.next_basket>=0&&
+                   s.satisfaction_sum>=0&&s.satisfaction_sum<=s.days*10000,
+                   "invalid saved household living conditions");
+        }
         for(const auto& [id,source]:wage_sources_) {
             const auto& [region,sector,exempt]=source;
             (void)exempt;
@@ -6488,6 +6546,7 @@ private:
     std::map<std::string,SovereignBond> sovereign_bonds_;
     std::map<std::pair<std::string,std::string>,Money> sovereign_coupon_due_;
     std::map<std::pair<std::string,std::string>,Money> sovereign_coupon_fraction_;
+    std::map<Id,HouseholdLiving> living_;
     std::map<std::string,WageArrearsClaim> wage_arrears_;
     std::map<std::string,std::tuple<std::string,std::string,bool>> wage_sources_;
     static constexpr Money wage_tax_denominator_=1'000'000;
