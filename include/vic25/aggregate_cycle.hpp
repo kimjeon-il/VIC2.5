@@ -121,12 +121,19 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             s.wage=std::clamp<Q>(s.wage+change,law.minimum_wage,55);
         }
         if(i==subsistence)s.wage=1;
-        else if(i==barracks)s.wage=24+law.civil_wage/5+n.military*4;
+        else if(i==barracks)s.wage=20+n.military*4;
+        else if(i==construction)s.wage=30;
         else if(i>=office)s.wage=law.civil_wage;
         else if(i<=plantation)s.wage=law.serfdom?20:law.homestead?32:27;
-        Q wanted=s.levels*(i==subsistence?12:labor_per_level);
+        Q wanted=s.levels*jobs_per_level(i);
         if(i==construction&&n.public_work.site<0&&n.investment.site<0)wanted=0;
-        if(commercial&&(!f.active||s.loss_days>=7))wanted=!f.active?0:wanted/2;
+        if(commercial&&!f.active)wanted=0;
+        else if(commercial&&s.loss_days>=4&&s.cost>0){
+            // Use the paid share of the last run to reduce excess shifts.
+            // A new order can still reopen a temporarily idle plant.
+            const Q sold=ratio(s.revenue,s.cost);
+            wanted=pct(wanted,std::clamp<Q>(sold,15,90));
+        }
         if(i==trade&&!f.active)wanted=0;
         if(i>=mill&&i!=subsistence){
             const auto& ed=b.education(b.economic(b.slice(p.id).key.economic).education);
@@ -320,7 +327,8 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         items[food]+=count*standard/130;
         items[meat]+=count*standard/170;
         items[standard<12?cheap(fiber,clothes):clothes]+=count*(standard+5)/145;
-        items[cheap(wood,oil)]+=count/7;
+        items[cheap(wood,oil)]+=count/8;
+        if(standard>=8)items[power]+=count*std::min<Q>(16,standard)/170;
         items[tools]+=count*standard/430;
         return items;
         };
@@ -346,7 +354,7 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     route.wanted=route.used=sea.wanted=sea.used=0;
     route.capacity=route.cut?0:100*std::min(a.roads,z.roads)+
         (a.rail+z.rail)*260+20*(a.roads+z.roads);
-    sea.capacity=sea.cut||law.closed||law.blockade?0:std::min({z.ships*180,z.ports*210,n.jobs(b,1,trade)*10});
+    sea.capacity=sea.cut||law.closed||law.blockade?0:std::min({z.ships*180,z.ports*210,n.jobs(b,1,trade)*26});
     n.blockaded=sea.cut||law.blockade;n.transport_income=0;
     sea.freight=1+sea.distance/300;
     for(int g=0;g<goods;++g){
@@ -444,11 +452,11 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     n.flow.procurement+=procurement;treasury+=cost(r,book.civil)-procurement;
     const auto operation=pct(book.public_ratio,ratio(procurement,cost(r,book.civil)));
     r.civil=pct(n.jobs(b,k,office),operation);
-    r.education=pct(n.jobs(b,k,school)*25,operation);
-    r.health=pct(n.jobs(b,k,hospital)*75,operation);
-    r.relief=std::min(n.jobs(b,k,office)*20,r.civil*20*(1'000'000+law.welfare_effect[k])/1'000'000);
-    const Q next_collection=pct(ratio(r.civil*80*(1'000'000+law.office_bonus)/1'000'000,n.population(b,k)),100-law.waste/10000);
-    n.innovation+=r.civil+r.education/50;
+    r.education=pct(n.jobs(b,k,school)*80,operation);
+    r.health=pct(n.jobs(b,k,hospital)*240,operation);
+    r.relief=std::min(n.jobs(b,k,office)*40,r.civil*40*(1'000'000+law.welfare_effect[k])/1'000'000);
+    const Q next_collection=pct(ratio(r.civil*160*(1'000'000+law.office_bonus)/1'000'000,n.population(b,k)),100-law.waste/10000);
+    n.innovation+=r.civil*2+r.education/50;
     if(law.discovery&&r.survey<100)r.survey+=r.civil/4;
     const Q materials=allocation.delivered(r,book.works,ignored);
     const Q funds=book.public_budget+book.private_budget;
@@ -536,7 +544,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
         const Q parent=f.parent>=0&&n.firms[f.parent].active?pct(f.dividend,f.parent_pct):0;
         if(parent)n.firms[f.parent].cash+=parent;
         const auto private_part=f.dividend-public_part-parent;
-        const Q workers=std::min(private_part,pct(f.dividend,f.worker_pct));
+        const Q workers=std::min(private_part, pct(f.dividend,f.worker_pct));
         for(int k=0;k<2;++k){
             auto& r=n.states[k];
             const auto distribute=[&](int group,Q total) {

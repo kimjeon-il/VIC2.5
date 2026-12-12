@@ -270,7 +270,7 @@ inline int IntegratedWorld::service_operation(const std::string& country,
     People capacity=0,served=0;
     if(kind==P1InstitutionKind::administration) {
         if(aggregate_&&country=="A")for(const auto& r:aggregate_->states){
-            capacity+=r.sites[aggregate::office].levels*aggregate::labor_per_level;
+            capacity+=r.sites[aggregate::office].levels*aggregate::jobs_per_level(aggregate::office);
             served+=r.civil;
         }
         for(const auto& [id,office]:p1_offices_) {

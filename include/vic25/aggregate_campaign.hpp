@@ -56,7 +56,7 @@ inline daily::World start(const Opening& opening={}) {
     for(int f=0;f<companies;++f){
         auto& firm=n.firms[f];
         if(f==entrant)continue;
-        firm.active=true;firm.cash=42000;firm.generation=1;
+        firm.active=true;firm.cash=f==state?0:f==industrial||f==consumer?240000:105000;firm.generation=1;
     }
     n.firms[consumer].parent=industrial;n.firms[consumer].parent_pct=15;
     n.firms[utility].public_pct=35;n.firms[state].public_pct=100;
@@ -69,8 +69,8 @@ inline daily::World start(const Opening& opening={}) {
         r.rail=k?0:opening.rail;r.ports=r.ships=k?2:0;
         for(int i=0;i<goods;++i)r.market[i].price=base[i];
         const std::array<int,subsistence+1> levels=k?
-            std::array{2,1,1,1,0,0,3,5,3,3,3,1,1,1,1,1,1,1,0}:
-            std::array{9,3,3,5,5,0,0,0,1,1,3,1,2,0,1,1,0,0,0};
+            std::array{3,1,1,2,0,0,3,3,2,3,2,1,1,1,1,1,1,1,0}:
+            std::array{9,3,3,5,3,0,0,0,2,2,2,1,2,0,1,1,0,0,0};
         const auto id=b.demographic_profile({regions[k],23640,phaseb::Sex::female,
             "valley","local","citizen","free",b.default_health(),phaseb::Service::civilian});
         Q workers=0;
@@ -80,8 +80,8 @@ inline daily::World start(const Opening& opening={}) {
                 auto& s=r.sites[i];
                 s.levels=i==subsistence?r.arable-r.used():levels[i];s.owner=default_owners[i];
                 if(opening.scarcity&&i==mine)s.levels=0;
-                count=std::max<Q>(1,s.levels*(i==subsistence?12:labor_per_level));
-            }else if(i==seekers)count=135;
+                count=std::max<Q>(1,s.levels*jobs_per_level(i));
+            }else if(i==seekers)count=90;
             else if(i==owners)count=45;
             else count=workers*11/9;
             if(i<=seekers)workers+=count;

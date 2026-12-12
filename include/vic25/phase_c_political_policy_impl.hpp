@@ -48,6 +48,8 @@ IntegratedWorld::p1_consumption_tax_choices(const std::string& country)const {
     const auto budget=p1_authority_budget(country);
     if(aggregate_&&country=="A") {
         for(auto good:{"grain","fish","meat","wood","oil","clothes","tools","food","fiber"}) {
+            const auto index=std::find(aggregate::labels.begin(),aggregate::labels.end(),std::string_view(good));
+            if(index==aggregate::labels.end()||!aggregate_->market[index-aggregate::labels.begin()].buy)continue;
             const int cost=p1_consumption_tax_authority_cost(country,good);
             if(cost)options.emplace(good,P1ConsumptionTaxOption{cost,false,budget.available>=cost});
         }

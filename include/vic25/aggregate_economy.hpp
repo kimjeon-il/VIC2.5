@@ -38,6 +38,12 @@ inline constexpr std::array<Recipe,12> recipes{{
 }};
 inline constexpr int railway=groups,port=groups+1,road=groups+2,shipping=groups+3;
 inline constexpr int labor_per_level=32;
+inline constexpr Q jobs_per_level(int i){
+    if(i==subsistence)return 12;
+    if(i==trade)return 12;
+    if(i>=office)return i==office?16:10;
+    return labor_per_level;
+}
 inline constexpr Q work_required=1200;
 inline Q pct(Q x,Q rate){
     if(x==std::numeric_limits<Q>::min())throw std::overflow_error("invalid percentage basis");
@@ -55,7 +61,7 @@ struct Cohort {
 };
 struct Building {
     int owner{};
-    Q levels{},wage{30},revenue{},cost{},loss_days{},produced{},efficiency{100};
+    Q levels{},wage{26},revenue{},cost{},loss_days{},produced{},efficiency{100};
     bool advanced{};
 };
 struct Region {

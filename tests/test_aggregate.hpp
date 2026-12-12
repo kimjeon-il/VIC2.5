@@ -5,6 +5,12 @@ static const aggregate::Nation& economy_of(const daily::World& w) {
     return w.engine().base().core().core().national_economy().value();
 }
 static void check_aggregate(){
+    namespace ag=vic25::aggregate;
+    check(ag::policy::private_allocation("laissez_faire")==75&&
+          ag::policy::private_allocation("interventionism")==50&&
+          ag::policy::private_allocation("traditionalism")==25,"law allocations");
+    check(ag::price(20,20,10)==35&&ag::price(20,10,20)==5&&ag::price(20,0,0)==20&&
+          ag::policy::throughput(100,0)==25&&ag::policy::throughput(95,40)==94,"price or shortage");
     auto world=aggregate::start();
     const auto& opening=world.engine().base().core().core();
     const auto cash=opening.cash("A")+opening.cash("SECTOR");
@@ -24,6 +30,11 @@ static void check_aggregate(){
             check(daily::SnapshotCodec::encode(copy)==daily::SnapshotCodec::encode(world),"aggregate replay");
         }
         if(d==1||d==30||d==62||d==90||d==180||d==366){
+            for(int i=0;i<aggregate::companies;++i){
+                const auto& f=n.firms[i];
+                if(f.generation)std::cerr<<"  "<<aggregate::firm_names[i]<<" cash "<<f.cash
+                    <<" profit "<<f.profit<<" debt "<<f.debt<<" dividend "<<f.dividend<<'\n';
+            }
             std::cerr<<"national day "<<d<<" cash "<<c.cash("A")<<" debt "<<n.debt()<<" default "<<n.defaults
                      <<" output "<<n.value_added<<" private "<<n.completed<<" public "<<n.public_done
                      <<" firms "<<n.founded<<" failures "<<n.failed<<" tech "<<n.study
@@ -33,5 +44,50 @@ static void check_aggregate(){
         }
     }
     const auto& end=economy_of(world);
+    check(end.firms[ag::industrial].generation&&end.debt()==world.engine().base().core().core().country_fiscal("A").total_debt(),
+          "national debt mismatch");
+    auto fixture=ag::start();
+    fixture.advance_day();
+    const auto& b=fixture.engine().base().core().core().people();
+    const auto route_test=[&](bool rail,bool closed,bool blockade){
+        auto n=economy_of(fixture);
+        for(auto& r:n.states)for(auto& q:r.market)q={};
+        n.states[0].market[ag::ore].sell=500;
+        n.states[0].market[ag::ore].price=10;
+        n.states[1].market[ag::ore].buy=500;
+        n.states[1].market[ag::ore].price=35;
+        n.inland.cut=closed;
+        n.states[0].rail=rail?2:0;
+        ag::Rules rules;
+        rules.blockade=blockade;
+        ag::clear(n,rules,b);
+        return n;
+    };
+    const auto road=route_test(false,false,true);
+    const auto rail=route_test(true,false,true);
+    const auto sea=route_test(false,true,false);
+    const auto isolated=route_test(false,true,true);
+    check(rail.inland.used>road.inland.used&&rail.inland.freight<road.inland.freight&&
+          rail.states[1].access>road.states[1].access&&sea.sea.used>0&&
+          !isolated.market[ag::ore].taken&&!isolated.sea.used,"capacity or blockade bypass");
+    ag::Opening failure;failure.failure=true;
+    failure.scarcity=true;failure.blockade=true;failure.disconnected=true;
+    auto shocked=ag::start(failure);
+    for(int i=0;i<8;++i)shocked.advance_day();
+    const auto& shock=economy_of(shocked);
+    check(shock.failed>0&&!shock.firms[ag::consumer].active&&
+          shock.jobless(shocked.engine().base().core().core().people(),1)>0&&
+          shock.states[1].sites[ag::mill].efficiency<100,"industrial shock failed");
+    ag::Nation borrower;
+    borrower.liquidity=10000;borrower.foreign=30000;
+    ag::Q treasury=0;
+    ag::finance(borrower,treasury,{},27000);
+    check(treasury==27000&&borrower.domestic==10000&&borrower.external==17000&&
+          !borrower.defaulted&&!borrower.flow.receipts(),"credit funding or tax double count");
+    borrower.days=29;borrower.flow={};treasury=0;
+    ag::Rules blocked;blocked.blockade=true;
+    ag::finance(borrower,treasury,blocked,0);
+    check(borrower.defaulted&&borrower.crisis&&borrower.due>0&&borrower.flow.unfunded>0,
+          "unserviceable national debt");
     check(end.days==366&&end.completed&&end.public_done&&end.births&&end.deaths,"missing national activity");
 }

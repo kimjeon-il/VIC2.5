@@ -35,6 +35,25 @@ def run(exe):
     try:
         root.update()
         assert panel.current is None
+        assert panel.country.get() == panel.ECONOMY
+        panel.new_button.invoke()
+        wait(root, panel)
+        assert panel.current["scenario"] == "aggregate-economy-v1", panel.notice.get()
+        panel.national_button.invoke()
+        root.update()
+        assert len(panel.economic_tables["시장"].get_children()) == 12
+        panel.policy_action.set("보호 관세 20%")
+        panel.policy_apply.invoke()
+        wait(root, panel)
+        assert panel.current["national"]["duty"] == 20, panel.notice.get()
+        panel.tax_level.set("높음")
+        panel.tax_button.invoke()
+        wait(root, panel)
+        assert panel.current["income_tax_ppm"] == 250000
+        panel.month_button.invoke()
+        wait(root, panel)
+        assert "민간" in panel.policy.get() and "고용" in panel.diplomacy.get()
+        panel.economic_window.destroy()
         panel.country.set("A")
         panel.new_button.invoke()
         wait(root, panel)
@@ -755,7 +774,7 @@ def run_supply_recovery(root, panel, save):
 
 
 def run_industrial_economy(root, panel):
-    panel.selector.current(panel.selector.cget("values").index("A 산업·가계·재정"))
+    panel.selector.current(panel.selector.cget("values").index("A 상세 경제 (구형)"))
     panel.new_button.invoke()
     wait(root, panel)
     assert panel.current["scenario"] == "industrial-economy-v1", panel.notice.get()

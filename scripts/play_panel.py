@@ -57,12 +57,13 @@ class PlayPanel:
     SUPPLY = "A 공급망 복구 시범판"
     STAPLES = "A 가계 소비 시범판"
     ECONOMY = "A 산업·가계·재정"
+    LEGACY = "A 상세 경제 (구형)"
     STEEL = "A 철강·건설 시범판"
     HISTORY = "역사 지리 미리보기"
     TAX_LEVELS = {"매우 낮음": "very_low", "낮음": "low", "보통": "medium",
                   "높음": "high", "매우 높음": "very_high"}
 
-    TAX_GOODS = {"grain": "곡물", "fish": "생선", "fabric": "직물", "wood": "목재",
+    TAX_GOODS = {"food": "가공식품", "fiber": "직물 원료", "tools": "공구", "grain": "곡물", "fish": "생선", "fabric": "직물", "wood": "목재",
                  "groceries": "식료품", "clothes": "의류", "furniture": "가구", "paper": "종이",
                  "services": "서비스", "transportation": "운송", "electricity": "전기",
                  "oil": "석유", "meat": "육류", "fruit": "과일", "coal": "석탄"}
@@ -83,6 +84,8 @@ class PlayPanel:
             return "EDU-A"
         if choice == cls.CAMPAIGN:
             return "CAMPAIGN-A"
+        if choice == cls.LEGACY:
+            return "DETAILED-A"
         if choice == cls.ECONOMY:
             return "ECONOMY-A"
         if choice == cls.STAPLES:
@@ -101,7 +104,7 @@ class PlayPanel:
         self.busy = False
         self.closing = False
         self.disconnected = False
-        self.country = tk.StringVar(root, "A")
+        self.country = tk.StringVar(root, self.ECONOMY)
         self.tariff = tk.StringVar(root, "0")
         self.tax = tk.StringVar(root, "0")
         self.tax_level = tk.StringVar(root, "")
@@ -130,7 +133,7 @@ class PlayPanel:
         setup.grid(row=2, sticky="ew")
         ttk.Label(setup, text="시작·불러올 국가/시나리오:").grid(row=0, column=0, padx=(0, 6))
         choices = ("A", "B", self.FACTORY, *self.BUDGETS, self.LEGISLATURE,
-                   self.EDUCATION, self.CAMPAIGN, self.EXPANSION, self.SUPPLY, self.STAPLES, self.ECONOMY, self.STEEL, self.HISTORY)
+                   self.EDUCATION, self.CAMPAIGN, self.EXPANSION, self.SUPPLY, self.STAPLES, self.ECONOMY, self.STEEL, self.HISTORY, self.LEGACY)
         self.selector = ttk.Combobox(setup, textvariable=self.country, values=choices,
                                      width=16, state="readonly")
         self.selector.grid(row=0, column=1, padx=(0, 8))
@@ -174,6 +177,9 @@ class PlayPanel:
         self.step_button.grid(row=0, column=0, padx=(0, 12))
         self.week_button = ttk.Button(actions, text="7일 진행", command=lambda: self._send("step 7"))
         self.month_button = ttk.Button(actions, text="30일 진행", command=lambda: self._send("step 30"))
+        self.economic_window = None
+        self.national_button = ttk.Button(actions, text="경제 상세·정책", command=self.show_national)
+        self.national_button.grid(row=0, column=3, sticky="w")
         self.week_button.grid(row=0, column=1)
         self.month_button.grid(row=0, column=2)
         self.ore_pact_button = ttk.Button(actions, text="광석 면제 협정 제안", command=self.propose_ore_pact)
@@ -460,6 +466,190 @@ class PlayPanel:
         key = self.cabinet_table.selection()[0]
         self._send(f"minister {key} {self.nominee.get()}")
 
+    _regions = {"VALLEY": "내륙", "PORT": "해안"}
+    _firms = {"Rural": "전원농산", "Iron": "산맥철강", "Union": "연합제조", "Grid": "지역전력",
+              "Exchange": "해협상사", "Pioneer": "개척산업", "Public": "국영"}
+    _sites = dict(zip(("farm", "ranch", "plantation", "logging", "mine", "well", "fishery", "mill",
+                       "workshop", "textile", "bakery", "generator", "construction", "trade", "office",
+                       "school", "hospital", "barracks", "subsistence", "seekers", "owners", "dependents"),
+                      ("농장", "목장", "플랜테이션", "벌목장", "철광산", "유전", "어장", "제철소", "공구공장",
+                       "방직공장", "식품공장", "발전소", "건설 부문", "무역센터", "관청", "학교", "병원",
+                       "병영", "자급농", "구직자", "자본가", "부양인구")))
+    _sites.update(railway="철도", port="항만", shipping="해운", road="도로", none="대기")
+
+    def _show_national(self, status):
+        n = status["national"]
+        x = n["fiscal"]
+        self.heading.set(f"국가 A  |  {status['date']}  |  산업·가계·재정")
+        for card, title in zip(self.cards, ("국고와 신용", "건설과 투자", "시장과 물류", "인구와 고용")):
+            card.configure(text=title)
+        warning = " · 국가부도" if n["defaulted"] else " · 신용 경색" if n["crisis"] else ""
+        self.budget.set(f"국고 {status['treasury']:,}   수지 {x['income']-x['expenses']:+,}{warning}\n"
+                        f"국내채무 {n['domestic']:,} · 외채 {n['external']:,}\n"
+                        f"임금세 {self._percent(status['income_tax_ppm'])}% · 관세 {n['duty']}%")
+        def work(key):
+            p = n[key]
+            if p["kind"] == "none":
+                return "대기"
+            return f"{self._regions[p['region']]} {self._sites[p['kind']]}  {p['work']}/{p['total']}"
+        self.policy.set(f"민간 {work('investment')} · 준공 {n['completed']}\n"
+                        f"공공 {work('public')} · 준공 {n['public_done']}\n"
+                        f"투자재원 {n['pool']:,} · 오늘 건설력 {n['capacity']}")
+        route = n["inland"]
+        q = n["market"]["ore"]
+        shortage = min((key for key in n["market"] if n["market"][key]["buy"]),
+                       key=lambda key: n["market"][key]["fill"], default=None)
+        issue = "주문 집계 전" if not shortage else "부족 없음"
+        if shortage and n["market"][shortage]["fill"] < 100:
+            issue = f"{self._good_name(shortage)} 충족률 {n['market'][shortage]['fill']}%"
+        self.market.set(f"철광석 {q['price']} · 구매 {q['buy']} / 공급 {q['sell']}\n"
+                        f"내륙 운송 {route['used']}/{route['capacity']} · 운임 {route['freight']}\n"
+                        f"해상 교역 {n['sea']['used']} · {issue}")
+        groups = [p for r in n["regions"].values() for p in r["groups"].values()]
+        living = sum(p["standard"] * p["count"] for p in groups) / n["population"]
+        self.diplomacy.set(f"인구 {n['population']:,} · 생활수준 {living:.1f}\n"
+                           f"고용 {n['employed']:,} · 실업 {n['unemployed']:,}\n"
+                           f"출생 {n['births']} · 사망 {n['deaths']} · 주 사이 이동 {n['migrated']}")
+        self.tax_level.set(next(k for k, v in self.TAX_LEVELS.items() if v == status["income_tax_level"]))
+        self.current = status
+
+    def _good_name(self, key):
+        return {"ore": "철광석", "steel": "철강", "power": "전력"}.get(key, self.TAX_GOODS.get(key, key))
+
+    def show_national(self):
+        if self.economic_window and self.economic_window.winfo_exists():
+            self.economic_window.lift()
+            return
+        win = self.economic_window = tk.Toplevel(self.root)
+        win.title("국가 A · 경제 상세와 정책")
+        win.geometry("960x600")
+        win.minsize(720, 440)
+        body = ttk.Frame(win, padding=12)
+        body.pack(fill="both", expand=True)
+        self.national_summary = ttk.Label(body, justify="left")
+        self.national_summary.pack(anchor="w", pady=(0, 8))
+        tabs = ttk.Notebook(body)
+        tabs.pack(expand=True, fill="both")
+        self.economic_tables = {}
+        for label, cols in (
+            ("시장", "상품 기준가 시장가 내륙가 해안가 구매 공급 충족률 수입 수출"),
+            ("기업", "기업 매출 비용 이익 현금 부채 배당 정부지분 최대점유"),
+            ("사업장", "주 산업 소유기업 규모 고용 일급 산출 매출 비용 생산방식"),
+            ("POP", "주 소속 인구 고용 문해율 자격 소득 소비 생활수준"),
+            ("토지·교통", "주 경작지 철광산 유전 벌목장 어장 철도 접근성 징세율"),
+            ("재정", "항목 금액 항목별설명"),
+        ):
+            page = ttk.Frame(tabs)
+            tabs.add(page, text=label)
+            columns = cols.split()
+            tree = self.economic_tables[label] = ttk.Treeview(page, columns=columns, show="headings")
+            for i, title in enumerate(columns):
+                tree.heading(title, text=title)
+                tree.column(title, anchor="w" if i == 0 or label == "재정" else "center",
+                            width=300 if title == "항목별설명" else 100 if i < 3 else 76, minwidth=56)
+            vertical = ttk.Scrollbar(page, orient="vertical", command=tree.yview)
+            horizontal = ttk.Scrollbar(page, orient="horizontal", command=tree.xview)
+            tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+            vertical.pack(side="right", fill="y")
+            horizontal.pack(side="bottom", fill="x")
+            tree.pack(fill="both", expand=True)
+        options = {}
+        for key in ("railway", "road", "port", "shipping", "office", "school", "hospital",
+                    "construction", "mill", "generator"):
+            for area, region in self._regions.items():
+                if area == "VALLEY" and key in ("port", "shipping"):
+                    continue
+                options[f"공공 건설 · {region} {self._sites[key]}"] = f"priority {key} {area}"
+        options["다음 공공 건설 보류"] = "priority none"
+        for key in list(self._sites)[:12]:
+            options[f"산업 육성 · {self._sites[key]}"] = f"focus {key}"
+        for amount in (0, 100, 250, 500):
+            options[f"하루 보조금 한도 {amount}"] = f"subsidy {amount}"
+        for rate in (0, 5, 10, 20, 30, 50):
+            options[f"보호 관세 {rate}%"] = f"tariff {rate}"
+        for i, (label, level) in enumerate(self.TAX_LEVELS.items()):
+            options[f"공무원 급여 · {label}"] = "government-wages " + level
+            options[f"군인 급여 · {label}"] = f"military-wage {i}"
+        actions = ttk.Frame(body)
+        actions.pack(fill="x", pady=(12, 4))
+        self.policy_action = ttk.Combobox(actions, width=34, values=tuple(options), state="readonly")
+        self.policy_action.pack(side="left")
+        self.policy_action.current(0)
+        self.policy_apply = ttk.Button(actions, text="결정 후 하루 진행",
+                                       command=lambda: self._send(options[self.policy_action.get()]))
+        self.policy_apply.pack(side="left", padx=8)
+        self.economic_step = ttk.Button(actions, text="7일 진행", command=lambda: self._send("step 7"))
+        self.economic_step.pack(side="right")
+        explanation = ttk.Label(body, wraplength=680)
+        explanation.pack(anchor="w")
+        def preview(event=None):
+            cmd = options[self.policy_action.get()].split()[0]
+            explanation.configure(text={
+                "priority": "진행 중인 공사는 계속합니다. 다음 사업은 국고와 건설 자재를 사용하며 민간과 건설력을 나눕니다.",
+                "focus": "보조금을 받을 산업을 지정합니다. 지원 한도가 0이면 지출과 투자 유인이 없습니다.",
+                "subsidy": "선택한 산업의 당일 손실을 한도 내에서 지원합니다. 손실이 없으면 국고에서 지급하지 않습니다.",
+                "tariff": "관세가 오르면 거래당 세수가 늘지만 운임을 포함한 수익이 낮아져 교역이 줄 수 있습니다.",
+                "government-wages": "다음 급여부터 공무원의 소득과 정부 지출이 함께 바뀝니다. 자금이 부족하면 서비스가 줄어듭니다.",
+                "military-wage": "다음 급여부터 병영의 인건비와 군인 POP의 소득이 함께 바뀝니다.",
+            }[cmd])
+        self.policy_action.bind("<<ComboboxSelected>>", preview)
+        preview()
+        ttk.Label(body, textvariable=self.notice).pack(anchor="w", pady=(6, 0))
+        self._refresh_national(True)
+
+    def _refresh_national(self, ready):
+        n = self.current["national"]
+        x = n["fiscal"]
+        tables = self.economic_tables
+        for button in (self.policy_apply, self.economic_step):
+            button.state(["!disabled"] if ready else ["disabled"])
+        if not ready:
+            return
+        for tree in tables.values():
+            tree.delete(*tree.get_children())
+        def row(table, *values):
+            tables[table].insert("", "end", values=values)
+        regions = n["regions"]
+        for name, q in n["market"].items():
+            row("시장", self._good_name(name), q["base"], q["price"],
+                *(r["market"][name]["price"] for r in regions.values()), q["buy"], q["sell"],
+                f"{q['fill']}%" if q["buy"] else "—", q["imports"], q["exports"])
+        for name, f in n["firms"].items():
+            if not f["generation"]:
+                continue
+            good = max(f["shares"], key=f["shares"].get)
+            share = f"{self._good_name(good)} {f['shares'][good]}%" if f["shares"][good] else "—"
+            row("기업", self._firms[name] + ("" if f["active"] else " (파산)"), f["revenue"], f["cost"],
+                f["profit"], f["cash"], f["debt"], f["dividend"], f"{f['public_pct']}%", share)
+        for area, r in regions.items():
+            title = self._regions[area]
+            for name, p in r["groups"].items():
+                if p.get("levels"):
+                    row("사업장", title, self._sites[name], self._firms[p["owner"]], p["levels"],
+                        p["jobs"], p["wage"], p["produced"], p["revenue"], p["cost"],
+                        "전동화" if p["advanced"] else "기본")
+                row("POP", title, self._sites[name], p["count"], p["jobs"], f"{p['literacy']}%",
+                    p["skill"], p["income"], p["spent"], p["standard"])
+            def cap(site, total):
+                return f"{r['groups'][site]['levels']} / {total}"
+            row("토지·교통", title, f"{r['used']} / {r['arable']}", cap("mine", r["iron"]),
+                cap("well", r["petroleum"]) if r["survey"] >= 100 else "미발견",
+                cap("logging", r["timber"]), cap("fishery", r["fishing"]), r["rail"],
+                f"{r['access']}%", f"{r['collection']}%")
+        for group, mapping in (("세입", {"wages_tax":"임금세", "consumption":"소비세", "dividend_tax":"배당세",
+                                       "dividends":"정부 배당", "poll":"인두세", "land":"토지세", "tariff":"관세"}),
+                               ("세출", {"civil":"공무원 급여", "army":"군인 급여", "welfare":"복지",
+                                       "procurement":"물자 조달", "construction_paid":"공공 건설",
+                                       "interest":"이자", "subsidies":"보조금"}),
+                               ("자금 조달", {"raised":"신규 차입", "redeemed":"원금 상환"})):
+            for key, label in mapping.items():
+                row("재정", label, f"{x[key]:,}", group)
+        self.national_summary.configure(text=(
+            f"{self.current['date']}   ·   민간 건설 배분 {n['share']}%   ·   {list(self._sites.values())[n['focus']]} "
+            f"지원 {x['subsidies']}/{n['subsidy']}   ·   관세 {n['duty']}%   ·   미집행 {x['unfunded']:,}\n"
+            f"대출 금리 {n['rate']/100:g}%   ·   국가채무 평균금리 {n['coupon']/100:g}%   ·   "
+            f"신용 한도 {n['limit']:,}   ·   채무 상환 예정 {n['due']:,}   ·   기업 파산 {n['failed']}건"))
+
     def _update_controls(self):
         ready = not (self.busy or self.closing or self.disconnected)
         politics = (self.current or {}).get("politics")
@@ -486,6 +676,17 @@ class PlayPanel:
         legislature = self._legislature(self.current)
         campaign = self._campaign(self.current)
         economy = self._economy(self.current)
+        national = bool(self.current and "national" in self.current)
+        if national:
+            self.national_button.grid()
+            self.national_button.state(["!disabled"] if ready else ["disabled"])
+        else:
+            self.national_button.grid_remove()
+        if self.economic_window and self.economic_window.winfo_exists():
+            if national:
+                self._refresh_national(ready)
+            else:
+                self.economic_window.destroy()
         for button in (self.week_button, self.month_button):
             button.state(["!disabled"] if ready and economy else ["disabled"])
             if economy:
@@ -522,7 +723,7 @@ class PlayPanel:
         history_tax = history and "income_tax_ppm" in self.current
         direct_tax = (ready and self.current and (direct_actions or economy or history_tax)
                       and self.current["pending_income_tax_ppm"] is None)
-        level_mode = bool(history_tax and self.current.get("taxation_law"))
+        level_mode = national or bool(history_tax and self.current.get("taxation_law"))
         self.tax_label.configure(text="임금세 단계:" if level_mode else "소득세율(%):")
         self.tax_button.configure(text="임금세 단계 제출 후 하루 진행" if level_mode else
                                   "소득세 표결 후 하루 진행" if campaign else "소득세 제출 후 하루 진행")
@@ -651,7 +852,7 @@ class PlayPanel:
                             else:
                                 choice = self.SUPPLY if self.current.get("supply_recovery") else self.CAMPAIGN
                         elif self._economy(self.current):
-                            choice = self.ECONOMY
+                            choice = self.ECONOMY if "national" in self.current else self.LEGACY
                         elif self._staples(self.current):
                             choice = self.STAPLES
                         elif self._expansion(self.current):
@@ -718,7 +919,7 @@ class PlayPanel:
 
     @staticmethod
     def _economy(status):
-        return bool(status and status.get("scenario") == "industrial-economy-v1")
+        return bool(status and status.get("scenario") in ("industrial-economy-v1", "aggregate-economy-v1"))
 
     @staticmethod
     def _staples(status):
@@ -926,6 +1127,9 @@ class PlayPanel:
                 if "tariff_revenue" in status else "")
 
     def _show(self, status):
+        if "national" in status:
+            self._show_national(status)
+            return
         if self._history(status):
             self._show_history(status)
             return
@@ -1310,7 +1514,7 @@ class PlayPanel:
                 or "pending_income_tax_ppm" not in self.current
                 or self.current["pending_income_tax_ppm"] is not None):
             return
-        if self._history(self.current) and self.current.get("taxation_law"):
+        if "national" in self.current or (self._history(self.current) and self.current.get("taxation_law")):
             level = self.TAX_LEVELS.get(self.tax_level.get())
             if level and level != self.current.get("income_tax_level"):
                 self._send("tax-level " + level)
