@@ -1,4 +1,5 @@
 #include "vic25/p0_daily.hpp"
+#include "vic25/economy_campaign.hpp"
 #include "vic25/daily_snapshot.hpp"
 #include <stdexcept>
 #include <optional>
@@ -1377,7 +1378,58 @@ static void explicit_household_only_spends_free_market_resources(bool hold_cash)
           "native replay diverged in the reservation-aware order");
 }
 
+static void industrial_year() {
+    auto p=economy::policies();
+    p0::DailyGame game(economy::start(),p),scarce(economy::start(true),p);
+    const auto core=[](const p0::DailyGame& g)->const auto& {
+        return g.world().engine().base().core().core();
+    };
+    const auto production=[](const p0::DailyGame& g,const std::string& good) {
+        const auto& d=g.world().engine().base().core().state();
+        Quantity n=0;
+        for(const auto& run:d.actual_production_runs)
+            if(d.recipes.at(run.recipe).site==good)n+=run.batches;
+        return n;
+    };
+    const auto welfare=[&](const p0::DailyGame& g) {
+        std::int64_t score=0;
+        for(const auto& [id,row]:core(g).living_conditions()) {
+            (void)id;
+            if(row.realized_bp>=0)score+=row.population*row.realized_bp;
+        }
+        return score;
+    };
+    for(int day=0;day<14;++day) {
+        game.advance_day();scarce.advance_day();
+    }
+    check(core(game).sovereign_bond_principal("A")==3650&&core(game).cash("SAVINGS")==513,
+          "bond subscription or accrued coupons not settled");
+    check(production(game,"groceries")>0&&production(scarce,"groceries")==0&&
+          welfare(game)>welfare(scarce),"missing harvest must reach household fulfillment");
+    for(const auto* site:economy::outputs)
+        check(production(game,site)>0,"opening industry did not run");
+    phasegh::World::Plan reform;
+    reform[9].push_back([](phasegh::Stage& s) {
+        s.phase_c().propose_tax_law("A","PREMIER",{},150'000);
+    });
+    game.advance_day(reform);
+    check(core(game).income_tax_ppm("A")==100'000&&core(game).has_pending_country_tax("A"),
+          "proposal changed an accrued wage");
+    for(int day=15;day<92;++day)game.advance_day();
+    check(core(game).income_tax_ppm("A")==150'000&&core(game).sovereign_bond_principal("A")==0&&
+          core(game).cash("SAVINGS")==4240&&core(game).cash("CIVIL")>0,
+          "tax change, funded public expense or maturity failed");
+    check(!game.world().engine().base().core().state().active_site_tech.empty(),
+          "no qualified firm adopted its more profitable technique");
+    for(int day=92;day<359;++day)game.advance_day();
+    p0::DailyGame resumed(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),p);
+    for(int day=359;day<366;++day){game.advance_day();resumed.advance_day();}
+    check(game.world().date()==daily::Date{2001,1,1}&&core(game).financial().balanced()&&
+          daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(resumed.world()),
+          "industrial year diverged after save/load");
+}
 int main() {
+    industrial_year();
     explicit_household_only_spends_free_market_resources(false);
     explicit_household_only_spends_free_market_resources(true);
     staple_substitution_uses_paid_prices();
