@@ -106,6 +106,24 @@ inline void vacancies(){
               f.n.money()+f.n.flow.wages_tax==funded,"mixed payroll lost wages or taxed twice");
 }
 
+inline void subsistence_jobs(){
+    Fixture f;
+    f.n.days=1;
+    auto& r=f.n.states[0];
+    r.arable=2;
+    auto peasants=f.seed(0,ag::subsistence,24,false);
+    f.seed(1,ag::dependents,5,false);
+    ag::labor(f.n,f.b,0,f.law);
+    ag::labor(f.n,f.b,0,f.law);
+    ag::check(r.pop[ag::subsistence].id==peasants&&f.b.employed(peasants)==24,
+              "households changed jobs without a vacancy");
+    r.sites[ag::office].levels=1;
+    ag::labor(f.n,f.b,0,f.law);
+    ag::check(f.n.jobs(f.b,0,ag::office)==16&&f.b.employed(peasants)==8,
+              "subsistence workers failed to fill qualified vacancies");
+    f.verify();
+}
+
 inline void identities(){
     Fixture f;
     f.law.participation=100;
@@ -191,6 +209,7 @@ inline void migration(){
 
 static void check_aggregate_society(){
     society_test::vacancies();
+    society_test::subsistence_jobs();
     society_test::identities();
     society_test::schooling();
     society_test::migration();

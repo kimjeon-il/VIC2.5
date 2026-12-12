@@ -250,7 +250,6 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
     std::array<std::array<Q,3>,subsistence+1> vacancies{};
     for(int i=0;i<=subsistence;++i)for(int g=0;g<grade_count(i);++g)
         vacancies[i][g]=job_target(i,r.sites[i].advanced,g,desired[i]);
-    const bool peasants=r.persons(b,seekers)<jobs_per_level(construction);
     const auto initial=r.pop.size();
     for(std::size_t j=0;j<initial;++j){
         auto& p=r.pop[j];
@@ -259,7 +258,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         auto& free=vacancies[i][p.role];
         const auto size=b.slice(p.id).count;
         const auto d=identity(b,p.id);
-        const Q target=admitted(law,b,k,p,i,p.role)&&!(i==subsistence&&peasants)?
+        const Q target=admitted(law,b,k,p,i,p.role)?
             std::min(free,size):0;
         free-=target;
         p.pay=pay_rate(r.sites[i],i,p.role,law.social(k,d),law.minimum_wage);
@@ -274,17 +273,23 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
     // Test a candidate before moving them into a skilled occupation.
     for(int grade=2;grade>=0;--grade)for(int i=0;i<=subsistence;++i){
         auto& free=vacancies[i][grade];
-        for(std::size_t j=0;free>0&&j<r.pop.size();++j){
-            const auto p=r.pop[j];
-            if(!p.id||p.site!=seekers||!admitted(law,b,k,p,i,grade))continue;
-            const auto d=identity(b,p.id);
-            const Q take=std::min(free,b.slice(p.id).count-law.protected_people(p.id));
-            if(take<=0)continue;
-            auto dest=relocate(n,b,law,k,j,k,i,grade,take,d);
-            auto& placed=r.pop[dest];
-            placed.pay=pay_rate(r.sites[i],i,grade,law.social(k,d),law.minimum_wage);
-            b.hire(placed.id,take,std::string(regions[k])+":"+names[i],occupation(i,grade),placed.pay*30,{});
-            free-=take;
+        // Let subsistence workers take an actual vacancy without first
+        // pooling every household's savings and skills with the unemployed.
+        for(int source:{seekers,subsistence}){
+            if(!free||source==i)break;
+            for(std::size_t j=0;free>0&&j<r.pop.size();++j){
+                const auto p=r.pop[j];
+                if(!p.id||p.site!=source||!admitted(law,b,k,p,i,grade))continue;
+                const auto d=identity(b,p.id);
+                const Q take=std::min(free,b.slice(p.id).count-law.protected_people(p.id));
+                if(take<=0)continue;
+                auto dest=relocate(n,b,law,k,j,k,i,grade,take,d);
+                auto& placed=r.pop[dest];
+                placed.pay=pay_rate(r.sites[i],i,grade,law.social(k,d),law.minimum_wage);
+                b.hire(placed.id,take,std::string(regions[k])+":"+names[i],occupation(i,grade),placed.pay*30,{});
+                free-=take;
+                if(source==subsistence)vacancies[subsistence][0]+=take;
+            }
         }
         if(i!=subsistence)r.vacant+=free;
     }
@@ -941,7 +946,7 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
     auto& src=n.states[from];auto& dst=n.states[1-from];
     if(!law.migration[from]||n.inland.cut||dst.attraction<=src.attraction)return;
     const Q population=n.population(b,from);
-    Q remaining=std::min({std::max<Q>(1,population/200),(dst.attraction-src.attraction)/2,
+    Q remaining=std::min({population-1,std::max<Q>(1,population/200),(dst.attraction-src.attraction)/2,
                           n.inland.capacity/20});
     Q job_slots=dst.vacant;
     for(int pass=0;pass<3&&remaining>0;++pass)for(std::size_t j=0;j<src.pop.size()&&remaining>0;++j){

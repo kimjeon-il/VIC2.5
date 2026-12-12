@@ -131,7 +131,15 @@ inline daily::World start(const Opening& opening={}) {
                 const auto part=b.slice(p.id).count*(k?32:12)/100;
                 if(!part)continue;
                 d.culture="coastal";d.religion="tide";
-                relocate(n,b,initial,k,i,k,i,i==owners?1:0,part,d);
+                relocate(n,b,initial,k,i,k,i,0,part,d);
+            }
+            // Both communities have landed and commercial owners.
+            const auto opening_groups=r.pop.size();
+            for(std::size_t j=0;j<opening_groups;++j){
+                const auto owner=r.pop[j];
+                if(!owner.id||owner.site!=owners)continue;
+                const auto landed=b.slice(owner.id).count/4;
+                if(landed)relocate(n,b,initial,k,j,k,owners,1,landed,identity(b,owner.id));
             }
         }
     }

@@ -565,8 +565,8 @@ class PlayPanel:
              "시민권상 투표 자격은 현행 선거제와 별개입니다. 수용도 자료가 없는 집단은 —로 표시합니다."),
             ("교육·보건", "지역 계층 인구 문해율 숙련도 교육보급률 보건보급률 생활수준",
              "주별 교육·보건 서비스의 적용 범위와 각 계층의 학력 및 생활수준을 비교합니다."),
-            ("사회 불안", "지역 계층 문화 종교 인구 실업 생활수준 소비충족 급진파 충성파",
-             "급진파 비율이 높은 집단부터 표시합니다. 집단 크기와 실업 인원을 함께 확인하세요."),
+            ("사회 불안", "지역 계층 문화 종교 인구 실업 생활수준 전일대비 소비충족 급진파 충성파",
+             "급진파 비율이 높은 집단부터 표시합니다. 전일 대비 생활수준 변화는 주간 정산일에 반영됩니다."),
             ("사회법", "분야 시행법 법안 진행상태 다음심의일 시행일",
              "법률은 전국에 적용됩니다. 내각 구성과 사회 여건이 심의에 영향을 주며 법안은 부결될 수 있습니다."),
         ):
@@ -727,6 +727,7 @@ class PlayPanel:
                 key=lambda item: avg("radical", item[1]), reverse=True):
             row("사회 불안", self._regions[area], layer, culture, faith,
                 total("people", group), total("unemployed", group), f"{avg('standard', group):.1f}",
+                f"{avg('standard_change', group):+.1f}",
                 f"{100*total('spent', group)/total('needs', group):.1f}%" if total("needs", group) else "—",
                 percent("radical", group), percent("loyal", group))
         phases = {"available": "발의 전", "submitted": "심의 중", "ready": "승인 대기",
