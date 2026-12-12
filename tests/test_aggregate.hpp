@@ -203,6 +203,7 @@ static void check_aggregate(){
     check(automated_days>0,"factories never automated");
     check(!first.stopped&&end.defaults==0&&end.value_added>0&&end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
           end.mechanized&&end.prospecting&&end.states[0].survey>=100,"missing national activity");
+    const auto first_year_projects=end.completed;
     balance_test::Annual late;
     first.report("campaign",1,end,world.engine().base().core().core().cash("A"));
     for(int y=2;y<=10;++y){
@@ -233,6 +234,8 @@ static void check_aggregate(){
              <<" treasury_bp "<<world.engine().base().core().core().cash("A")*10'000/cash
              <<" real_per_person "<<late.per_capita()<<" unemployment_bp "
              <<late.jobless*10'000/late.workforce<<'\n';
+    check(late.invested>0&&economy_of(world).completed>first_year_projects,
+          "private development never resumed after the opening investment cycle");
     check(!economy_of(world).defaults&&late.consumed*first.people*100>=85*first.consumed*late.people,
           "unattended campaign failed to sustain first-year consumption");
 }

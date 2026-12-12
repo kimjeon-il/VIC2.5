@@ -277,11 +277,19 @@ inline void project(const daily::World& world,Annual first){
         }
         check(!a.stopped,"economic projection stopped producing");
         if(y<=10||y%5==0)a.report("economy",y,n,treasury);
-        if(y==5||y==10||y==30){
-            for(int j=0;j<ag::companies;++j){
-                const auto& f=n.firms[j];
-                if(f.active)std::cerr<<"firm year "<<y<<" "<<ag::firm_names[j]<<" cash "<<f.cash
-                    <<" earned "<<f.retained<<" debt "<<f.debt<<'\n';
+        if(y==30){
+            std::cerr<<"closing private project "<<n.investment.site<<" progress "<<n.investment.progress
+                <<" savings "<<n.savings<<" available "<<ag::investable(n)<<'\n';
+            for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i){
+                const auto& r=n.states[k];
+                const auto& s=r.sites[i];
+                const auto h=n.activity(k,i);
+                std::cerr<<"closing plant "<<ag::regions[k]<<" "<<ag::names[i]
+                    <<" jobs "<<n.jobs(b,k,i)<<" capacity "<<ag::job_capacity(i,s)
+                    <<" levels_left "<<r.remaining(i)<<" idle "<<s.idle_days
+                    <<" price "<<r.market[ag::recipes[i].product].price<<" wage "<<s.wage
+                    <<" made "<<h.made<<" sold "<<h.sold<<" orders "<<h.orders
+                    <<" operating_profit "<<h.revenue-h.expense<<'\n';
             }
         }
     }
