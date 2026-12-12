@@ -325,6 +325,8 @@ inline void IntegratedWorld::apply_market_job_migration(
     struct ReceivingLabor { People paid_or_self_employed{}, total_employed{}, unemployed{}; };
     std::map<std::string,Origin> outflow;
     std::map<std::string,ReceivingLabor> labor;
+    struct Welfare {People covered{},sum{};};
+    std::map<std::string,Welfare> welfare;
     struct Candidate { Id slice; People unemployed; int coverage; };
     std::vector<Candidate> starting_population;
     for(const auto& [id,row]:people_.slices()) {
@@ -337,6 +339,13 @@ inline void IntegratedWorld::apply_market_job_migration(
         const auto unemployed=people_.unemployed_in_slice(id);
         counters.unemployed=phaseb::add_checked(counters.unemployed,unemployed);
         const auto& economic=people_.economic(row.key.economic);
+        if(origin->second.open_jobs>0&&!living_.empty()) {
+            if(const auto it=living_.find(row.key.household);it!=living_.end()&&it->second.realized_bp>=0) {
+                auto& w=welfare[dem.region];
+                w.covered=phaseb::add_checked(w.covered,row.count);
+                w.sum=phaseb::add_checked(w.sum,phaseb::mul_checked(row.count,it->second.realized_bp));
+            }
+        }
         if(origin->second.open_jobs>0&&people_.labor_participates(id)) {
             auto& dest=labor[dem.region];
             dest.unemployed=phaseb::add_checked(dest.unemployed,unemployed);
@@ -373,8 +382,14 @@ inline void IntegratedWorld::apply_market_job_migration(
         (void)market;
         std::set<int> unknown_coverage;
         std::map<std::string,int> score;
+        std::set<int> incomplete_welfare;
+        std::map<std::string,int> welfare_score;
         for(const auto& region:regions) {
             const auto& obs=observations.at(region);
+            const auto w=welfare.find(region);
+            if(w==welfare.end()||!w->second.covered||w->second.covered!=outflow.at(region).population)
+                incomplete_welfare.insert(*obs.staple_coverage_bp);
+            else welfare_score.emplace(region,static_cast<int>(w->second.sum/w->second.covered));
             const auto sample=labor.find(region);
             if(sample==labor.end()||sample->second.paid_or_self_employed==0) {
                 unknown_coverage.insert(*obs.staple_coverage_bp);
@@ -390,7 +405,13 @@ inline void IntegratedWorld::apply_market_job_migration(
             const auto ac=*observations.at(a).staple_coverage_bp;
             const auto bc=*observations.at(b).staple_coverage_bp;
             if(ac!=bc)return ac>bc;
-            return !unknown_coverage.contains(ac)&&score.at(a)>score.at(b);
+            // Only compare complete cohorts, using the same ordering for
+            // the whole tie group. One VIC2.5 basket step = 1,000 bp.
+            const auto rank=[&](const std::string& region) {
+                const int work=unknown_coverage.contains(ac)?0:score.at(region);
+                return work+(incomplete_welfare.contains(ac)?0:welfare_score.at(region)/5);
+            };
+            return rank(a)>rank(b);
         });
     }
     for(auto& [region,counters]:outflow) {
@@ -400,6 +421,16 @@ inline void IntegratedWorld::apply_market_job_migration(
         // remain separate pilot constraints; this is not the pull formula.
         counters.remaining=counters.population>=20'000
             ?phaseb::add_checked(counters.population/200,counters.unemployed/20):0;
+    }
+    // Weekly receiving room is shared by every origin. Snapshot unemployment
+    // before moving anyone. No transport-edge capacity is a state infrastructure
+    // score, so use only the reference's base allowance here.
+    for(auto& [region,obs]:observations) {
+        if(obs.open_jobs<=0)continue;
+        const auto residents=outflow.find(region);
+        const People jobless=residents==outflow.end()?0:residents->second.unemployed;
+        const auto room=std::max<People>(0,500-jobless/20);
+        obs.open_jobs=std::min(obs.open_jobs,room);
     }
     // An arrival can merge into a pre-existing slice. Processing higher
     // coverage first ensures arrivals never move again during this pass.

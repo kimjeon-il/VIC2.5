@@ -430,6 +430,7 @@ private:
            !engine_.base().core().has_due_renewable_growth(
                current.day,days_in_month(current.year,current.month))&&
            !engine_.base().core().core().has_due_p1_government(day_)&&
+           !engine_.base().core().core().cabinet_due(day_)&&
            !engine_.base().core().core().has_due_p1_mandates(day_)&&
            !engine_.base().core().core().p4_has_due_amendment(day_)&&
            !engine_.base().core().core().p2_has_due(day_)&&
@@ -583,6 +584,7 @@ private:
                 gh.phase_c().phase_time_apply_p5_settlement(today);
                 gh.phase_c().phase_time_apply_p4_amendments(today);
                 gh.phase_c().phase_time_apply_p2(today);
+                gh.phase_c().open_cabinets(today);
                 gh.phase_c().phase_time_apply_p5_strikes(today);
                 gh.phase_c().phase_time_apply_p5_guerrilla_access(today);
                 gh.enforce_p2_tariff_ceiling();
@@ -600,6 +602,7 @@ private:
         real_actions[9].push_back([today=day_](phasegh::Stage& gh) {
             if(gh.phase_c().p1_has_character_work())
                 gh.phase_c().p1_advance_characters(today);
+            gh.phase_c().retire_ineligible_ministers();
         });
         // Registered national IGs and real contest dates determine party
         // formation and campaign momentum before today's ballots are counted.
@@ -651,6 +654,7 @@ private:
         // after P5 warning changes so crisis notifications are not missed.
         real_actions[9].push_back([today=day_](phasegh::Stage& gh) {
             gh.phase_c().p1_advance_political_policies(today);
+            gh.phase_c().advance_careers(today);
         });
         // Revolution readiness uses only actual unit manpower, arms and IG
         // support. A full clock without rebel assets cannot spawn an army.

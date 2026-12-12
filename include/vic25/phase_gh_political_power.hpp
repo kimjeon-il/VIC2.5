@@ -25,7 +25,11 @@ inline DiplomaticCapacityView World::diplomatic_capacity(
             c.p2_national_influence_ppm(country),
             c.p3_trait_modifier_ppm(country,"country_influence_mult"))),
         0,5'000'000);
-    const auto generated=phaseb::mul_checked(gross,multiplier)/1'000'000;
+    auto generated=phaseb::mul_checked(gross,multiplier)/1'000'000;
+    // Existing treaties keep their full commitments. Only staffed
+    // diplomatic administration can deliver the projected capacity.
+    if(c.has_cabinet(country))
+        generated=phaseb::mul_checked(generated,c.office_operation_ppm(country,"foreign"))/1'000'000;
     std::int64_t commitments=0;
     const auto charge=[&](std::int64_t cost) {
         commitments=phaseb::add_checked(commitments,cost);

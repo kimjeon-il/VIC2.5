@@ -1,5 +1,6 @@
 #include "vic25/daily_snapshot.hpp"
 #include "vic25/history_play.hpp"
+#include "vic25/economy_campaign.hpp"
 #include "vic25/p0_daily.hpp"
 #include "vic25/play_conflict_status.hpp"
 #include <array>
@@ -180,9 +181,10 @@ daily::World trial_world(const std::string& selected,bool budget) {
         geo.seed_unit(id,tag,trial_region(tag));
         geo.seed_assignment(id,id);
         core.seed_actor(tag,budget?200:100);
-        core.seed_government(tag,"HEAD-"+tag,"PM-"+tag,5,3);
+        core.seed_government(tag,"HEAD-"+tag,"HEAD-"+tag,5,3);
         core.seed_p1_constitution(tag,{P1GovernancePrinciple::monarchy,
             P1PowerDistribution::autocracy,P1LegislatureKind::none,"trial:constitution"});
+        core.seed_cabinet(tag,{});
         if(budget) {
             for(const auto& provider:budget_providers(tag))core.seed_actor(provider,0);
             core.seed_civilian_spending_cap_authority(tag);
@@ -287,7 +289,7 @@ void order_trial_public_build(p0::DailyGame& game,const std::string& tag) {
     const auto* offer=find_public_offer(game,tag);
     if(!offer)throw std::invalid_argument("this trial has no public construction offer");
     const auto& c=game.world().engine().base().core().core();
-    game.order_public_construction(tag,c.government(tag).prime_minister,offer->project.id);
+    game.order_public_construction(tag,c.executive_head(tag),offer->project.id);
 }
 
 void trial_status(const p0::DailyGame& game,const std::string& selected) {
@@ -461,7 +463,7 @@ phasegh::World::Plan tariff_order(const p0::DailyGame& game,const std::string& t
     phasegh::World::Plan order;
     order[0].push_back([tag,good=std::move(good),ppm,key](phasegh::Stage& stage){
         stage.adopt_tariff_daily(key,tag,good,ppm,
-            stage.phase_c().government(tag).prime_minister);
+            stage.phase_c().executive_head(tag));
     });
     return order;
 }
@@ -476,7 +478,7 @@ void propose_direct_income_tax(p0::DailyGame& game,const std::string& tag,int pp
         auto& c=stage.phase_c();
         // This command is for a direct executive government. Never invent a
         // parliamentary vote; the same native authority and limits apply.
-        c.propose_tax_law(tag,c.government(tag).prime_minister,{},ppm);
+        c.propose_tax_law(tag,c.executive_head(tag),{},ppm);
     });
     game.advance_day(order);
 }
@@ -487,7 +489,7 @@ void propose_trial_spending_cap(p0::DailyGame& game,const std::string& tag,phase
     phasegh::World::Plan order;
     order[9].push_back([tag,cap](phasegh::Stage& stage){
         auto& c=stage.phase_c();
-        c.propose_civilian_spending_cap(tag,c.government(tag).prime_minister,cap);
+        c.propose_civilian_spending_cap(tag,c.executive_head(tag),cap);
     });
     game.advance_day(order);
 }
@@ -564,7 +566,7 @@ bool campaign_can_decree_foreign_policy(const phasegh::World& engine,
                                        const std::string& country) {
     const auto& core=engine.base().core().core();
     const auto& protection=engine.diplomacy().protectorates;
-    return !core.government(country).prime_minister.empty()&&
+    return !core.executive_head(country).empty()&&
         std::none_of(protection.begin(),protection.end(),[&](const auto& entry) {
             const auto& link=entry.second;
             return link.active&&link.dependent==country&&link.exclusive_foreign_policy;
@@ -857,6 +859,104 @@ void expansion_status(std::ostringstream& out,const daily::World& world) {
 
 // The two markets deliberately do not share goods, payroll or transport.
 // Only household contract pay differs; both use the same native basket.
+bool economy_world(const daily::World& w) {
+    return w.migration_origin()==economy::origin;
+}
+daily::World open_economy(const std::optional<fs::path>& resume) {
+    auto w=resume?load_panel_checkpoint(*resume):economy::start();
+    const auto& base=w.engine().base();
+    const auto& c=base.core().core();
+    if(!economy_world(w)||base.spatial().dataset_hash!=economy::origin||
+       !c.has_country_treasury("A")||!c.has_actor("SAVINGS")||!c.has_actor("CIVIL"))
+        throw std::invalid_argument("expected integrated economy checkpoint");
+    for(const auto* site:economy::outputs)
+        if(!c.facilities().contains(site)||!c.has_market(economy::district,site))
+            throw std::invalid_argument("missing industrial market or site");
+    return w;
+}
+void economy_status(std::ostringstream& out,const daily::World& w) {
+    const auto& d=w.engine().base().core();
+    const auto& c=d.core();
+    const auto& ds=d.state();
+    const auto pending=c.pending_country_tax("A");
+    const auto& annex=ds.constructions.at("BAKERY-ANNEX");
+    phaseb::People unemployed=0,employed=0,observed=0,improved=0;
+    std::int64_t welfare=0;
+    for(const auto& [id,slice]:c.people().slices()) {
+        employed=phaseb::add_checked(employed,c.people().employed(id));
+        unemployed=phaseb::add_checked(unemployed,c.people().unemployed_in_slice(id));
+        const auto it=c.living_conditions().find(slice.key.household);
+        if(it==c.living_conditions().end()||it->second.realized_bp<0)continue;
+        observed=phaseb::add_checked(observed,slice.count);
+        if(it->second.grade>0)improved=phaseb::add_checked(improved,slice.count);
+        welfare=phaseb::add_checked(welfare,phaseb::mul_checked(slice.count,it->second.realized_bp));
+    }
+    out<<R"(,"scenario":)"<<json_string(economy::scenario)
+       <<R"(,"income_tax_ppm":)"<<c.income_tax_ppm("A")
+       <<R"(,"pending_income_tax_ppm":)"<<(pending?std::to_string(pending->second):"null")
+       <<R"(,"pending_income_tax_date":)"<<(pending?json_string(month_opening(pending->first)):"null")
+       <<R"(,"economy":{"employed":)"<<employed<<R"(,"unemployed":)"<<unemployed
+       <<R"(,"observed":)"<<observed<<R"(,"upgraded":)"<<improved
+       <<R"(,"living_bp":)"<<(observed?std::to_string(welfare/observed):"null")
+       <<R"(,"due":)"<<c.sovereign_service_due("A",w.day_index())
+       <<R"(,"arrears":)"<<c.country_fiscal("A").unpaid_coupons
+       <<R"(,"bond":)"<<c.sovereign_bond_principal("A")
+       <<R"(,"public_paid":)"<<c.cash("CIVIL")
+       <<R"(,"office_output":)"<<c.p1_bureaucracy("A").office_output
+       <<R"(,"paper":)"<<c.stock("A",economy::district,"paper")
+       <<R"(,"annex_paid":)"<<annex.paid_work
+       <<R"(,"annex_total":)"<<annex.work_required
+       <<R"(,"annex_open":)"<<(annex.commissioned?"true":"false")
+       <<R"(,"law":)"<<json_string(c.p2_selected_law("A","economic_system").value_or(""))
+       <<R"(,"power":)";
+    const auto grid=ds.grids.find(economy::district);
+    if(grid==ds.grids.end())out<<"null";
+    else {
+        phased::PowerDelivery last;
+        Quantity total=0,fees=0,shortfall=0;
+        for(const auto& meter:ds.deliveries) {
+            if(meter.region!=economy::district)continue;
+            if(meter.day==w.day_index()-1)last=meter;
+            total=phaseb::add_checked(total,meter.delivered);
+            fees=phaseb::add_checked(fees,meter.paid);
+            shortfall=phaseb::add_checked(shortfall,meter.requested-meter.delivered);
+        }
+        out<<R"({"limit":)"<<grid->second.transfer_limit
+           <<R"(,"rate":)"<<grid->second.rate
+           <<R"(,"requested":)"<<last.requested<<R"(,"generated":)"<<last.generated
+           <<R"(,"loss":)"<<last.loss<<R"(,"curtailed":)"<<last.curtailed
+           <<R"(,"delivered":)"<<last.delivered<<R"(,"paid":)"<<last.paid
+           <<R"(,"shortfall":)"<<last.requested-last.delivered
+           <<R"(,"total_delivered":)"<<total<<R"(,"total_paid":)"<<fees
+           <<R"(,"total_shortfall":)"<<shortfall<<'}';
+    }
+    out<<R"(,"lines":{)";
+    std::map<std::string,Quantity> lots;
+    std::map<std::string,std::string> latest;
+    for(const auto& run:ds.actual_production_runs) {
+        const auto& recipe=ds.recipes.at(run.recipe);
+        const auto& product=recipe.outputs.front().good;
+        lots[product]=phaseb::add_checked(lots[product],run.batches);
+        const auto* m=phased::production_method(recipe);
+        latest[product]=m?m->key:recipe.id;
+    }
+    bool first=true;
+    auto lines=std::vector<const char*>(economy::outputs.begin(),economy::outputs.end());
+    if(c.facilities().contains("engines"))lines.push_back("engines");
+    for(const auto* site:lines) {
+        const auto& f=c.facility(site);
+        const auto& quote=c.market(f.region,site);
+        if(!first)out<<',';
+        first=false;
+        out<<json_string(site)<<R"(:{"batches":)"<<lots[site]
+           <<R"(,"method":)"<<json_string(latest[site])
+           <<R"(,"stock":)"<<c.stock(f.owner,f.region,site)
+           <<R"(,"price":)"<<quote.price<<R"(,"unmet":)"<<quote.unmet
+           <<R"(,"wage_debt":)"<<c.outstanding_worker_wages(f.owner)<<'}';
+    }
+    out<<"}}}";
+}
+
 constexpr auto staples_origin="panel:staples-v1:A";
 constexpr auto staples_scenario="staples-v1";
 constexpr auto staples_household_class="budget-comparison-household";
@@ -1124,8 +1224,8 @@ p0::Policies law_policies(const daily::World& world,LegislativeTrial trial) {
         // conservative autonomous response, anchored to B's actual office
         // on opening or restore; H checks it live at ratification as well.
         if(is_ore_pact_campaign(world)&&campaign_can_decree_foreign_policy(world.engine(),"B")) {
-            const auto& b=world.engine().base().core().core().government("B");
-            p.treaty_ratifications.push_back({"B",b.prime_minister,0,false,false,false});
+            const auto& b=world.engine().base().core().core();
+            p.treaty_ratifications.push_back({"B",b.executive_head("B"),0,false,false,false,true});
         }
         p.allow_endogenous_staffing=has_campaign_supply(world);
         const bool buffered_ore=world.migration_origin()==campaign_ore_inventory_origin||
@@ -1193,9 +1293,7 @@ daily::World law_world(LegislativeTrial trial) {
     c.p4_register_party({"WORKERS","A","",700'000,true,true});
     c.p4_register_party({"OTHER","A","",300'000,true,true});
     const auto election=daily::to_day_index({2000,1,2});
-    c.p4_seed_contest({law_chamber,"A","national","trial:actual-ballot",
-        P4Office::legislature,P4BallotMethod::list_dhondt,P4TermMode::restart_after_poll,
-        48,1'000'000,5,election,election,-1,true,true,false});
+    c.p4_seed_general_election("A",law_chamber,"trial:actual-ballot",election,1'000'000);
     c.seed_interest_group(law_backers);
     c.p3_seed_group({"A",law_backers,"","","",P3GroupType::custom,0,0});
     c.p4_set_official_affiliation("A",law_backers,"WORKERS",daily::to_day_index({2000,1,1}));
@@ -1227,7 +1325,7 @@ daily::World law_world(LegislativeTrial trial) {
         c.seed_actor("HH:"+std::to_string(h),0);
     }
     const auto political_household=pop.household_profile({law_region,"electorate","shared",1000});
-    pop.seed_population(demo,e,political_household,1000,law_voter_partition);
+    const auto electorate=pop.seed_population(demo,e,political_household,1000,law_voter_partition);
     if(campaign) {
         c.seed_actor("B",0);c.seed_actor(campaign_employer_b,80'000);
         c.seed_actor(campaign_program_a,0);c.seed_actor(campaign_program_b,0);
@@ -1237,9 +1335,7 @@ daily::World law_world(LegislativeTrial trial) {
             "campaign:peer-parliament"});
         c.p4_register_party({"B-MAJORITY","B","",800'000,true,true});
         c.p4_register_party({"B-OTHER","B","",200'000,true,true});
-        c.p4_seed_contest({campaign_chamber_b,"B","national","campaign:peer-election",
-            P4Office::legislature,P4BallotMethod::list_dhondt,P4TermMode::restart_after_poll,
-            48,1'000'000,5,election,election,-1,true,true,false});
+        c.p4_seed_general_election("B",campaign_chamber_b,"campaign:peer-election",election,1'000'000);
         const auto h=pop.household_profile({campaign_region_b,"peer-employees","shared",1});
         const auto emp=pop.economic_profile({campaign_region_b,"worker","wage","employee",
                                              pop.default_education()});
@@ -1249,7 +1345,8 @@ daily::World law_world(LegislativeTrial trial) {
         pop.hire(worker,1,campaign_employer_b,"worker",3100,{});
         c.seed_actor("HH:"+std::to_string(h),0);
         const auto voters=pop.household_profile({campaign_region_b,"peer-electorate","shared",1000});
-        pop.seed_population(person,emp,voters,1000);
+        const auto peers=pop.seed_population(person,emp,voters,1000);
+        phasec::seed_campaign_cabinet(c,"B",peers,"B-MAJORITY","B-OTHER");
 
         c.seed_actor(campaign_seller,0);c.seed_actor(campaign_carrier,0);
         c.seed_actor(campaign_buyer,40'000);
@@ -1431,6 +1528,7 @@ daily::World law_world(LegislativeTrial trial) {
         rates.primary_access_ppm=310'000;
         c.enable_demography(rates);
     }
+    phasec::seed_campaign_cabinet(c,"A",electorate,"WORKERS","OTHER",law_backers);
     return daily::World::adopt(std::move(engine),31,legislative_origin(trial));
 }
 
@@ -1777,6 +1875,10 @@ void law_status(std::ostringstream& out,const phasec::IntegratedWorld& c,bool ed
         for(const auto& wallet:staff_wallets)staff_cash+=c.cash(wallet);
         const auto capacity=c.p1_institution_capacity(education_school);
         out<<",\"education\":{\"usable_slots\":"<<capacity.usable_slots
+           <<",\"access_ppm\":"<<c.regional_effect_ppm("A",phasec::P1InstitutionKind::education,
+                                                        "state_education_access_add",education_home)
+           <<",\"comparison_access_ppm\":"<<c.regional_effect_ppm("A",phasec::P1InstitutionKind::education,
+                                                        "state_education_access_add",education_compare)
            <<",\"local_staff\":"<<capacity.employed_staff
            <<",\"school_primary\":"<<primary<<",\"comparison_primary\":"<<comparison
            <<",\"operator_cash\":"<<c.cash(law_employer)<<",\"staff_cash\":"<<staff_cash<<"}}";
@@ -1823,7 +1925,7 @@ void propose_campaign_ore_pact(p0::DailyGame& game) {
         exemption.kind=phasegh::ClauseKind::tariff_exemption;
         exemption.obligor="A";exemption.beneficiary="B";exemption.good=trial_good;
         stage.propose_treaty_package(campaign_ore_pact,{"A","B"},{exemption},
-                                    "A",stage.phase_c().government("A").prime_minister);
+                                    "A",stage.phase_c().executive_head("A"));
     });
     advance_panel_day(game,std::move(plan));
 }
@@ -1870,7 +1972,7 @@ void law_action(p0::DailyGame& game,std::string_view command,std::string_view ar
             if(command=="bill-introduce") {
                 P2Bill proposal;
                 proposal.id=bill_id;proposal.country="A";
-                proposal.proposer=c.government("A").prime_minister;
+                proposal.proposer=c.executive_head("A");
                 proposal.legal_basis="trial:ordinary-parliamentary-bill";
                 if(education)
                     proposal.proposed_base={"EDU-PUBLIC-STATUTE","A","education_system",
@@ -1882,7 +1984,7 @@ void law_action(p0::DailyGame& game,std::string_view command,std::string_view ar
             } else if(command=="bill-approve") {
                 c.p2_approve_bill(bill_id,{arg});
             } else {
-                c.p2_promulgate_bill(bill_id,c.government("A").head_of_state,today);
+                c.p2_promulgate_bill(bill_id,c.state_head("A"),today);
             }
         });
     }
@@ -1984,6 +2086,105 @@ void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fisc
     if(tariff_revenue>0)out<<",\"tariff_revenue\":"<<tariff_revenue;
 }
 
+void politics_status(std::ostringstream& out,const daily::World& w,const std::string& tag) {
+    const auto& c=w.engine().base().core().core();
+    if(!c.has_cabinet(tag))return;
+    const auto& order=c.p1_constitution(tag);
+    const auto& g=c.government(tag);
+    const auto& coalition=c.p1_coalition(tag);
+    const auto court=c.p1_judiciary_view(tag);
+    const auto legislature=c.p1_legislative_powers(tag);
+    const bool player=!(is_campaign_world(w)&&tag!="A");
+    const auto flag=[](bool b){return b?"true":"false";};
+    out<<R"(,"politics":{"government":)"<<static_cast<int>(order.governance)
+       <<R"(,"power":)"<<static_cast<int>(order.power)
+       <<R"(,"legislature":)"<<static_cast<int>(order.legislature)
+       <<R"(,"veto":)"<<static_cast<int>(legislature.veto)
+       <<R"(,"judiciary":)"<<(court.defined_by_law?static_cast<int>(court.kind):-1)
+       <<R"(,"head":)"<<json_string(c.state_head(tag))
+       <<R"(,"executive":)"<<json_string(c.executive_head(tag))
+       <<R"(,"separate":)"<<flag(c.separate_executive(tag))
+       <<R"(,"caretaker":)"<<flag(coalition.caretaker)
+       <<R"(,"can_confirm":)"<<flag(player&&c.can_confirm_cabinet(tag,w.day_index()))
+       <<R"(,"read_only":)"<<flag(!player)
+       <<R"(,"confidence":)"<<flag(c.p1_authority(tag).assembly_confidence_required)
+       <<R"(,"legitimacy":)"<<c.p1_legitimacy(tag).score
+       <<R"(,"dissolved":)"<<flag(c.p4_parliament_dissolved(tag))
+       <<R"(,"competition":)"<<static_cast<int>(c.p4_competition(tag).pattern)
+       <<R"(,"quorum":)"<<g.quorum<<R"(,"total":)"<<g.chamber_seats;
+    const auto seats=[&](const auto& counts){
+        bool first=true;
+        for(const auto& [id,n]:counts) {
+            if(!first)out<<',';
+            first=false;
+            out<<json_string(id)<<':'<<n;
+        }
+    };
+    out<<R"(,"ruling":[)";
+    bool first=true;
+    for(const auto& party:coalition.ruling_parties) {
+        if(!first)out<<',';
+        first=false;
+        out<<json_string(party);
+    }
+    out<<R"(],"seats":{)";
+    if(c.country_elections().contains(tag))seats(c.country_election(tag).seats);
+    out<<R"(},"polls":[)";
+    first=true;
+    for(const auto& [id,poll]:c.p4_contests()) {
+        if(poll.country!=tag||!poll.active)continue;
+        if(!first)out<<',';
+        first=false;
+        out<<R"({"office":)"<<static_cast<int>(poll.office)
+           <<R"(,"method":)"<<static_cast<int>(poll.method)
+           <<R"(,"term":)"<<poll.term_months<<R"(,"date":)"<<json_string(day_label(poll.next_poll_day))
+           <<R"(,"seats":{)";
+        if(c.p4_nonparliament_results().contains(id))seats(c.p4_nonparliament_results().at(id).seats);
+        out<<"}}";
+    }
+    out<<R"(],"ministries":{)";
+    first=true;
+    for(const auto& p:phasec::portfolios) {
+        const auto v=c.ministry(tag,std::string(p.id));
+        if(!first)out<<',';
+        first=false;
+        const auto* history=c.career(v.holder);
+        const auto tenure=history&&history->days.contains(v.id)?history->days.at(v.id):0;
+        out<<json_string(v.id)<<R"(:{"law":)"<<json_string(v.law)
+           <<R"(,"tenure":)"<<tenure
+           <<R"(,"enabled":)"<<flag(v.enabled)<<R"(,"holder":)"<<json_string(v.holder)
+           <<R"(,"pending":)"<<json_string(v.pending)
+           <<R"(,"can_replace":)"<<flag(player&&v.can_replace)
+           <<R"(,"name":)"<<json_string(v.name.ministry)
+           <<R"(,"title":)"<<json_string(v.name.title)
+           <<R"(,"short_title":)"<<json_string(v.name.short_title)
+           <<R"(,"work":)"<<flag(v.has_work)<<R"(,"law_ok":)"<<flag(v.law_ok)
+           <<R"(,"researched":)"<<flag(v.researched)<<R"(,"study":)"<<json_string(v.study)
+           <<R"(,"parent":)"<<json_string(v.parent)<<R"(,"owner":)"<<json_string(v.owner)
+           <<R"(,"duties":)"<<json_string(v.duties)<<R"(,"organization":)"<<json_string(v.organization)
+           <<R"(,"can_organize":)"<<flag(player&&v.can_organize)
+           <<R"(,"traits":)"<<json_string(v.traits)<<R"(,"effects":)"<<json_string(v.effects)
+           <<R"(,"eligible":)"<<v.eligible<<R"(,"operation":)"<<v.operation_ppm
+           <<R"(,"served":)"<<v.served<<R"(,"capacity":)"<<v.capacity
+           <<R"(,"choices":[)";
+        bool comma=false;
+        for(const auto& person:v.choices) {
+            const auto& profile=c.p1_characters().at(person.person);
+            if(comma)out<<',';
+            comma=true;
+            out<<R"({"id":)"<<json_string(person.person)<<R"(,"party":)"<<json_string(person.party)
+               <<R"(,"group":)"<<json_string(person.group)<<R"(,"traits":)"<<json_string(person.traits)
+               <<R"(,"ideology":)"<<json_string(profile.ideology)
+               <<R"(,"popularity":)"<<profile.popularity_ppm
+               <<R"(,"aligned":)"<<person.alignment<<R"(,"allied":)"<<flag(person.allied)
+               <<R"(,"effects":)"<<json_string(person.effects)
+               <<R"(,"legitimacy_delta":)"<<person.legitimacy_delta<<'}';
+        }
+        out<<"]}";
+    }
+    out<<"}}";
+}
+
 std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
     const auto& world=game.world();
     const auto& engine=world.engine();
@@ -1996,6 +2197,11 @@ std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
        <<'-'<<std::setw(2)<<date.day<<"\""
        <<",\"commit\":"<<engine.commit_id();
     fiscal_status(out,fiscal,engine.commerce());
+    politics_status(out,world,tag);
+    if(economy_world(world)) {
+        economy_status(out,world);
+        return out.str();
+    }
     if(is_staples_world(world)) {
         staples_status(out,world);
         return out.str();
@@ -2177,6 +2383,11 @@ p0::Policies history_policies(const daily::World& world,const history_play::Scen
         result.registered_dividend_reserves.emplace(history_start::food_seller(id),reserve);
     for(const auto& [id,market]:works.job_markets)
         result.job_migration_markets.emplace(world.engine().base().province(id).region,market);
+    // Historic job-market starts observe local living conditions. Preserve
+    // an older checkpoint which predates the extension and has no samples.
+    result.adaptive_households=!works.job_markets.empty()&&
+        (world.engine().commit_id()==0||
+         !world.engine().base().core().core().living_conditions().empty());
     if(works.freight) {
         const auto& f=*works.freight;
         const auto& geo=world.engine().base();
@@ -2424,7 +2635,7 @@ void run_panel() {
                     const auto level=phasec::parse_wage_tax_level(arg);
                     if(!level)throw std::invalid_argument("unknown wage tax level");
                     const auto tag=session->tag;
-                    const auto proposer=core.government(tag).prime_minister;
+                    const auto proposer=core.executive_head(tag);
                     phasegh::World::Plan order;
                     order[9].push_back([tag,proposer,level=*level](phasegh::Stage& stage) {
                         stage.phase_c().set_executive_wage_tax_level(tag,proposer,level);
@@ -2439,7 +2650,7 @@ void run_panel() {
                     const auto level=phasec::parse_government_wage_level(arg);
                     if(!level||core.country_government_wage_level(tag)==*level)
                         throw std::invalid_argument("invalid or unchanged government wage level");
-                    const auto proposer=core.government(tag).prime_minister;
+                    const auto proposer=core.executive_head(tag);
                     phasegh::World::Plan order;
                     order[9].push_back([tag,proposer,level=*level](phasegh::Stage& stage) {
                         stage.phase_c().set_executive_government_wage_level(tag,proposer,level);
@@ -2455,7 +2666,7 @@ void run_panel() {
                     const auto goods=core.p1_consumption_tax_choices(tag);
                     if(!goods.contains(good)||(action=="add"?!goods.at(good).can_add:!goods.at(good).active))
                         throw std::invalid_argument("consumption tax is unavailable for the selected good");
-                    const auto proposer=core.government(tag).prime_minister;
+                    const auto proposer=core.executive_head(tag);
                     const auto today=session->game.world().day_index();
                     phasegh::World::Plan order;
                     order[9].push_back([tag,proposer,good,add=action=="add",today](phasegh::Stage& stage) {
@@ -2487,19 +2698,56 @@ void run_panel() {
                 const auto law=legislative_trial(choice);
                 const bool expansion=choice=="EXPANSION-A";
                 const bool staples=choice=="STAPLES-A";
-                const auto tag=law||expansion||staples?std::string_view("A"):budget?choice.substr(7):choice;
+                const bool industrial=choice=="ECONOMY-A";
+                const auto tag=industrial||law||expansion||staples?std::string_view("A"):budget?choice.substr(7):choice;
                 if((tag!="A"&&tag!="B"&&tag!=country)||(command=="new"&&!path.empty()))
-                    throw std::invalid_argument("select A, B, TUT, BUDGET-A, BUDGET-B, LAW-A, EDU-A, CAMPAIGN-A, SUPPLY-A, EXPANSION-A, STAPLES-A or STEEL-A");
+                    throw std::invalid_argument("select A, B, TUT, BUDGET-A, BUDGET-B, LAW-A, EDU-A, CAMPAIGN-A, SUPPLY-A, EXPANSION-A, STAPLES-A, ECONOMY-A or STEEL-A");
                 const auto resume=command=="load"?std::optional{checkpoint_path_utf8(path)}:std::nullopt;
                 const bool industry=tag==country;
-                auto next=staples?open_staples(resume):expansion?open_expansion(resume):law?open_law(resume,*law):industry?open_industry(resume):
+                auto next=industrial?open_economy(resume):staples?open_staples(resume):expansion?open_expansion(resume):law?open_law(resume,*law):industry?open_industry(resume):
                     open_trial(std::string(tag),resume,budget);
-                auto policy=staples?staples_policies():expansion?expansion_policies():law?law_policies(next,*law):industry?tutorial_policies(true):
+                auto policy=industrial?economy::policies():staples?staples_policies():expansion?expansion_policies():law?law_policies(next,*law):industry?tutorial_policies(true):
                     trial_policies(next,std::string(tag),budget);
                 auto replacement=std::make_unique<Session>(Session{std::string(tag),
                     p0::DailyGame(std::move(next),std::move(policy))});
                 last_status=panel_status(replacement->game,replacement->tag);
                 session=std::move(replacement);
+            } else if(command=="minister"||command=="confirm-cabinet"||command=="form-ministry"||command=="merge-ministry") {
+                if(!session)throw std::invalid_argument("start or load a trial first");
+                const auto tag=session->tag;
+                const auto& w=session->game.world();
+                const auto& core=w.engine().base().core().core();
+                if(!core.has_cabinet(tag)||(is_campaign_world(w)&&tag!="A"))
+                    throw std::invalid_argument("no editable cabinet for this country");
+                const auto today=w.day_index();
+                const auto actor=core.executive_head(tag);
+                phasegh::World::Plan order;
+                if(command=="form-ministry"||command=="merge-ministry") {
+                    order[9].push_back([tag,actor,today,office=std::string(arg),form=command=="form-ministry"]
+                                       (phasegh::Stage& s){
+                        s.phase_c().order_department(tag,actor,office,form,today);
+                    });
+                } else if(command=="minister") {
+                    const auto [name,id]=panel_token(arg);
+                    if(name.empty()||id.empty()||id.find(' ')!=std::string_view::npos)
+                        throw std::invalid_argument("minister requires office and candidate");
+                    order[9].push_back([tag,actor,today,office=std::string(name),person=std::string(id)]
+                                       (phasegh::Stage& s){
+                        s.phase_c().appoint_minister(tag,actor,office,person,today);
+                    });
+                } else {
+                    if(!arg.empty()||!core.can_confirm_cabinet(tag,today))
+                        throw std::invalid_argument("no recorded majority for caretaker cabinet");
+                    order[9].push_back([tag,actor,today](phasegh::Stage& s) {
+                        auto& c=s.phase_c();
+                        auto coalition=c.p1_coalition(tag);
+                        coalition.caretaker=false;
+                        c.schedule_p1_cabinet_daily(tag,c.state_head(tag),actor,std::move(coalition),
+                                                    today+1,"panel:recorded-majority");
+                    });
+                }
+                advance_panel_day(session->game,std::move(order));
+                last_status=panel_status(session->game,tag);
             } else if(command=="ore-pact"&&arg.empty()) {
                 if(!session||!is_ore_pact_campaign(session->game.world()))
                     throw std::invalid_argument("the ore pact is available only in the current shared campaign");
@@ -2515,6 +2763,8 @@ void run_panel() {
                 last_status=panel_status(session->game,session->tag);
             } else if(command=="step"||command=="tariff"||command=="income-tax"||command=="spending-cap"||command=="public-build"||command=="public-build-budget"||command=="save") {
                 if(!session)throw std::invalid_argument("start or load a trial first");
+                if(economy_world(session->game.world())&&command!="step"&&command!="save"&&command!="income-tax")
+                    throw std::invalid_argument("integrated economy supports income-tax, step and save");
                 if(is_staples_world(session->game.world())&&command!="step"&&command!="save")
                     throw std::invalid_argument("the staple household trial runs autonomously; use step or save");
                 if(is_expansion_world(session->game.world())&&command!="step"&&command!="save")
@@ -2550,7 +2800,7 @@ void run_panel() {
                     phasegh::World::Plan order;
                     order[9].push_back([ppm,party=std::string(party)](phasegh::Stage& stage) {
                         auto& c=stage.phase_c();
-                        c.propose_tax_law("A",c.government("A").prime_minister,{party},ppm);
+                        c.propose_tax_law("A",c.executive_head("A"),{party},ppm);
                     });
                     advance_panel_day(session->game,std::move(order));
                 } else if(command=="income-tax") {
@@ -2569,7 +2819,7 @@ void run_panel() {
                     phasegh::World::Plan order;
                     order[9].push_back([cap,party=std::string(party)](phasegh::Stage& stage) {
                         auto& c=stage.phase_c();
-                        c.propose_elected_civilian_spending_cap("A",c.government("A").prime_minister,
+                        c.propose_elected_civilian_spending_cap("A",c.executive_head("A"),
                                                                {party},cap);
                     });
                     advance_panel_day(session->game,std::move(order));
@@ -2584,7 +2834,7 @@ void run_panel() {
                     if(!offer)throw std::invalid_argument("this checkpoint has no public construction offer");
                     const auto& c=session->game.world().engine().base().core().core();
                     session->game.approve_public_construction_budget(session->tag,
-                        c.government(session->tag).prime_minister,offer->project.id,{std::string(arg)});
+                        c.executive_head(session->tag),offer->project.id,{std::string(arg)});
                 } else if(command=="public-build") {
                     if(is_campaign_world(session->game.world())&&session->tag!="A")
                         throw std::invalid_argument("the inspected peer is read-only");

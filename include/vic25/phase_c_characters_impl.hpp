@@ -5,7 +5,8 @@ namespace vic25::phasec {
 inline bool IntegratedWorld::p1_character_available(
         const std::string& person)const {
     const auto it=person_anchors_.find(person);
-    if(it==person_anchors_.end()||!people_.has_slice(it->second)||
+    if(retired_candidates_.contains(person)||
+       it==person_anchors_.end()||!people_.has_slice(it->second)||
        people_.slice(it->second).count<=0)return false;
     const auto& demo=people_.demographic(
         people_.slice(it->second).key.demographic);
@@ -22,7 +23,7 @@ inline void IntegratedWorld::p1_register_political_character(
     ensure(!person.person_id.empty()&&p1_character_available(person.person_id)&&
            !p1_characters_.contains(person.person_id)&&
            governments_.contains(person.country)&&
-           person.roles>0&&person.roles<=31&&
+           person.roles>0&&person.roles<=63&&
            person.popularity_ppm>=-1'000'000&&
            person.popularity_ppm<=1'000'000&&
            (person.interest_group.empty()||

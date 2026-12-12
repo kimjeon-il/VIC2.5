@@ -27,6 +27,7 @@ def run(exe):
     assert play_panel.PlayPanel._protocol_tag("A 공동 캠페인") == "CAMPAIGN-A"
     assert play_panel.PlayPanel._protocol_tag("A 민간 증설 시범판") == "EXPANSION-A"
     assert play_panel.PlayPanel._protocol_tag("A 공급망 복구 시범판") == "SUPPLY-A"
+    assert play_panel.PlayPanel._protocol_tag("A 산업·가계·재정") == "ECONOMY-A"
     assert play_panel.PlayPanel._protocol_tag("A 가계 소비 시범판") == "STAPLES-A"
     assert play_panel.PlayPanel._protocol_tag("A 철강·건설 시범판") == "STEEL-A"
     root = tk.Tk()
@@ -140,6 +141,7 @@ def run(exe):
             run_shared_ore_pact(root, panel, Path(directory) / "광석 협정 비준 대기.vic25")
             run_private_expansion(root, panel, Path(directory) / "민간 증설.vic25")
             run_supply_recovery(root, panel, Path(directory) / "공급망 복구.vic25")
+            run_industrial_economy(root, panel)
             run_household_staples(root, panel, Path(directory) / "가계 소비.vic25")
             run_steel_construction(root, panel, Path(directory) / "철강 조달.vic25")
     finally:
@@ -279,7 +281,8 @@ def run_elected_bill(root, panel, save, choice="A 입법 시범판"):
         assert values["local_staff"] > 0
         assert f"현지 운영 인력: {values['local_staff']}명" in panel.market.get()
         assert values["usable_slots"] > 0
-        assert values["school_primary"] > values["comparison_primary"] > 0
+        assert values["school_primary"] >= values["comparison_primary"] > 0
+        assert 0 < values["access_ppm"] < 125000 and values["comparison_access_ppm"] == 0
         assert values["staff_cash"] > opening["education"]["staff_cash"]
         assert f"운영 가능 정원: {values['usable_slots']}" in panel.market.get()
         assert f"학교 운영자 잔액: {values['operator_cash']}" in panel.market.get()
@@ -749,6 +752,67 @@ def run_supply_recovery(root, panel, save):
     assert after_cut["supply_recovery"]["road_in_transit_ore"] == 2
     assert after_cut["paid_duty"] == 10 and "누적 관세 징수: 10" in panel.market.get()
     assert after_cut["supply_recovery"]["iron_batches"] == blocked["supply_recovery"]["iron_batches"]
+
+
+def run_industrial_economy(root, panel):
+    panel.selector.current(panel.selector.cget("values").index("A 산업·가계·재정"))
+    panel.new_button.invoke()
+    wait(root, panel)
+    assert panel.current["scenario"] == "industrial-economy-v1", panel.notice.get()
+    assert "첫 주 집계 중" in panel.diplomacy.get()
+    assert panel.tax_button.winfo_ismapped() and not panel.tariff_button.winfo_ismapped()
+    panel.tax.set("15")
+    panel.tax_button.invoke()
+    wait(root, panel)
+    assert "2000-02-01" in panel.policy.get(), panel.notice.get()
+    assert "국채 원금 3650" in panel.budget.get()
+    assert "철강" in panel.market.get() and panel.tax_button.instate(["disabled"])
+    panel.week_button.invoke()
+    wait(root, panel)
+    assert panel.current["date"] == "2000-01-09"
+    assert "첫 주 집계 중" not in panel.diplomacy.get()
+    panel.month_button.invoke()
+    wait(root, panel)
+    assert panel.current["date"] == "2000-02-08" and panel.current["income_tax_ppm"] == 150000
+    assert "엔진" in panel.market.get() and "누적 수전" in panel.policy.get()
+    assert panel.current["economy"]["power"]["total_paid"] > 0
+    panel.politics_button.invoke()
+    root.update()
+    assert set(panel.cabinet_table.get_children()) == {"interior", "finance", "foreign", "defence"}
+    panel.department_filter.invoke()
+    root.update()
+    assert len(panel.cabinet_table.get_children()) == 10
+    panel.cabinet_table.selection_set("welfare")
+    root.update()
+    assert "사회보험" in panel.forecast.cget("text") and "내무부" in panel.forecast.cget("text")
+    assert panel.organize_button.instate(["!disabled"])
+    panel.organize_button.invoke()
+    wait(root, panel)
+    assert panel.current["politics"]["ministries"]["welfare"]["organization"] == "form"
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert "사회부장관" in panel.forecast.cget("text")
+    panel.organize_button.invoke()
+    wait(root, panel)
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert not panel.current["politics"]["ministries"]["welfare"]["enabled"]
+    panel.department_filter.invoke()
+    root.update()
+    assert not panel.cabinet_table.exists("welfare")
+    panel.cabinet_table.selection_set("finance")
+    root.update()
+    assert "국가원수 겸 행정수반" in panel.assembly.cget("text")
+    assert "재무부장관" in panel.forecast.cget("text") and "예상 정책" in panel.forecast.cget("text")
+    choice = panel.nominee.get()
+    assert choice and panel.nominate_button.instate(["!disabled"])
+    panel.nominate_button.invoke()
+    wait(root, panel)
+    assert panel.current["politics"]["ministries"]["finance"]["pending"] == choice
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert panel.current["politics"]["ministries"]["finance"]["holder"] == choice
+    panel.politics_window.destroy()
 
 
 def run_household_staples(root, panel, save):

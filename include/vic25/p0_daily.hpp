@@ -72,6 +72,8 @@ struct Staffing {
     People wanted{};
     Money monthly_wage{};
     bool require_payroll_wallet{}; // autonomous only; old explicit jobs unchanged
+    std::uint8_t minimum_crew_skill{};
+    People skilled_posts{};
 };
 struct Manufacturer {
     std::string recipe;
@@ -106,6 +108,7 @@ struct HouseholdBasketRule {
     std::string good, labor_class;
     Quantity units_per_person_per_month{};
     int priority{2};
+    bool flexible_heating{}; // explicit fuel-equivalent lots for this scenario
 };
 // Real owner repair decision, with a strict daily labor/material budget.
 // Autonomous credit principal repayment uses the canonical C bank ledger;
@@ -245,6 +248,9 @@ struct TreatyDecisionMandate {
     bool allow_trade_constraints{};
     bool allow_military_commitments{};
     bool allow_territorial_cession{};
+    // A scenario may assign a standing AI policy to the office. Named
+    // personal mandates retain the original strict incumbent check.
+    bool follow_executive{};
 };
 struct CouncilMemberRule {
     std::string country,prime_minister;
@@ -400,6 +406,7 @@ struct Policies {
     // company. Old scenarios remain unchanged without this native policy.
     std::map<std::string,Money> registered_dividend_reserves;
     std::map<std::string,std::string> job_migration_markets;
+    bool adaptive_households{false};
     void validate() const {
         for(const auto& [region,market]:job_migration_markets)
             if(region.empty()||market.empty())
@@ -497,6 +504,7 @@ struct Policies {
         for(const auto& rule:household_basket)
             if(rule.good.empty()||rule.units_per_person_per_month<0||
                rule.priority<0||rule.priority>5||
+               (rule.flexible_heating&&rule.good!="coal"&&rule.good!="wood")||
                !unique_needs.insert({rule.good,rule.labor_class}).second)
                 throw std::invalid_argument("P0_INVALID_HOUSEHOLD_BASKET");
         std::set<std::string> seen_firms,seen_projects,seen_countries;
@@ -592,7 +600,8 @@ struct Policies {
                !research_ids.insert(r.project).second)
                 throw std::invalid_argument("P0_INVALID_RESEARCH_POLICY");
         for(const auto& s:staffing)
-            if(s.employer.empty()||s.region.empty()||s.wanted<0||s.monthly_wage<0)
+            if(s.employer.empty()||s.region.empty()||s.wanted<0||s.monthly_wage<0||
+               s.skilled_posts<0||s.skilled_posts>s.wanted||s.minimum_crew_skill>100)
                 throw std::invalid_argument("P0_INVALID_STAFFING");
         std::set<std::string> maintained_sites;
         for(const auto& m:maintenance)
@@ -770,7 +779,7 @@ using HouseholdNeedKey=std::tuple<std::string,Id,std::string>;
 struct HouseholdNeedAmount {
     int priority{};
     Quantity quantity{};
-    Quantity flexible_food{},fabric_allowance{};
+    Quantity flexible_food{},fabric_allowance{},flexible_heat{};
 };
 inline const char* preferred_basic_food(const phasec::IntegratedWorld* markets,
                                        const std::string& region) {
@@ -803,7 +812,7 @@ household_daily_needs(
     Quantity food_per_day,Quantity clothing_per_month,
     const std::vector<HouseholdBasketRule>& basket,
     const std::set<std::pair<Id,std::string>>& explicit_goods={},
-    const phasec::IntegratedWorld* markets=nullptr) {
+    const phasec::IntegratedWorld* markets=nullptr,bool adaptive=false) {
     std::map<HouseholdNeedKey,HouseholdNeedAmount> needs;
     // Consolidate applicable slices of a household before daily integer
     // division. Partitioning a population must not reduce its fabric cap.
@@ -838,10 +847,25 @@ household_daily_needs(
                    }))continue;
             if(staple_food(rule.good))custom_food=true;
             if(staple_clothing(rule.good))custom_clothing=true;
-            add(rule.good,daily_increment(
-                times(pop.count,rule.units_per_person_per_month),day,days),
-                rule.priority);
+            const auto amount=daily_increment(
+                times(pop.count,rule.units_per_person_per_month),day,days);
+            if(rule.flexible_heating&&markets&&amount>0&&
+               !explicit_goods.contains({slice_id,"coal"})&&
+               !explicit_goods.contains({slice_id,"wood"})&&
+               markets->has_market(demo.region,"coal")&&markets->has_market(demo.region,"wood")) {
+                const std::string fuel=markets->household_purchase_unit_quote(demo.region,"wood")<
+                    markets->household_purchase_unit_quote(demo.region,"coal")?"wood":"coal";
+                add(fuel,amount,rule.priority);
+                auto& flexible=needs[{demo.region,pop.key.household,fuel}].flexible_heat;
+                flexible=phaseb::add_checked(flexible,amount);
+            } else add(rule.good,amount,rule.priority);
         }
+        if(adaptive&&markets&&markets->has_market(demo.region,"furniture")&&
+           std::none_of(basket.begin(),basket.end(),[&](const auto& rule) {
+               return rule.good=="furniture"&&
+                   (rule.labor_class.empty()||rule.labor_class==econ.labor_class);
+           }))
+            add("furniture",times(pop.count,markets->household_grade(pop.key.household)),3);
         if(!custom_food||!custom_clothing) {
             const auto [it,added]=staple_choices.try_emplace(demo.region);
             if(added)it->second={
@@ -996,18 +1020,29 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p,
     if(c.firm_bankrupt(p.employer))return;
     // Count actual employment contracts in this region, NOT effective workers:
     // a strike is lost production for a day, not a vacant permanent job.
-    People contracted=0;
+    People contracted=0,trained=0;
+    const auto qualified=[&](Id id) {
+        const auto& eco=c.people().economic(c.people().slice(id).key.economic);
+        return c.people().education(eco.education).occupational_skill>=p.minimum_crew_skill;
+    };
     for(const auto& [slice,job]:c.people().jobs()) {
         if(job.employer!=p.employer)continue;
         const auto& row=c.people().slice(slice);
-        if(c.people().demographic(row.key.demographic).region==p.region)
+        if(c.people().demographic(row.key.demographic).region==p.region) {
             contracted=phaseb::add_checked(contracted,job.count);
+            if(p.skilled_posts&&qualified(slice))trained=phaseb::add_checked(trained,job.count);
+        }
     }
     People need=p.wanted-contracted;
     if(need<=0)return;
-    // This is not population creation. Only an eligible, truly uncontracted
-    // regional slice can be hired; no cross-firm job overwrite.
+    // Fill skilled posts first without mutating a slice's education.
+    People specialists=std::min(need,std::max<People>(0,p.skilled_posts-trained));
+    const bool priority=specialists>0;
+    for(int pass=priority?0:1;pass<=1;++pass)
     for(const auto& [id,s]:c.people().slices()) {
+        if(pass==0&&specialists==0)break;
+        if(pass==0&&!qualified(id))continue;
+        if(pass==1&&specialists>0)return;
         if(need<=0)break;
         const auto& demo=c.people().demographic(s.key.demographic);
         if(demo.region!=p.region)continue;
@@ -1033,7 +1068,7 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p,
            (econ.profession!="worker"&&econ.profession!="unskilled_worker"))continue;
         if(!c.people().eligible_for(id,phaseb::JobRequirements{}))continue;
         const People existing=c.people().employed(id);
-        People n=std::min(s.count-existing,need);
+        People n=std::min(s.count-existing,pass==0?specialists:need);
         if(n<=0)continue;
         Money cost=0;
         if(payroll_room) {
@@ -1044,6 +1079,7 @@ inline void hire_available(phasec::IntegratedWorld& c,const Staffing& p,
         if(n>0) {
             c.hire(id,n,p.employer,p.monthly_wage);
             if(payroll_room)*payroll_room-=cost;
+            if(pass==0)specialists-=n;
             need-=n;
         }
     }
@@ -1203,12 +1239,9 @@ inline std::map<std::string,People> project_operating_factory_slots(
         const auto& f=c.facility(r.site);
         if(backed_sites.contains(r.site)||c.firm_bankrupt(f.owner)||
            f.capacity<=f.damaged||r.needs_retrofit||
-           r.requires_same_stage_nonstorable_energy||
            f.owner==c.sovereignty(f.region))continue;
-        if(!r.tech_id.empty()) {
-            const auto existing=domain.active_site_tech.find(r.site);
-            if(existing==domain.active_site_tech.end()||existing->second!=r.tech_id)continue;
-        }
+        if(!domain.operable(c,r,f.owner,f.region)||
+           domain.qualified_crews(c,r,f.owner)==0)continue;
         const auto& country=c.sovereignty(f.region);
         if((c.has_government(country)&&(!c.has_country_treasury(country)||
                                         f.owner==c.country_treasury(country)))||
@@ -1224,7 +1257,7 @@ inline std::map<std::string,People> project_operating_factory_slots(
             shortfall/output.per_unit+(shortfall%output.per_unit!=0?1:0));
         if(batches<=0)continue;
         const auto inputs=phased::recipe_input_totals(r);
-        Money unit_input_cost=0;
+        Money unit_input_cost=domain.power_cost(r,f.region);
         for(const auto& material:inputs) {
             auto& assigned=input_assigned[{f.owner,f.region,material.good}];
             const auto present=c.phase_d_material_available(f.owner,f.region,material.good)-assigned;
@@ -1280,16 +1313,13 @@ inline Quantity available_production(const phased::Stage& d,
     const auto& r=state.recipes.at(policy.recipe);
     const auto& f=c.facility(r.site);
     if(f.capacity<=f.damaged||r.outputs.empty()||
-       r.needs_retrofit||r.requires_same_stage_nonstorable_energy)
+       r.needs_retrofit)
         return 0;
-    if(!r.tech_id.empty()) {
-        auto used=state.active_site_tech.find(r.site);
-        if(used==state.active_site_tech.end()||used->second!=r.tech_id)return 0;
-    }
+    if(!state.operable(c,r,f.owner,f.region))return 0;
     const auto& primary=r.outputs.front();
     if(c.stock(f.owner,f.region,primary.good)>=policy.target_inventory)return 0;
     const auto inputs=phased::recipe_input_totals(r);
-    Money cost_per_batch=0;
+    Money cost_per_batch=state.power_cost(r,f.region);
     for(const auto& input:inputs) {
         const auto& iq=c.market(f.region,input.good);
         cost_per_batch=phaseb::add_checked(cost_per_batch,times(input.per_unit,iq.price));
@@ -1303,7 +1333,8 @@ inline Quantity available_production(const phased::Stage& d,
     batches=std::min(batches,(allowed-used)/r.capacity_per_batch);
     People labor=c.phase_d_workforce(f.owner)-c.phase_d_shared_labor_used(f.owner);
     if(labor<=0)return 0;
-    batches=std::min(batches,labor/r.workers_per_batch);
+    batches=std::min({batches,labor/r.workers_per_batch,
+        state.qualified_crews(c,r,f.owner,c.phase_d_shared_labor_used(f.owner))});
     for(const auto& input:inputs)
         batches=std::min(batches,c.phase_d_material_available(f.owner,f.region,input.good)/input.per_unit);
     if(policy.wage_per_worker_per_day>0)
@@ -1469,7 +1500,8 @@ class DailyGame {
             const phasec::IntegratedWorld& c,const PublicBudgetProgram& program) {
         return c.has_country_treasury(program.country)&&
                c.has_actor(program.recipient)&&
-               c.country_treasury(program.country)!=program.recipient;
+               c.country_treasury(program.country)!=program.recipient&&
+               c.active_service_provider(program.country,program.recipient);
     }
 public:
     DailyGame(daily::World world,Policies policies)
@@ -1515,7 +1547,7 @@ public:
             if(!offer.elected_appropriation||!c.has_country_treasury(country)||
                c.country_treasury(country)!=offer.project.client||
                c.sovereignty(offer.project.region)!=country||proposer.empty()||
-               c.government(country).prime_minister!=proposer||
+               c.executive_head(country)!=proposer||
                c.country_tax_uses_direct_executive(country)||
                c.p1_constitution(country).legislature!=phasec::P1LegislatureKind::unicameral||
                c.command_processed(public_build_key(offer.project.id)))
@@ -1559,6 +1591,7 @@ public:
         // of operating firms. Derive conservative supply plans from the live
         // C/D ledger for sites that have no explicitly managed policy.
         Policies decisions=policies_;
+        if(decisions.adaptive_households)decisions.observe_household_need_settlements=true;
         const auto& game_c=world_.engine().base().core().core();
         const auto& industry=world_.engine().base().core().state();
         std::set<std::string> payroll_needs_explicit_placement;
@@ -1582,7 +1615,7 @@ public:
             game_c.people(),date.day,dim,
             decisions.daily_food_units_per_person,
             decisions.monthly_clothing_units_per_person,
-            decisions.household_basket,explicit_demand,&game_c);
+            decisions.household_basket,explicit_demand,&game_c,decisions.adaptive_households);
         std::map<std::pair<std::string,std::string>,Quantity> regional_need;
         const auto add_regional_need=[&](const auto& region,const auto& good,Quantity n) {
             if(n<=0)return;
@@ -1597,9 +1630,10 @@ public:
         for(const auto& [key,need]:household_forecast) {
             const auto& [region,household,good]=key;
             (void)household;
-            const auto alt=other_basic_food(good);
+            const auto alt=need.flexible_heat?(good=="coal"?"wood":"coal"):other_basic_food(good);
+            const auto flexible=need.flexible_food+need.flexible_heat;
             Quantity redirected=0;
-            if(need.flexible_food>0&&game_c.has_market(region,good)&&
+            if(flexible>0&&game_c.has_market(region,good)&&
                                     game_c.has_market(region,alt)) {
                 if(!food_sellers)food_sellers=game_c.market_seller_index();
                 const auto spare=[&](const std::string& product) -> Quantity& {
@@ -1611,10 +1645,10 @@ public:
                 };
                 auto& primary=spare(good);
                 auto& secondary=spare(alt);
-                primary-=std::min(primary,need.quantity-need.flexible_food);
-                const auto supplied=std::min(primary,need.flexible_food);
+                primary-=std::min(primary,need.quantity-flexible);
+                const auto supplied=std::min(primary,flexible);
                 primary-=supplied;
-                redirected=std::min(secondary,need.flexible_food-supplied);
+                redirected=std::min(secondary,flexible-supplied);
                 secondary-=redirected;
                 add_regional_need(region,alt,redirected);
             }
@@ -1650,6 +1684,8 @@ public:
             for(const auto& id:options) {
                 const auto& recipe=industry.recipes.at(id);
                 if(recipe.outputs.empty() ||
+                   !industry.operable(game_c,recipe,facility.owner,facility.region)||
+                   !industry.crew_available(game_c,recipe,facility.owner,facility.region)||
                    !game_c.has_market(facility.region,recipe.outputs.front().good))
                     continue;
                 if(!decisions.allow_autonomous_recipe_comparison ||
@@ -1659,7 +1695,8 @@ public:
                 }
                 const auto quote=enterprise_ai::evaluate(
                     game_c,industry,world_.engine().base().spatial(),
-                    world_.engine().commerce(),recipe,date.day,dim);
+                    world_.engine().commerce(),recipe,date.day,dim,nullptr,std::nullopt,false,
+                    decisions.allow_endogenous_input_procurement);
                 if(quote.valid && (quote.margin_per_batch>best_margin ||
                    (quote.margin_per_batch==best_margin &&
                     (chosen.empty()||id<chosen)))) {
@@ -1677,6 +1714,44 @@ public:
             if(decisions.gate_local_input_procurement_by_production)
                 same_day_procurement_targets.emplace(*recipe,target);
         }
+        phasegh::World::Plan plan;
+        // Compare only named, physically supplied methods at operating sites.
+        // A proposal at stage 9 cannot unlock output until next month's opening.
+        if(decisions.allow_autonomous_recipe_comparison&&date.day==1)
+            for(const auto& [site,options]:site_recipes) {
+                if(explicitly_managed_sites.contains(site)||
+                   payroll_needs_explicit_placement.contains(game_c.facility(site).owner)||
+                   std::none_of(options.begin(),options.end(),[&](const auto& id){
+                       return phased::production_method(industry.recipes.at(id))!=nullptr;
+                   }))continue;
+                plan[9].push_back([site,options,date,dim,
+                         procure=decisions.allow_endogenous_input_procurement](phasegh::Stage& gh) {
+                    const auto& c=gh.phase_c();
+                    const auto& ds=gh.phase_d().state();
+                    const auto& f=c.facility(site);
+                    if(f.capacity<=f.damaged||c.firm_bankrupt(f.owner)||
+                       c.outstanding_worker_wages(f.owner)>0)return;
+                    for(const auto& [month,queue]:ds.pending_adoptions) {
+                        (void)month;
+                        for(const auto& row:queue)if(row.site==site)return;
+                    }
+                    Money installed=0,best=0;
+                    std::string next;
+                    for(const auto& id:options) {
+                        const auto& r=ds.recipes.at(id);
+                        const auto q=enterprise_ai::evaluate(c,ds,gh.geography().spatial(),
+                            gh.commerce(),r,date.day,dim,nullptr,std::nullopt,true,procure);
+                        if(!q.valid)continue;
+                        if(ds.operable(c,r,f.owner,f.region))
+                            installed=std::max(installed,q.margin_per_batch);
+                        else if(!r.tech_id.empty()&&q.margin_per_batch>best) {
+                            best=q.margin_per_batch;
+                            next=r.tech_id;
+                        }
+                    }
+                    if(best>installed)gh.phase_d().propose_adoption(site,next);
+                });
+            }
         // Production selection (including explicit overrides) also owns
         // hiring and replenishment. An installed alternative is not a plan.
         std::set<std::string> planned_operating_recipes;
@@ -1717,15 +1792,16 @@ public:
             // path; enabling recipe comparison never overrides staffing.
             std::map<std::tuple<std::string,std::string,std::string>,People> site_jobs;
             std::map<std::pair<std::string,std::string>,Money> regional_wages;
+            std::map<std::pair<std::string,std::string>,std::pair<int,People>> crew_requirements;
             for(const auto& recipe_id:planned_operating_recipes) {
                 const auto& recipe=industry.recipes.at(recipe_id);
                 if(!game_c.facilities().contains(recipe.site)||
                    recipe.outputs.empty()||recipe.workers_per_batch<=0||
                    recipe.capacity_per_batch<=0||
-                   recipe.needs_retrofit||
-                   recipe.requires_same_stage_nonstorable_energy)continue;
+                   recipe.needs_retrofit)continue;
                 const auto& facility=game_c.facility(recipe.site);
                 if(game_c.firm_bankrupt(facility.owner)||
+                   !industry.operable(game_c,recipe,facility.owner,facility.region)||
                    payroll_needs_explicit_placement.contains(facility.owner)||
                    facility.capacity<=facility.damaged)continue;
                 const auto& output=recipe.outputs.front();
@@ -1743,15 +1819,12 @@ public:
                         decisions.daily_food_units_per_person,dim):
                     wage_it->second;
                 const auto& country=game_c.sovereignty(facility.region);
-                wage=std::max<Money>(wage,game_c.p2_rule(
-                    country,country,
-                    phasec::P2ClauseKind::minimum_monthly_contract_wage)
-                    .value_or(0));
+                wage=std::max<Money>(wage,game_c.statutory_wage_floor(country));
                 if(wage<=0)continue;
                 regional_wages[key]=wage;
-                Money input_cost=0;
+                Money input_cost=industry.power_cost(recipe,facility.region);
                 bool priced=true;
-                for(const auto& input:recipe.inputs) {
+                for(const auto& input:phased::recipe_input_totals(recipe)) {
                     if(!game_c.has_market(facility.region,input.good)) {
                         priced=false;break;
                     }
@@ -1772,6 +1845,11 @@ public:
                 const People desired=times(batches,recipe.workers_per_batch);
                 const auto site_key=std::make_tuple(
                     facility.owner,facility.region,recipe.site);
+                if(const auto* m=phased::production_method(recipe);m&&m->skill) {
+                    auto& [skill,posts]=crew_requirements[key];
+                    skill=std::max(skill,m->skill);
+                    posts=phaseb::add_checked(posts,batches);
+                }
                 site_jobs[site_key]=std::max(site_jobs[site_key],desired);
             }
             // Resource sites use the same funded regional staffing path
@@ -1794,7 +1872,7 @@ public:
                         regional_need[{src.region,src.good}]));
                 const Quantity stock=game_c.stock(src.owner,src.region,src.good);
                 if(stock>=target)continue;
-                const Quantity flow=proportional(src.monthly_capacity,date.day,dim)-
+                const Quantity flow=proportional(industry.resource_flow_limit(game_c,src),date.day,dim)-
                                     src.produced_this_month;
                 const Quantity equipment=proportional(f.capacity-f.damaged,date.day,dim)-
                     used_site_capacity(industry,src.site,game_c.month());
@@ -1817,8 +1895,7 @@ public:
                    src.owner==(governed?game_c.country_treasury(country):country))
                     continue;
                 const Money wage=std::max<Money>(observed->second,
-                    game_c.p2_rule(country,country,
-                        phasec::P2ClauseKind::minimum_monthly_contract_wage).value_or(0));
+                    game_c.statutory_wage_floor(country));
                 const Money wage_day=daily_increment(wage,date.day,dim);
                 if(wage_day<=0)continue;
                 // Match Stage4's highest contracted daily cost without
@@ -1879,7 +1956,9 @@ public:
                 if(target>0) {
                     if(!scenario_payroll.contains(owner))
                         funded_staffing.emplace(owner,region);
-                    decisions.staffing.push_back(Staffing{owner,region,target,wage,true});
+                    const auto [skill,posts]=crew_requirements[key];
+                    decisions.staffing.push_back(Staffing{owner,region,target,wage,true,
+                        static_cast<std::uint8_t>(skill),std::min(target,posts)});
                 }
             }
         }
@@ -1889,7 +1968,9 @@ public:
                std::any_of(decisions.researches.begin(),decisions.researches.end(),
                     [&](const ResearchPolicy& p){return p.project==id;}))
                 continue;
-            decisions.researches.push_back(ResearchPolicy{id,1});
+            const bool society=std::any_of(phasec::departments.begin(),phasec::departments.end(),
+                [&](const auto& d){return !d.technology.empty()&&d.technology==research.tech_id;});
+            decisions.researches.push_back(ResearchPolicy{id,1,society?"society":""});
         }
         // A committed public order cannot fall back to either private path
         // when its sanctioned scenario offer is absent or no longer matches.
@@ -2004,7 +2085,6 @@ public:
                 break;
             }
         }
-        phasegh::World::Plan plan;
         struct NationalBudgetDay {
             // Preserve auction allocation order for shared investors and
             // sorted country order for public service payout.
@@ -2014,6 +2094,31 @@ public:
                 order.push_back(envelope.country);
                 by_country.emplace(order.back(),std::move(envelope));
             }
+        };
+        // Bond subscriptions run before wage holds. Protect today's real
+        // contracts and outstanding payables using one read-only payroll view.
+        const auto payroll_due=std::make_shared<std::map<std::string,Money>>();
+        if(!decisions.sovereign_financing.empty()||!decisions.national_budget_envelopes.empty()||
+           decisions.auto_national_budgets_from_actual_services)
+            plan[1].push_back([payroll_due,date,dim,scenario_payroll](phasegh::Stage& gh) {
+                const auto& c=gh.phase_c();
+                for(const auto& [id,claim]:c.wage_arrears()) {
+                    (void)id;
+                    auto& due=(*payroll_due)[claim.employer];
+                    due=phaseb::add_checked(due,claim.outstanding);
+                }
+                for(const auto& [id,job]:c.people().jobs()) {
+                    if(job.count<=0||job.wage_per_month<=0||
+                       scenario_payroll.contains(job.employer)||c.firm_bankrupt(job.employer))continue;
+                    auto& due=(*payroll_due)[job.employer];
+                    due=phaseb::add_checked(due,daily_increment(c.live_contract_monthly_payroll(id),date.day,dim));
+                }
+            });
+        const auto free_for_bonds=[payroll_due](const auto& c,const std::string& buyer) {
+            const auto it=payroll_due->find(buyer);
+            const auto owed=it==payroll_due->end()?0:it->second;
+            const auto cash=c.phase_d_cash_available(buyer);
+            return cash>owed?cash-owed:Money{0};
         };
         auto national_day=std::make_shared<NationalBudgetDay>();
         for(const auto& budget:decisions.national_budget_envelopes)
@@ -2027,7 +2132,7 @@ public:
                                           national_day->order.end());
             for(const auto& b:decisions.sovereign_financing)
                 managed.insert(b.country);
-            plan[1].push_back([national_day,managed=std::move(managed),
+            plan[1].push_back([national_day,payroll_due,managed=std::move(managed),
                                programs=decisions.public_budget,date,dim,
                                today=world_.day_index()]
                               (phasegh::Stage& gh) {
@@ -2058,12 +2163,14 @@ public:
                            valid_public_budget_recipient(c,public_program))
                             real_need=phaseb::add_checked(real_need,
                                 public_program.daily_spending_limit);
+                    // Pensions draw only from the remaining Stage5 budget.
+                    // They must never create a new borrowing requirement.
                     // Opening contractual principal is a funding requirement,
                     // not new gross borrowing headroom (C-E4-4 / E4-5).
-                    const auto debt_service=phaseb::add_checked(
-                        fiscal.unpaid_coupons,
-                        c.matured_sovereign_bond_principal(country,today));
-                    if(real_need<=0&&debt_service<=0)continue;
+                    auto committed=c.sovereign_service_due(country,today);
+                    if(const auto it=payroll_due->find(fiscal.treasury);it!=payroll_due->end())
+                        committed=phaseb::add_checked(committed,it->second);
+                    if(real_need<=0&&committed<=0)continue;
                     // Preserve the zero envelope for otherwise payable
                     // programs; absence would bypass the shared Stage5 cap.
                     if(const auto cap=c.civilian_spending_cap(country))
@@ -2077,12 +2184,12 @@ public:
                     const Money unsecured_ceiling=std::max<Money>(
                         1,observed_receipts);
                     const Money daily_financing_need=phaseb::add_checked(
-                        real_need,debt_service);
+                        real_need,committed);
                     NationalBudgetEnvelope envelope;
                     envelope.country=country;
                     envelope.reserve_cash=0;
                     envelope.maximum_daily_spending=real_need;
-                    envelope.target_cash=debt_service;
+                    envelope.target_cash=committed;
                     envelope.maximum_daily_new_bonds=
                         std::max<Money>(1,daily_financing_need);
                     envelope.maximum_total_bond_principal=
@@ -2101,7 +2208,7 @@ public:
         // A solvent private buyer must really fund each bond. Mere
         // government demand for funds never creates an investor deposit.
         for(const auto& financing:decisions.sovereign_financing)
-            plan[1].push_back([financing,today=world_.day_index()](phasegh::Stage& gh) {
+            plan[1].push_back([financing,free_for_bonds,today=world_.day_index()](phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 if(!c.has_country_treasury(financing.country)||
                    !c.has_actor(financing.investor))return;
@@ -2110,7 +2217,7 @@ public:
                 const Money live=c.sovereign_bond_principal(financing.country);
                 if(live>=financing.max_total_bond_principal)return;
                 const Money investor_free=std::max<Money>(0,
-                    c.phase_d_cash_available(financing.investor)-
+                    free_for_bonds(c,financing.investor)-
                     financing.investor_reserve);
                 const Money face=std::min({
                     financing.target_treasury_liquidity-fiscal.cash,
@@ -2120,7 +2227,7 @@ public:
                 if(face<=0)return;
                 const auto id="P0:SOVEREIGN:"+financing.country+":"+
                               std::to_string(today);
-                const auto& prime=c.government(financing.country).prime_minister;
+                const auto& prime=c.executive_head(financing.country);
                 c.issue_sovereign_bond(id,financing.country,prime,
                     financing.investor,face,financing.annual_coupon_ppm,
                     today,phaseb::add_checked(today,financing.maturity_days));
@@ -2130,7 +2237,7 @@ public:
         // bids are sorted by required coupon and capped by actual cash.
         if(has_budget_plan)
             plan[1].push_back(
-                [national_day,orders=decisions.bond_buyer_orders,
+                [national_day,free_for_bonds,orders=decisions.bond_buyer_orders,
                  today=world_.day_index()](phasegh::Stage& gh) {
                     auto& c=gh.phase_c();
                     const auto finance=[&](const NationalBudgetEnvelope& national) {
@@ -2138,11 +2245,12 @@ public:
                         const auto fiscal=c.country_fiscal(national.country);
                         const Money desired=phaseb::add_checked(
                             national.target_cash,national.maximum_daily_spending);
-                        if(fiscal.cash>=desired||
+                        const Money available=std::max<Money>(0,c.phase_d_cash_available(fiscal.treasury));
+                        if(available>=desired||
                            fiscal.bond_principal>=
                              national.maximum_total_bond_principal)return;
                         Money want=std::min({
-                            desired-fiscal.cash,
+                            desired-available,
                             national.maximum_daily_new_bonds,
                             national.maximum_total_bond_principal-
                                 fiscal.bond_principal});
@@ -2167,7 +2275,7 @@ public:
                                             return bid.buyer==owner;
                                         }))continue;
                                 const Money free=std::max<Money>(0,
-                                    c.phase_d_cash_available(owner));
+                                    free_for_bonds(c,owner));
                                 if(free<=1)continue;
                                 const Money reserve=free-free/4;
                                 if(free-reserve<=0)continue;
@@ -2190,8 +2298,7 @@ public:
                                 national.minimum_coupon_ppm,
                                 bid.minimum_coupon_ppm);
                             if(coupon>national.maximum_coupon_ppm)continue;
-                            const Money liquidity=c.phase_d_cash_available(
-                                bid.buyer);
+                            const Money liquidity=free_for_bonds(c,bid.buyer);
                             if(liquidity<=bid.cash_reserve)continue;
                             const Money purchase=std::min({
                                 want,bid.max_daily_subscription,
@@ -2200,7 +2307,7 @@ public:
                             const auto id="P0:AUCTION:"+national.country+":"+
                                 std::to_string(today)+":"+bid.buyer;
                             const auto& prime=
-                                c.government(national.country).prime_minister;
+                                c.executive_head(national.country);
                             c.issue_sovereign_bond(id,national.country,prime,
                                                   bid.buyer,purchase,coupon,today,
                                 phaseb::add_checked(today,national.maturity_days));
@@ -2213,6 +2320,32 @@ public:
         auto salary_shortfall=std::make_shared<std::set<std::string>>();
         auto new_wage_reservations=std::make_shared<
             std::vector<std::tuple<std::string,std::string,Money>>>();
+        // Resolve sector from commissioned sites in the worker's region.
+        // Mixed and unclassified employers get only the ordinary country rate.
+        using SectorIndex=std::map<std::pair<std::string,std::string>,std::string>;
+        auto sectors=std::make_shared<SectorIndex>();
+        for(const auto& [site,f]:game_c.facilities()) {
+            const auto it=industry.site_archetypes.find(site);
+            const auto* type=it==industry.site_archetypes.end()?nullptr:building::find(it->second);
+            std::string group;
+            if(type) {
+                if(type->industry=="MANU")group="manufacturing";
+                else if(type->throughput_modifier=="building_group_bg_plantations_throughput_add")
+                    group="plantations";
+                else if(type->throughput_modifier=="building_group_bg_agriculture_throughput_add")
+                    group="agriculture";
+                else if(type->throughput_modifier=="building_group_bg_ranching_throughput_add")
+                    group="ranching";
+            }
+            auto [position,first]=sectors->try_emplace({f.owner,f.region},group);
+            if(!first&&position->second!=group)position->second.clear();
+        }
+        const auto sector_for=[sectors](const auto& c,Id id,const std::string& owner)->std::string_view {
+            if(!c.people().has_slice(id))return {};
+            const auto& region=c.people().demographic(c.people().slice(id).key.demographic).region;
+            const auto it=sectors->find({owner,region});
+            return it==sectors->end()?std::string_view{}:std::string_view(it->second);
+        };
         std::set<Id> preplanned_payroll_slices;
         // A real Employment contract can pay a real household wallet each
         // calendar day. The C bank/tax ledger remains the sole authority.
@@ -2259,20 +2392,20 @@ public:
                     *reserved=payable;
                 });
             plan[5].push_back(
-                [slice_id,employer,purpose,date,dim,reserved,
+                [slice_id,employer,purpose,date,dim,reserved,sector_for,
                  today=world_.day_index()](phasegh::Stage& gh) {
                     auto& c=gh.phase_c();
                     if(*reserved>0)
                         c.phase_d_release_cash(employer,purpose,*reserved);
                     c.phase_time_accrue_live_contract_wage(
-                        slice_id,employer,purpose,date.day,dim,today);
+                        slice_id,employer,purpose,date.day,dim,today,sector_for(c,slice_id,employer));
                 });
         }
         // Jobs accepted at Stage2 did not exist when the Stage1 wage plan
         // was assembled. Accrue their first day's real salary at Stage5
         // rather than silently giving newly recruited workers an unpaid day.
         // Those claims join the same C arrears and tax settlement below.
-        plan[5].push_back([preplanned_payroll_slices,scenario_payroll,
+        plan[5].push_back([preplanned_payroll_slices,scenario_payroll,sector_for,
                            date,dim,today=world_.day_index()](phasegh::Stage& gh) {
             auto& c=gh.phase_c();
             for(const auto& [slice_id,job]:c.people().jobs()) {
@@ -2283,7 +2416,7 @@ public:
                 const auto claim="P0:CONTRACT-WAGE:"+
                     std::to_string(today)+":"+std::to_string(slice_id);
                 c.phase_time_accrue_live_contract_wage(
-                    slice_id,job.employer,claim,date.day,dim,today);
+                    slice_id,job.employer,claim,date.day,dim,today,sector_for(c,slice_id,job.employer));
             }
         });
         // Earned wages are accrued by the preceding Stage5 employer
@@ -2371,7 +2504,7 @@ public:
                             static_cast<int>(legal_ceiling),
                             fiscal.income_tax_ppm+step});
                         if(next>fiscal.income_tax_ppm&&next>=legal_floor)
-                            c.propose_tax_law(country,gov.prime_minister,
+                            c.propose_tax_law(country,c.executive_head(country),
                                                {majority},next);
                     }
                 });
@@ -2403,7 +2536,7 @@ public:
                     auto it=gh.diplomacy().tariffs.find(key);
                     if(it==gh.diplomacy().tariffs.end()||it->second.ppm==0)
                         continue;
-                    const auto& prime=c.government(country).prime_minister;
+                    const auto& prime=c.executive_head(country);
                     if(!gh.automatic_tariff_authorized(country,prime))continue;
                     gh.adopt_tariff_daily(
                         "P0:auto-food-import-relief:"+country+":"+
@@ -2695,7 +2828,7 @@ public:
                 const Quantity used=used_site_capacity(domain,r.site,c.month());
                 if(day_budget<=used ||
                    day_budget-used<r.capacity_per_batch)return;
-                Money purchasing=0;
+                Money purchasing=domain.power_cost(r,f.region);
                 for(const auto& input:phased::recipe_input_totals(r)) {
                     const Quantity gap=local_material_shortfall(
                         c,f.owner,f.region,input.good,input.per_unit);
@@ -2813,6 +2946,8 @@ public:
         // Actual office funding, current tax rules and commitments stay live.
         auto wage_population=std::make_shared<
             std::optional<phasec::IntegratedWorld::P1PopulationTotals>>();
+        auto dispatch=std::make_shared<phased::Stage::PowerBook>();
+        std::map<std::string,Manufacturer> electric;
         for(const auto& firm:decisions.manufacturers) {
             auto workers=std::make_shared<People>(0);
             Money migration_wage=0;
@@ -2822,7 +2957,22 @@ public:
                    it!=migration_recruitment.end())
                     migration_wage=it->second;
             }
-            plan[4].push_back([firm,date,dim,workers,today=world_.day_index(),
+            if(industry.recipes.at(firm.recipe).requires_same_stage_nonstorable_energy) {
+                if(!electric.emplace(firm.recipe,firm).second)
+                    throw std::invalid_argument("duplicate electrical order");
+                plan[4].push_back([dispatch,firm,workers,operating_migration_factories,
+                                   migration_wage](phasegh::Stage& gh) {
+                    const auto& r=gh.phase_d().state().recipes.at(firm.recipe);
+                    const auto& f=gh.phase_c().facility(r.site);
+                    if(!dispatch->contains(f.region))return;
+                    for(const auto& draw:dispatch->at(f.region).draws)
+                        if(draw.recipe==firm.recipe&&draw.batches) {
+                            *workers=times(draw.batches,r.workers_per_batch);
+                            if(migration_wage>0)
+                                operating_migration_factories->push_back({firm,migration_wage});
+                        }
+                });
+            } else plan[4].push_back([firm,date,dim,workers,today=world_.day_index(),
                                salary_shortfall,operating_migration_factories,migration_wage](phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 const auto& recipe=gh.phase_d().state().recipes.at(firm.recipe);
@@ -2875,11 +3025,12 @@ public:
                         src.workers_per_unit,0,highest_monthly_contract_wage(c,src.owner),dim);
                 if(!margin||c.stock(src.owner,src.region,src.good)>=policy.target_inventory)
                     return;
-                if(src.monthly_capacity<src.produced_this_month||
+                const auto flow=ds.resource_flow_limit(c,src);
+                if(flow<src.produced_this_month||
                    facility.capacity<=facility.damaged) return;
                 const Quantity target=policy.target_inventory-
                                       c.stock(src.owner,src.region,src.good);
-                Quantity available=proportional(src.monthly_capacity,date.day,dim);
+                Quantity available=proportional(flow,date.day,dim);
                 if(src.produced_this_month>=available)return;
                 available=std::min(available-src.produced_this_month,target);
                 if(src.renewable)available=std::min(available,src.standing_biomass);
@@ -2918,17 +3069,19 @@ public:
                                   gh.phase_c().sovereignty(src.region),{},wage_population.get());
                 });
         }
+        auto budget_spent_today=std::make_shared<std::map<std::string,Money>>();
         // Funded, self-scheduling research is an actual D work order:
         // stage1 cash reservation, stage4 lab work/materials, stage5 pay,
         // stage9 verified result. Every lab shares cumulative DAY capacity
         // with manufacturing and geological extraction.
         for(const auto& research:decisions.researches) {
-            struct DailyResearchWork { Quantity planned{},actual{}; };
+            struct DailyResearchWork { Quantity planned{},actual{}; std::string treasury_country; };
             auto work=std::make_shared<DailyResearchWork>();
-            plan[1].push_back([research,date,dim,work,today=world_.day_index()](phasegh::Stage& gh) {
+            plan[1].push_back([research,date,dim,work,national_day,budget_spent_today,
+                               public_build_floor,today=world_.day_index()](phasegh::Stage& gh) {
                 const auto& ds=gh.phase_d().state();
                 const auto& p=ds.researches.at(research.project);
-                if(p.reviewed||p.verified_work>=p.required_evidence)return;
+                if(p.reviewed||p.verified_work>=p.required_evidence||!ds.prerequisites_met(p))return;
                 auto& c=gh.phase_c();
                 const auto& lab=c.facility(p.lab_site);
                 if(lab.capacity<=lab.damaged)return;
@@ -2942,10 +3095,28 @@ public:
                 if(labor<=0)return;
                 const Quantity material=c.phase_d_material_available(
                                     p.holder,p.region,p.material_good);
-                const Money funds=c.phase_d_cash_available(p.sponsor);
+                Money funds=c.phase_d_cash_available(p.sponsor);
+                const auto country=c.sovereignty(p.region);
+                if(c.has_cabinet(country)&&c.has_country_treasury(country)&&
+                   c.country_treasury(country)==p.sponsor) {
+                    // Public commissions compete for existing headroom.
+                    // They cannot create extra borrowing or outrank debt.
+                    work->treasury_country=country;
+                    const auto spent=(*budget_spent_today)[country];
+                    auto floor=public_build_floor(gh,p.sponsor);
+                    if(auto it=national_day->by_country.find(country);it!=national_day->by_country.end())
+                        floor=std::max(floor,it->second.reserve_cash);
+                    if(funds<=floor)return;
+                    funds-=floor;
+                    const auto due=c.sovereign_service_due(country,today);
+                    if(funds<=due)return;
+                    funds-=due;
+                    if(auto it=national_day->by_country.find(country);it!=national_day->by_country.end())
+                        funds=std::min(funds,it->second.maximum_daily_spending-spent);
+                    if(const auto cap=c.civilian_spending_cap(country))funds=std::min(funds,*cap-spent);
+                }
                 if(funds<=0)return;
                 Quantity budget=research.maximum_daily_work;
-                const auto country=c.sovereignty(p.region);
                 if(c.has_government(country)) {
                     // Terakoya is a genuine national education choice that
                     // affects original lab work, including unclassified labs.
@@ -3005,6 +3176,10 @@ public:
                     static_cast<Quantity>(funds/p.cash_cost_per_work)});
                 if(n<=0)return;
                 gh.phase_d().plan_research(research.project,n);
+                if(!work->treasury_country.empty()) {
+                    auto& reserved=(*budget_spent_today)[work->treasury_country];
+                    reserved=phaseb::add_checked(reserved,times(n,p.cash_cost_per_work));
+                }
                 work->planned=n;
             });
             plan[4].push_back([research,date,dim,work](phasegh::Stage& gh){
@@ -3033,16 +3208,20 @@ public:
                 if(work->actual>0)
                     d.perform_research_daily(research.project,work->actual,date.day,dim);
             });
-            plan[5].push_back([research,work](phasegh::Stage& gh){
+            plan[5].push_back([research,work,budget_spent_today](phasegh::Stage& gh){
                 auto& d=gh.phase_d();
                 if(work->planned>work->actual)
                     d.cancel_unperformed_daily_research(research.project,
                                                        work->planned-work->actual);
+                if(work->planned>work->actual&&!work->treasury_country.empty()) {
+                    const auto cost=d.state().researches.at(research.project).cash_cost_per_work;
+                    (*budget_spent_today)[work->treasury_country]-=times(work->planned-work->actual,cost);
+                }
                 if(work->actual>0)d.pay_research(research.project,work->actual);
             });
             plan[9].push_back([research](phasegh::Stage& gh){
                 const auto& p=gh.phase_d().state().researches.at(research.project);
-                if(!p.reviewed&&p.verified_work>=p.required_evidence&&
+                if(!p.reviewed&&gh.phase_d().state().prerequisites_met(p)&&p.verified_work>=p.required_evidence&&
                    p.paid_work>=p.required_evidence)
                     gh.phase_d().review_research(research.project);
             });
@@ -3176,11 +3355,11 @@ public:
             [explicitly_managed_demand,date,dim,observe_staple,need_settlements,observe_need,
              food_units=decisions.daily_food_units_per_person,
              clothing_monthly=decisions.monthly_clothing_units_per_person,
-             basket=decisions.household_basket]
+             basket=decisions.household_basket,adaptive=decisions.adaptive_households]
             (phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 const auto needs=household_daily_needs(c.people(),date.day,dim,
-                    food_units,clothing_monthly,basket,explicitly_managed_demand,&c);
+                    food_units,clothing_monthly,basket,explicitly_managed_demand,&c,adaptive);
                 std::vector<std::pair<HouseholdNeedKey,HouseholdNeedAmount>> ordered(
                     needs.begin(),needs.end());
                 std::sort(ordered.begin(),ordered.end(),
@@ -3211,7 +3390,7 @@ public:
                         if(n>0)c.consume(wallet,region,product,n);
                         return n;
                     };
-                    const auto exact=need.quantity-need.flexible_food;
+                    const auto exact=need.quantity-need.flexible_food-need.flexible_heat;
                     auto missing=exact-in_kind(good,exact);
                     if(need.fabric_allowance>0&&missing>0&&c.has_actor(wallet)) {
                         const auto affordable=c.has_market(region,good)?
@@ -3234,9 +3413,10 @@ public:
                     } else {
                         missing-=buy(good,missing);
                     }
-                    auto remaining=need.flexible_food;
+                    auto remaining=need.flexible_food+need.flexible_heat;
                     if(remaining>0) {
-                        const std::string alt=other_basic_food(good);
+                        const std::string alt=need.flexible_heat?
+                            (good=="coal"?"wood":"coal"):other_basic_food(good);
                         remaining-=in_kind(good,remaining);
                         remaining-=in_kind(alt,remaining);
                         if(c.has_actor(wallet)&&c.has_market(region,good)&&
@@ -3269,12 +3449,14 @@ public:
                         // follows the same single-order route as an exact need.
                         const bool can_mix_food=need.flexible_food>0&&
                             c.has_market(region,other_basic_food(good));
+                        const auto paid=opening-(c.has_actor(wallet)?c.cash(wallet):0);
+                        std::optional<Money> cost;
+                        if(from_stock==need.quantity||
+                           (!can_mix_food&&!need.fabric_allowance&&!need.flexible_heat))
+                            cost=c.household_cash_quote(wallet,region,good,need.quantity-from_stock);
+                        else if(adaptive&&!missing)cost=paid; // a fully settled mixed order
                         observe_need(region,household,good,need.quantity,
-                            need.quantity-missing,opening-(c.has_actor(wallet)?c.cash(wallet):0),
-                            from_stock,(from_stock==need.quantity||
-                                (!can_mix_food&&!need.fabric_allowance))?
-                                c.household_cash_quote(wallet,region,good,need.quantity-from_stock):
-                                std::nullopt);
+                            need.quantity-missing,paid,from_stock,cost);
                     }
                     if(staple_food(good)) {
                         observe_staple(region,need.quantity,need.quantity-missing);
@@ -3299,10 +3481,10 @@ public:
                     const auto& recipe=domain.recipes.at(recipe_id);
                     if(recipe.inputs.empty()||recipe.outputs.empty()||
                        recipe.needs_retrofit||
-                       recipe.requires_same_stage_nonstorable_energy||
                        !c.facilities().contains(recipe.site))continue;
                     const auto& facility=c.facility(recipe.site);
                     if(c.firm_bankrupt(facility.owner)||
+                       !domain.operable(c,recipe,facility.owner,facility.region)||
                        facility.capacity<=facility.damaged||
                        !c.has_market(facility.region,recipe.outputs.front().good))
                         continue;
@@ -3327,7 +3509,7 @@ public:
                         employed/recipe.workers_per_batch);
                     if(limit<=0)continue;
                     const auto inputs=phased::recipe_input_totals(recipe);
-                    Money input_cost=0;
+                    Money input_cost=domain.power_cost(recipe,facility.region);
                     bool priced=true;
                     for(const auto& item:inputs) {
                         if(!c.has_market(facility.region,item.good)) {
@@ -3587,7 +3769,7 @@ public:
                 const auto& org=gh.diplomacy().organizations.at(dues.organization);
                 if(!org.active||!org.members.contains(dues.country)||
                    org.dues_per_member<=0)return;
-                if(gh.phase_c().government(dues.country).prime_minister!=
+                if(gh.phase_c().executive_head(dues.country)!=
                    dues.prime_minister)
                     throw std::invalid_argument("P0_DUES_UNAUTHORIZED_GOVERNMENT");
                 pay_outstanding_dues(gh,org,dues.country,false);
@@ -3606,7 +3788,7 @@ public:
         });
         for(const auto& ai:decisions.crisis_mandates)
             plan[9].push_back([ai](phasegh::Stage& gh) {
-                if(gh.phase_c().government(ai.country).prime_minister!=
+                if(gh.phase_c().executive_head(ai.country)!=
                    ai.prime_minister)
                     throw std::invalid_argument("P0_CRISIS_UNAUTHORIZED_GOVERNMENT");
                 for(const auto& [id,crisis]:gh.diplomacy().crises) {
@@ -3650,7 +3832,10 @@ public:
         for(const auto& rule:decisions.treaty_ratifications)
             plan[9].push_back([rule](phasegh::Stage& gh){
                 auto& c=gh.phase_c();
-                if(c.government(rule.country).prime_minister!=rule.prime_minister)
+                const auto& incumbent=c.executive_head(rule.country);
+                if(incumbent!=rule.prime_minister&&
+                   !(rule.follow_executive&&c.has_cabinet(rule.country)&&
+                     !c.p1_is_player_country(rule.country)))
                     throw std::invalid_argument("P0_H_TREATY_UNAUTHORIZED_PRIME");
                 for(const auto& [id,t]:gh.diplomacy().treaties) {
                     if(t.parties.empty()||!t.parties.contains(rule.country)||
@@ -3698,7 +3883,7 @@ public:
                        fiscal_exposure>rule.maximum_new_fiscal_obligation||
                        fiscal_exposure>c.phase_d_cash_available(c.country_financial_wallet(rule.country)))
                         continue;
-                    gh.ratify_package_member(id,rule.country,rule.prime_minister);
+                    gh.ratify_package_member(id,rule.country,incumbent);
                 }
             });
         for(const auto& rule:decisions.council_decisions)
@@ -3707,13 +3892,13 @@ public:
                 if(!org.active||org.decisions.contains(rule.decision_id))
                     return;
                 if(!org.members.contains(rule.proposer)||
-                   gh.phase_c().government(rule.proposer).prime_minister!=
+                   gh.phase_c().executive_head(rule.proposer)!=
                          rule.prime_minister)
                     throw std::invalid_argument("P0_H_COUNCIL_NO_PROPOSER");
                 std::map<std::string,phasegh::VoteChoice> votes;
                 for(const auto& m:rule.member_rules) {
                     if(!org.members.contains(m.country)||
-                       gh.phase_c().government(m.country).prime_minister!=
+                       gh.phase_c().executive_head(m.country)!=
                             m.prime_minister)
                         throw std::invalid_argument("P0_H_COUNCIL_UNAUTHORIZED_MEMBER");
                     const Money actual=gh.phase_c().phase_d_cash_available(gh.phase_c().country_financial_wallet(m.country));
@@ -3754,7 +3939,7 @@ public:
                        !c.has_government(crisis.claimant)||
                        !c.has_government(crisis.respondent))
                         continue;
-                    const auto& pm=c.government(crisis.claimant).prime_minister;
+                    const auto& pm=c.executive_head(crisis.claimant);
                     (void)gh.begin_war_from_crisis(id,crisis.claimant,pm);
                 }
             });
@@ -3858,9 +4043,9 @@ public:
                         }
                     }
                     const auto& first_pm=
-                        c.government(war.attacker).prime_minister;
+                        c.executive_head(war.attacker);
                     const auto& second_pm=
-                        c.government(war.defender).prime_minister;
+                        c.executive_head(war.defender);
                     gh.propose_treaty_package(treaty_id,
                         {war.attacker,war.defender},std::move(terms),
                         war.attacker,first_pm);
@@ -4244,10 +4429,9 @@ public:
         // Aggregate all policy categories under a single national cash
         // envelope. Real health providers are funded from existing treasury
         // deposits, actual medicines, and staffed operating facilities.
-        auto budget_spent_today=
-            std::make_shared<std::map<std::string,Money>>();
         if(has_budget_plan)
-            plan[5].push_back([national_day,date,dim,budget_spent_today,public_build_floor]
+            plan[5].push_back([national_day,date,dim,budget_spent_today,public_build_floor,
+                               today=world_.day_index()]
                               (phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 for(const auto& [country,budget]:national_day->by_country) {
@@ -4255,6 +4439,8 @@ public:
                        budget.maximum_daily_spending<=0||
                        !c.has_country_treasury(country))continue;
                     const auto& treasury=c.country_treasury(budget.country);
+                    const auto protect=phaseb::add_checked(c.sovereign_service_due(country,today),
+                        std::max(budget.reserve_cash,public_build_floor(gh,treasury)));
                     for(const auto& [id,svc]:c.public_institutions()) {
                         const auto slots=c.public_clinic_fundable_slots(id,budget.country);
                         if(slots<=0||!c.has_market(svc.region,svc.good))continue;
@@ -4268,8 +4454,7 @@ public:
                         if(unit<=0)continue;
                         const auto daily_left=budget.maximum_daily_spending-
                             (*budget_spent_today)[budget.country];
-                        const auto cash_left=c.phase_d_cash_available(treasury)-
-                            std::max(budget.reserve_cash,public_build_floor(gh,treasury));
+                        const auto cash_left=c.phase_d_cash_available(treasury)-protect;
                         if(daily_left<=0||cash_left<=0)break;
                         const auto intended=phaseb::mul_checked(
                             std::min<Quantity>(available_slots,
@@ -4287,12 +4472,14 @@ public:
         // wallet to an existing service provider with a declared policy cap.
         // An absent provider or empty treasury cannot produce "free" output.
         for(const auto& program:decisions.public_budget)
-            plan[5].push_back([program,national_day,budget_spent_today,public_build_floor]
+            plan[5].push_back([program,national_day,budget_spent_today,public_build_floor,
+                               today=world_.day_index()]
                               (phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
                 if(!valid_public_budget_recipient(c,program))return;
                 const auto& treasury=c.country_treasury(program.country);
-                const Money free=c.phase_d_cash_available(treasury);
+                const Money free=c.phase_d_cash_available(treasury)-
+                    c.sovereign_service_due(program.country,today);
                 const Money floor=std::max(program.treasury_cash_reserve,
                                            public_build_floor(gh,treasury));
                 if(free<=floor)return;
@@ -4316,7 +4503,7 @@ public:
             });
         // An optional pension pays from actual remaining treasury funds;
         // it never participates in the Stage1 financing demand. Its authored
-        // money amount is independent of the catalog's unbound rate modifier.
+        // money amount is a ceiling on the welfare office's real delivery.
         std::shared_ptr<std::map<std::string,Money>> pension_receipts;
         if(!decisions.old_age_pensions.empty()) {
             if(decisions.observe_household_need_settlements)
@@ -4347,11 +4534,7 @@ public:
                     if(has_explicit)floor=std::max(floor,explicit_budget->reserve_cash);
                     const Money cash=c.phase_d_cash_available(treasury);
                     if(cash<=floor)continue;
-                    const auto fiscal=c.country_fiscal(country);
-                    const auto debt_due=phaseb::add_checked(
-                        phaseb::add_checked(fiscal.unpaid_coupons,
-                            c.new_sovereign_coupons_due_today(country,today)),
-                        c.matured_sovereign_bond_principal(country,today));
+                    const auto debt_due=c.sovereign_service_due(country,today);
                     Money available=cash-floor;
                     if(available<=debt_due)continue;
                     available-=debt_due;
@@ -4381,8 +4564,8 @@ public:
                     if(eligible<=0)continue;
                     // Same whole money units per person, not wallet ID
                     // priority. Any indivisible remainder stays in treasury.
-                    const Money per=std::min(program.daily_per_retired_person,
-                                             available/eligible);
+                    const Money per=std::min(c.executable_daily_pension(
+                        country,program.daily_per_retired_person,eligible),available/eligible);
                     if(per<=0)continue;
                     for(const auto& [wallet,n]:recipients) {
                         const Money payment=times(n,per);
@@ -4466,8 +4649,8 @@ public:
                 std::map<std::string_view,std::vector<const RecipeEntry*>> recipes_by_site;
                 for(const auto& entry:domain.recipes) {
                     const auto& r=entry.second;
-                    if(!r.tech_id.empty()||r.outputs.empty()||r.needs_retrofit||
-                       r.requires_same_stage_nonstorable_energy)continue;
+                    if((!r.tech_id.empty()&&!phased::production_method(r))||
+                       r.outputs.empty()||r.needs_retrofit)continue;
                     recipes_by_site[r.site].push_back(&entry);
                 }
                 std::map<std::string,Candidate> best_by_owner;
@@ -4634,18 +4817,14 @@ public:
                 const auto& domain=gh.phase_d().state();
                 for(const auto& id:recipes) {
                     const auto& r=domain.recipes.at(id);
-                    if(r.needs_retrofit||r.requires_same_stage_nonstorable_energy||
+                    if(r.needs_retrofit||
                        r.outputs.empty()||r.inputs.empty()||
                        !c.facilities().contains(r.site))continue;
                     const auto& f=c.facility(r.site);
                     if(c.firm_bankrupt(f.owner)||c.outstanding_worker_wages(f.owner)>0||
                        f.capacity<=f.damaged||
                        !c.has_market(f.region,r.outputs.front().good))continue;
-                    if(!r.tech_id.empty()) {
-                        auto it=domain.active_site_tech.find(r.site);
-                        if(it==domain.active_site_tech.end()||it->second!=r.tech_id)
-                            continue;
-                    }
+                    if(!domain.operable(c,r,f.owner,f.region))continue;
                     if(const auto it=domain.site_archetypes.find(r.site);
                        it!=domain.site_archetypes.end()) {
                         const auto* archetype=building::find(it->second);
@@ -4686,6 +4865,8 @@ public:
                     Money remaining=projected_operating_input_budget(
                         projected_operating_revenue(c,f,r,today,1,&domain),
                         r.workers_per_batch,0,highest_monthly_contract_wage(c,f.owner),dim);
+                    if(remaining<=0)continue;
+                    remaining-=domain.power_cost(r,f.region);
                     if(remaining<=0)continue;
                     auto input_units=phased::recipe_input_totals(r);
                     // Import admission previously evaluated goods by ID.
@@ -4740,6 +4921,33 @@ public:
         for(std::size_t i=0;i<plan.size();++i)
             plan[i].insert(plan[i].end(),
                 additional_today[i].begin(),additional_today[i].end());
+        if(!electric.empty()) {
+            // Last reservation pass, after actual stage-3 deliveries. Run
+            // this dependency chain before independent stage-4 production.
+            plan[3].push_back([electric=std::move(electric),dispatch,salary_shortfall,
+                              procure=decisions.allow_endogenous_input_procurement,
+                              date,dim,today=world_.day_index()](phasegh::Stage& gh) {
+                auto& d=gh.phase_d();
+                phased::Stage::CrewUse busy;
+                std::set<std::string> sites;
+                for(const auto& [id,firm]:electric) {
+                    const auto& r=d.state().recipes.at(id);
+                    const auto& f=gh.phase_c().facility(r.site);
+                    if(salary_shortfall->contains(f.owner)||sites.contains(r.site))continue;
+                    const auto lots=available_production(d,gh.phase_c(),firm,date.day,dim,today);
+                    if(lots<=0)continue;
+                    d.reserve_power(*dispatch,busy,id,lots,firm.wage_per_worker_per_day,
+                                    date.day,dim,today,*salary_shortfall,procure);
+                    sites.insert(r.site);
+                }
+            });
+            plan[4].insert(plan[4].begin(),[dispatch,date,dim](phasegh::Stage& gh) {
+                gh.phase_d().dispatch_power(*dispatch,date.day,dim);
+            });
+            plan[5].insert(plan[5].begin(),[dispatch](phasegh::Stage& gh) {
+                gh.phase_d().settle_power(*dispatch);
+            });
+        }
         // Explicit scenario orders run first. Automatic ordering uses the
         // same authority, treasury, materials, contractor and order receipt.
         if(!decisions.public_construction_priorities.empty())
@@ -4754,7 +4962,7 @@ public:
                     if(cap==caps.end()||cap->second<=0)continue;
                     const auto& treasury=c.country_treasury(country);
                     if(has_active_public_project(gh,treasury))continue;
-                    const auto& proposer=c.government(country).prime_minister;
+                    const auto& proposer=c.executive_head(country);
                     const PublicConstructionOffer* chosen=nullptr;
                     for(const auto& category:categories) {
                         for(const auto& offer:offers) {
@@ -5004,6 +5212,63 @@ public:
                 };
                 for(auto& work:eligible)restock(work,false);
                 if(bank_credit)for(auto& work:eligible)restock(work,true);
+            });
+        }
+        if(decisions.adaptive_households) {
+            // Read the existing settlement evidence once, before any weekly
+            // movement. No observation posts an order, a tax or new money.
+            plan[10].push_back([need_settlements,contract_wages,registered_dividends,
+                                pension_receipts,day=world_.day_index()](phasegh::Stage& gh) {
+                auto& c=gh.phase_c();
+                std::map<Id,People> residents;
+                for(const auto& [id,pop]:c.people().slices()) {
+                    (void)id;
+                    auto& n=residents[pop.key.household];
+                    n=phaseb::add_checked(n,pop.count);
+                }
+                std::erase_if(c.living_,[&](const auto& row){return !residents.contains(row.first);});
+                for(const auto& [hh,n]:residents) {
+                    if(n<=0)continue;
+                    const auto& region=c.people().household(hh).region;
+                    const auto wallet="HH:"+std::to_string(hh);
+                    Money income=0;
+                    if(const auto it=contract_wages->find(wallet);it!=contract_wages->end())
+                        income=phaseb::add_checked(it->second.newly_paid_net,it->second.arrears_paid_net);
+                    for(const auto& transfers:{registered_dividends,pension_receipts})
+                        if(transfers&&transfers->contains(wallet))
+                            income=phaseb::add_checked(income,transfers->at(wallet));
+                    auto it=need_settlements->lower_bound({region,hh,{}});
+                    int weights=0,fulfilled=0;
+                    std::optional<Money> cost=0;
+                    Money furniture_quote=0;
+                    Quantity furniture_units=0;
+                    for(;it!=need_settlements->end()&&std::get<0>(it->first)==region&&
+                            std::get<1>(it->first)==hh;++it) {
+                        const auto& good=std::get<2>(it->first);
+                        const auto& need=it->second;
+                        if(!need.required)continue;
+                        const int weight=staple_food(good)?4:
+                            (staple_clothing(good)||good=="coal"||good=="wood"?2:1);
+                        weights+=weight;
+                        fulfilled+=weight*staple_coverage_bp({need.required,need.fulfilled});
+                        if(!cost||!need.required_cash_quote||
+                           *need.required_cash_quote>std::numeric_limits<Money>::max()-*cost)
+                            cost.reset();
+                        else *cost+=*need.required_cash_quote;
+                        if(good=="furniture") {
+                            furniture_quote=need.required_cash_quote.value_or(0);
+                            furniture_units=need.required-need.in_kind_fulfilled;
+                        }
+                    }
+                    if(!weights)continue;
+                    std::optional<Money> next;
+                    if(cost&&n<=std::numeric_limits<Quantity>::max()-furniture_units) {
+                        const auto larger=c.household_cash_quote(wallet,region,"furniture",furniture_units+n);
+                        if(larger&&*larger<=std::numeric_limits<Money>::max()-(*cost-furniture_quote))
+                            next=*cost-furniture_quote+*larger;
+                    }
+                    c.living_[hh].observe(day,n,fulfilled/weights,income,cost,next);
+                }
             });
         }
         if(migration_week) {

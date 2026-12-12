@@ -69,6 +69,10 @@ inline void IntegratedWorld::p1_register_commander(P1CommanderEvidence officer) 
 }
 inline bool IntegratedWorld::p1_office_funded(const std::string& country,
                                                const std::string& operator_id) const {
+    if(has_cabinet(country))for(const auto& [id,claim]:wage_arrears_) {
+        (void)id;
+        if(claim.employer==operator_id&&claim.outstanding>0)return false;
+    }
     return cash(operator_id)>0||
         (has_country_treasury(country)&&cash(country_treasury(country))>0);
 }
@@ -294,7 +298,10 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         const auto supply=phaseb::add_checked(
             phaseb::mul_checked(nominal/needed,productive),
             phaseb::mul_checked(nominal%needed,productive)/needed);
-        v.office_output=phaseb::add_checked(v.office_output,supply);
+        // Existing tax and dividend collection use this office output.
+        const auto output=has_cabinet(country)?
+            phaseb::add_checked(supply,p4_scaled(supply,office_bonus(country,*portfolio("finance")),1'000'000)):supply;
+        v.office_output=phaseb::add_checked(v.office_output,output);
     }
     // Distinct P1 institutions are only charged once per legal family, not
     // once per regional facility. A source-less institution level is unknown.
@@ -304,10 +311,14 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         if(link.country!=country||
            link.kind==P1InstitutionKind::administration||
            link.kind==P1InstitutionKind::elections)continue;
+        if(has_cabinet(country)&&service_portfolio(link.kind))continue;
         institutions[link.kind]=std::max(institutions[link.kind],link.level);
     }
-    // Here "investment" means the recurring bureaucracy committed by the
-    // existing institution level, not an upgrade fee or a treasury outlay.
+    // A national mandate creates workload even if facilities are vacant.
+    if(has_cabinet(country))for(const auto& p:portfolios)
+        if(p.service!=P1InstitutionKind::administration&&policy_active(country,p)&&
+           !responsible(country,p).empty())institutions.emplace(p.service,0);
+    std::int64_t remainder=0;
     std::int64_t general_institution_cost_ppm=0;
     if(!institutions.empty()) {
         constexpr std::string_view key=
@@ -361,9 +372,12 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             phaseb::mul_checked(v.incorporated_population%100'000,10)/
             100'000);
         // Ordinary Law Enforcement still has its base and general cost.
-        // The distinct Home Affairs institution is not represented here.
+        // Home Affairs has a separate statutory cost.
         const char* law_key=nullptr;
         switch(kind) {
+            case P1InstitutionKind::interior:
+                law_key="country_institution_cost_institution_home_affairs_mult";
+                break;
             case P1InstitutionKind::healthcare:
                 law_key="country_institution_cost_institution_health_system_mult";
                 break;
@@ -376,7 +390,8 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             default:break;
         }
         auto cost=phaseb::mul_checked(rate,level);
-        if(law_key||general_institution_cost_ppm!=0) {
+        const auto* work=has_cabinet(country)?service_portfolio(kind):nullptr;
+        if(work||law_key||general_institution_cost_ppm!=0) {
             // Welfare's two workhouse discounts have exact national
             // poor-law parents. Generic same-ID attachments cannot reduce
             // real operating commitments; leave other cost paths intact.
@@ -412,9 +427,18 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             // clamp and integer rounding, not sequential rounded discounts.
             const auto factor=std::clamp<std::int64_t>(
                 phaseb::add_checked(1'000'000,phaseb::add_checked(
-                    general_institution_cost_ppm,specific)),
+                    general_institution_cost_ppm,phaseb::add_checked(specific,
+                        work?administrative_adjustment(country,*work):0))),
                 0,5'000'000);
-            cost=phaseb::add_checked(
+            if(work) {
+                // 10 per 100,000 covered residents. Carry fractional costs
+                // across policies, never across countries or calendar days.
+                constexpr std::int64_t unit=10'000'000'000LL;
+                const auto n=service_targets(country,kind);
+                const auto tail=phaseb::add_checked(remainder,phaseb::mul_checked(n%unit,factor));
+                cost=phaseb::add_checked(phaseb::mul_checked(n/unit,factor),tail/unit);
+                remainder=tail%unit;
+            } else cost=phaseb::add_checked(
                 phaseb::mul_checked(cost/1'000'000,factor),
                 phaseb::mul_checked(cost%1'000'000,factor)/1'000'000);
         }
@@ -449,11 +473,19 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
             v.commander_cost=phaseb::add_checked(
                 v.commander_cost,officer.cost);
     }
+    if(has_cabinet(country)&&v.commander_cost>0) {
+        const auto gap=1'000'000-office_operation_ppm(country,"defence");
+        v.commander_cost=phaseb::add_checked(v.commander_cost,gap>=0?
+            p4_scaled(v.commander_cost,gap,1'000'000):-p4_scaled(v.commander_cost,-gap,1'000'000));
+    }
     constexpr const char* bureaucracy_key="country_bureaucracy_add";
     auto legal=phaseb::add_checked(
         p2_modifier_ppm(country,bureaucracy_key),
         p3_trait_modifier_ppm(country,bureaucracy_key));
-    if(const auto welfare=p2_selected_law(country,"welfare");
+    if(has_cabinet(country))
+        legal=phaseb::add_checked(legal,institutional_effect_ppm(
+            country,P1InstitutionKind::welfare,bureaucracy_key));
+    else if(const auto welfare=p2_selected_law(country,"welfare");
        welfare && p2_catalog_canonical_choice(*welfare)=="law_chiefs_distribute_aid") {
         // Existing service capacity is independent of this bureaucracy
         // calculation. An unfunded, unstaffed or unavailable link cannot

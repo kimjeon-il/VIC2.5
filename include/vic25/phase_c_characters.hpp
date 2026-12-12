@@ -5,7 +5,7 @@
 namespace vic25::phasec {
 enum class PoliticalRole : std::uint8_t {
     head_of_state=1, interest_group_leader=2, commander=4,
-    business_leader=8, agitator=16
+    business_leader=8, agitator=16, civil_officer=32
 };
 struct PoliticalCharacter {
     std::string person_id,country,interest_group,ideology,movement;

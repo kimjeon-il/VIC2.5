@@ -122,12 +122,13 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
                       const phased::IndustryRecipe& recipe,
                       int day=0,int days=0,
                       const phased::ConstructionProject* planned=nullptr,
-                      std::optional<std::int64_t> investment_today=std::nullopt) {
+                      std::optional<std::int64_t> investment_today=std::nullopt,
+                      bool compare_installation=false,bool procure_fuel=true) {
     Quote q;
     q.recipe=recipe.id;
     if(recipe.outputs.empty()||recipe.inputs.empty()||
        recipe.workers_per_batch<=0||recipe.capacity_per_batch<=0||
-       recipe.needs_retrofit||recipe.requires_same_stage_nonstorable_energy)
+       recipe.needs_retrofit)
         return q;
     const auto site=c.facilities().find(recipe.site);
     if(site==c.facilities().end() &&
@@ -136,13 +137,27 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
         planned->target_capacity<=0))return q;
     q.owner=site==c.facilities().end()?planned->client:site->second.owner;
     q.region=site==c.facilities().end()?planned->region:site->second.region;
-    if(c.firm_bankrupt(q.owner))return q;
-    if(!recipe.tech_id.empty()) {
-        if(site==c.facilities().end())return q; // no free adoption in a planned site
-        const auto tech=domain.active_site_tech.find(recipe.site);
-        if(tech==domain.active_site_tech.end()||
-           tech->second!=recipe.tech_id)return q;
+    if(c.firm_bankrupt(q.owner)||!domain.service_connected(c,recipe,q.owner,q.region))return q;
+    if(recipe.requires_same_stage_nonstorable_energy) {
+        if(site==c.facilities().end()||day<1||days<28)return q;
+        const auto& grid=domain.grids.at(q.region);
+        const auto limit=std::min(grid.runs_for(grid.transfer_limit),
+                                  domain.generator_capacity(c,grid,day,days));
+        const auto runs=phased::plan_fuel(c,grid,q.owner,limit,procure_fuel).runs;
+        q.inputs_per_batch=domain.power_cost(recipe,q.region);
+        q.feasible_supply_batches=std::min({
+            grid.transfer_limit/phased::power_units(recipe),
+            positive_mult(runs,grid.net())/phased::power_units(recipe),
+            c.phase_d_cash_available(q.owner)/q.inputs_per_batch});
+        if(q.feasible_supply_batches<=0)return q;
     }
+    if(compare_installation&&!recipe.tech_id.empty()) {
+        if(!phased::production_method(recipe)||site==c.facilities().end()||
+           !domain.permits(c,recipe,q.region)||
+           domain.level(q.owner,recipe.tech_id)!=phased::KnowledgeLevel::usable||
+           !domain.licensed(q.owner,recipe.tech_id,c.month()+1))return q;
+    } else if(!domain.operable(c,recipe,q.owner,q.region))return q;
+    if(!domain.crew_available(c,recipe,q.owner,q.region))return q;
     // A real declared building must match this production recipe.
     if(const auto it=domain.site_archetypes.find(recipe.site);
        it!=domain.site_archetypes.end()) {

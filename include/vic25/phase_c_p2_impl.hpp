@@ -243,6 +243,16 @@ inline void IntegratedWorld::p2_sync_constitution(
     ensure(valid_p1_constitution(proposed),
            "P2 constitutional law requires an existing lawful legislature");
     p1_constitutions_[law.country]=std::move(proposed);
+    if(has_cabinet(law.country)) {
+        auto& g=governments_.at(law.country);
+        ++g.revision;
+        if(!p1_authority(law.country).assembly_confidence_required) {
+            p1_lost_confidence_.erase(law.country);
+            p1_coalitions_.at(law.country).caretaker=false;
+        }
+        // Constitutional relabeling leaves valid ministers and their tenure intact.
+        refresh_cabinet(law.country,false);
+    }
     events_.push_back("p2-constitutional-law-effective:"+id);
 }
 
@@ -361,6 +371,8 @@ inline std::optional<std::string> IntegratedWorld::p2_selected_law(
     for(auto it=p2_active_base_.lower_bound(P2BaseSlot{country,{},{}});
         it!=p2_active_base_.end()&&std::get<0>(it->first)==country;++it) {
         const auto& law=p2_laws_.at(it->second);
+        if(has_cabinet(country)&&(law.tier==P2NormTier::local_ordinance||
+           (!law.scope.empty()&&law.scope!="national")))continue;
         if(politics::bare_group(law.domain)==normalized&&
            politics::catalogue().has(normalized,law.base_choice))
             return politics::bare_law(law.base_choice);
@@ -426,6 +438,11 @@ IntegratedWorld::p2_active_modifiers(const std::string& country)const {
         if(old!=politics::catalogue().modifiers.end())
             resolved=old->second;
         const auto canonical=p2_catalog_canonical_choice(normalized);
+        // An older compact entry cannot stand in for a conditional service.
+        if(has_cabinet(country)&&!resolved.empty())
+            for(const auto& row:p2_catalog_115().modifiers)
+                if(row.source_id==canonical&&row.institution)
+                    resolved.erase(std::string(row.key));
         const auto source=raw.find(canonical);
         if(source!=raw.end())
             for(const auto& [key,effect]:source->second)
@@ -538,6 +555,16 @@ inline double IntegratedWorld::p2_catalog_modifier_value(
            "P2 invalid institutional effect level");
     // Institution modifiers are a projected effect of a genuine institutional
     // level, never an extra national account or invented facility.
+    if(has_cabinet(country)) {
+        const auto effects=p2_active_modifiers(country);
+        const auto it=effects.find(std::string(key));
+        if(it!=effects.end()&&it->second.boolean)return static_cast<double>(it->second.value_ppm);
+        std::int64_t ppm=it==effects.end()?0:it->second.value_ppm;
+        for(const auto& p:portfolios)
+            if(p.service!=P1InstitutionKind::administration)
+                ppm=phaseb::add_checked(ppm,institutional_effect_ppm(country,p.service,key));
+        return static_cast<double>(ppm)/1'000'000.0;
+    }
     if(institution_level>0) {
         double sourced=0;
         bool found=false;
@@ -568,7 +595,13 @@ inline double IntegratedWorld::p2_region_modifier_value(
     const auto owner=sovereignty_.find(region);
     if(owner==sovereignty_.end()||!governments_.contains(owner->second))
         return 0.0;
-    return p2_catalog_modifier_value(owner->second,key);
+    const auto& country=owner->second;
+    if(has_cabinet(country)&&(key=="state_education_access_add"||key=="state_mortality_mult")) {
+        const auto kind=key=="state_education_access_add"?P1InstitutionKind::education:P1InstitutionKind::healthcare;
+        return p2_catalog_modifier_value(country,key)+static_cast<double>(
+            regional_effect_ppm(country,kind,key,region)-institutional_effect_ppm(country,kind,key))/1'000'000.0;
+    }
+    return p2_catalog_modifier_value(country,key);
 }
 inline bool IntegratedWorld::p2_catalog_group_active(
         const std::string& country,std::string_view group)const {
@@ -612,6 +645,17 @@ inline std::int32_t IntegratedWorld::p2_political_strength_ppm(
            !politics::catalogue().has(law.domain,law.base_choice))continue;
         // Prefer exact source IG multipliers if they exist. The previous
         // simplified clout bonus remains a fallback for uncoded new laws.
+        if(*group_id&&has_cabinet(country)) {
+            const auto source=p2_catalog_canonical_choice(law.base_choice);
+            const auto& rows=p2_catalog_115().modifiers;
+            if(std::any_of(rows.begin(),rows.end(),[&](const auto& r){
+                return r.source_id==source&&r.key==metric&&r.institution;
+            })) {
+                strength=phaseb::add_checked(strength,static_cast<std::int64_t>(std::llround(
+                    p2_catalog_raw_modifier(source,metric,0)*1'000'000.0)));
+                continue;
+            }
+        }
         if(*group_id) {
             const auto original=politics::catalogue().modifier(
                 law.base_choice,metric);
@@ -638,7 +682,12 @@ inline std::int32_t IntegratedWorld::p2_political_strength_ppm(
         {"education_system","law_religious_schools",P1InstitutionKind::education,P3GroupType::devout},
         {"education_system","law_private_schools",P1InstitutionKind::education,P3GroupType::intelligentsia}
     };
-    for(const auto& row:institutional_rows) {
+    if(has_cabinet(country)&&*group_id) {
+        for(const auto& p:portfolios)
+            if(p.service!=P1InstitutionKind::administration)
+                strength=phaseb::add_checked(strength,institutional_effect_ppm(
+                    country,p.service,metric));
+    } else for(const auto& row:institutional_rows) {
         if(row.group!=group)continue;
         const auto selected=p2_selected_law(country,row.department);
         if(!selected||p2_catalog_canonical_choice(*selected)!=row.source)continue;
@@ -716,6 +765,8 @@ inline std::int32_t IntegratedWorld::p2_political_strength_ppm(
 
 inline std::int32_t IntegratedWorld::p2_institution_factor_ppm(
         const std::string& country,P1InstitutionKind kind)const {
+    if(const auto* p=service_portfolio(kind);p&&has_cabinet(country))
+        return policy_active(country,*p)?1'000'000:0;
     std::int32_t factor=1'000'000;
     for(const auto& [slot,id]:p2_active_base_) {
         (void)slot;
@@ -768,7 +819,12 @@ inline P2TermView IntegratedWorld::p2_term(
 inline bool IntegratedWorld::p2_candidate_eligible(
         const std::string& contest_id,const std::string& candidate)const {
     const auto& c=p4_contests_.at(contest_id);
-    if(candidate.empty())return false;
+    if(candidate.empty()||retired_candidates_.contains(candidate))return false;
+    if(has_cabinet(c.country)&&p1_characters_.contains(candidate)) {
+        const auto& person=p1_characters_.at(candidate);
+        if(!person.active||person.politically_exiled||person.country!=c.country||
+           !p1_character_available(candidate))return false;
+    }
     const auto rule=p2_term(contest_id);
     int cumulative=0,consecutive=0;
     const auto personal=p4_person_terms_.find({contest_id,candidate});
@@ -873,7 +929,7 @@ inline void IntegratedWorld::p2_sync_country_rules(
 inline void IntegratedWorld::p2_submit_bill(P2Bill bill,std::int64_t today) {
     require_stage({9});
     ensure(today>=0&&!bill.id.empty()&&!bill.country.empty()&&
-           (bill.proposer==governments_.at(bill.country).prime_minister||
+           (bill.proposer==executive_head(bill.country)||
             (p1_legislative_powers(bill.country).party_initiative&&
              p1_constitution(bill.country).legislature!=P1LegislatureKind::none&&
              p4_parties_.contains(bill.proposer)&&
@@ -891,6 +947,17 @@ inline void IntegratedWorld::p2_submit_bill(P2Bill bill,std::int64_t today) {
     ensure(static_cast<unsigned>(bill.action)<=
                static_cast<unsigned>(P2BillAction::repeal_base),
            "P2 invalid legal bill operation");
+    if(has_cabinet(bill.country)) {
+        const auto no_level=[&](const auto& clauses) {
+            for(const auto& clause:clauses)
+                if(clause.kind==P2ClauseKind::public_institution_level&&
+                   p1_institutions_.contains(clause.target))
+                    ensure(!service_portfolio(p1_institutions_.at(clause.target).kind),
+                           "ministry service is based on real operation");
+        };
+        no_level(bill.proposed_base.clauses);
+        no_level(bill.proposed_amendment.clauses);
+    }
     std::set<std::string> affected_contests;
     for(const auto& transition:bill.transitions) {
         const auto contest=p4_contests_.find(transition.contest_id);
@@ -981,7 +1048,7 @@ inline void IntegratedWorld::p2_approve_bill(
     auto& bill=p2_bills_.at(bill_id);
     ensure(bill.status==P2BillStatus::submitted&&
            p2_enactment_ready(bill_id)&&
-           (bill.proposer==governments_.at(bill.country).prime_minister||
+           (bill.proposer==executive_head(bill.country)||
             (p4_parties_.contains(bill.proposer)&&
              p4_parties_.at(bill.proposer).country==bill.country&&
              country_elections_.contains(bill.country)&&
@@ -1035,7 +1102,7 @@ inline void IntegratedWorld::p2_promulgate_bill(
     auto& bill=p2_bills_.at(bill_id);
     ensure(bill.status==P2BillStatus::approved&&
            today>=bill.introduced_day&&
-           governments_.at(bill.country).head_of_state==incumbent_head,
+           state_head(bill.country)==incumbent_head,
            "P2 invalid approval, promulgator or effective date");
     if(p1_legislative_powers(bill.country).veto!=P1VetoRule::none) {
         const auto it=p2_assents_.find(bill_id);

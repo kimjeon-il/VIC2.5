@@ -104,3 +104,7 @@ actual_batches = round_down_to_recipe_lot(feasible_batches)
 - 채굴은 현장 월 유량·실제 설비/인력/권리 상한을 초과할 수 없으며 벌채·어획은 실제 현존 생물량을 초과할 수 없다. 봉쇄·운송 중 재료 손실은 Inventory/Shipment 사건으로 처리. 실제 원인 없는 재화 창출·재고 음수는 엔진 오류.
 
 **인수시험:** `DI-T10..T18`. [검증 매트릭스](INDUSTRY_ACCEPTANCE_TESTS.md).
+
+### 일간 엔진의 선택적 활성화
+
+[CE-ADR-006 / E1 / C-D4 선택 확장 1.0](../../phase-c/integration/D4_GRID_DISPATCH.md)을 적용한 Phase D 0.9 세계에서만 I2-DISPATCH를 사용한다. 그 외에는 위 I2-SAFE가 적용된다.

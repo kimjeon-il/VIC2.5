@@ -266,6 +266,59 @@ def main():
             require(len(replies) == len(commands), f"unexpected panel replies: {replies}")
             return replies
 
+        nomination = d / "각료 임명.sav"
+        actions = panel("new ECONOMY-A", "minister finance A-C9", "minister finance A-C11",
+                        f"save {nomination}", "step 1", f"load ECONOMY-A {nomination}", "step 1", "quit")
+        require(not actions[1]["ok"] and all(actions[i]["ok"] for i in (0, 2, 3, 4, 5, 6)),
+                "cabinet command or save failed")
+        government = actions[0]["status"]["politics"]
+        require(government["head"] == government["executive"] and not government["separate"] and
+                len(government["ministries"]) == 10 and
+                government["ministries"]["finance"]["holder"] == "A-C8" and
+                actions[2]["status"]["politics"]["ministries"]["finance"]["pending"] == "A-C11" and
+                actions[4]["status"]["politics"]["ministries"]["finance"]["holder"] == "A-C11" and
+                actions[2]["status"] == actions[5]["status"] and actions[4]["status"] == actions[6]["status"],
+                "pending cabinet identity, executive or replay mismatch")
+        organization = d / "사회부 설립.sav"
+        trial = panel("new ECONOMY-A", "form-ministry welfare", "step 62", "form-ministry welfare",
+                      f"save {organization}", "step 1", f"load ECONOMY-A {organization}", "step 1",
+                      "merge-ministry welfare", "step 1", "quit")
+        def welfare(index):
+            return trial[index]["status"]["politics"]["ministries"]["welfare"]
+        require(not trial[1]["ok"] and welfare(0)["owner"] == "interior" and
+                welfare(2)["can_organize"] and not welfare(2)["enabled"] and
+                welfare(3)["organization"] == "form" and welfare(5)["holder"] == "A-C5" and
+                trial[5]["status"] == trial[7]["status"] and welfare(9)["owner"] == "interior" and
+                not welfare(9)["holder"], "social insurance research or organization replay failed")
+        poll = panel("new LAW-A", "step 2", "minister finance A-C11", "confirm-cabinet", "step 1", "quit")
+        assembly = poll[1]["status"]["politics"]
+        require(assembly["separate"] and assembly["head"] != assembly["executive"] and
+                assembly["caretaker"] and assembly["can_confirm"] and
+                sum(assembly["seats"].values()) == 5 and len(assembly["polls"]) == 1 and
+                not poll[2]["ok"] and poll[3]["ok"] and not poll[4]["status"]["politics"]["caretaker"],
+                "election must precede a distinct confidence decision")
+        peer = panel("new CAMPAIGN-A", "inspect B", "minister finance B-C11", "quit")
+        require(peer[1]["status"]["politics"]["read_only"] and not peer[2]["ok"],
+                "foreign cabinet was editable")
+
+        integrated = d / "통합 경제.sav"
+        year = panel("new ECONOMY-A", "income-tax 15", "step 13", f"save {integrated}",
+                     "step 20", "tariff 5", "quit")
+        require(all(r["ok"] for r in year[:5]) and not year[5]["ok"], str(year))
+        early, late = year[2]["status"], year[4]["status"]
+        require(early["economy"]["living_bp"] is not None and early["economy"]["bond"] == 3650
+                and early["income_tax_ppm"] == 100000 and early["pending_income_tax_ppm"] == 150000,
+                str(early))
+        require(late["income_tax_ppm"] == 150000 and
+                all(r["batches"] > 0 for r in late["economy"]["lines"].values()), str(late))
+        meter = late["economy"]["power"]
+        require(meter["generated"] == meter["loss"] + meter["curtailed"] + meter["delivered"]
+                and meter["delivered"] <= meter["limit"]
+                and meter["total_paid"] == meter["total_delivered"] * meter["rate"]
+                and meter["total_delivered"] > 0, str(meter))
+        replay = panel(f"load STAPLES-A {integrated}", f"load ECONOMY-A {integrated}", "step 20", "quit")
+        require(not replay[0]["ok"] and replay[1]["status"] == early and replay[2]["status"] == late,
+                str(replay))
         # Private investment relies on earned sales, not free construction,
         # and the grown facility must pay a previously idle worker.
         private_work = d / "private paid work.sav"
@@ -670,8 +723,14 @@ def main():
                 actual["law_bill"]["phase"] == inactive["law_bill"]["phase"] == "effective" and
                 before["education"]["local_staff"] == actual["education"]["local_staff"] == 2 and
                 inactive["education"]["local_staff"] == 0 and
-                actual["education"]["usable_slots"] == 10 and
-                actual["education"]["school_primary"] > actual["education"]["comparison_primary"] > 0 and
+                actual["politics"]["caretaker"] and
+                actual["politics"]["ministries"]["education"]["holder"] == "" and
+                actual["education"]["usable_slots"] ==
+                    actual["politics"]["ministries"]["education"]["served"] == 10 and
+                actual["politics"]["ministries"]["education"]["owner"] == "interior" and
+                0 < actual["education"]["access_ppm"] < 125000 and
+                actual["education"]["comparison_access_ppm"] == inactive["education"]["access_ppm"] == 0 and
+                actual["education"]["school_primary"] >= actual["education"]["comparison_primary"] > 0 and
                 inactive["education"]["usable_slots"] == 0 and
                 inactive["education"]["school_primary"] == inactive["education"]["comparison_primary"] ==
                     actual["education"]["comparison_primary"] and
@@ -831,7 +890,8 @@ def main():
                           "public-build", "step 27", "step 29", "step 31", "step 30")
         late_timber = panel(*opening_months, *["step 1"] * 31, f"save {timber_close}",
                             *["step 1"] * 30, f"save {timber_final}", "quit")
-        require(all(row["ok"] for row in late_timber), "the ordinary timber campaign must run without intervention")
+        require(all(row["ok"] for row in late_timber),
+                f"ordinary timber campaign failed {[(i, r.get('error')) for i, r in enumerate(late_timber) if not r['ok']][:3]}")
         may_close_index = len(opening_months)-1+31
         june_close_index = may_close_index+1+30
         may_open, june_open, july_open = (

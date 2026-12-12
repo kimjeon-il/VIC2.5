@@ -6,6 +6,7 @@
 // separate future modules (see docs/phase-c/integration/).
 #include "vic25/phase_b.hpp"
 #include "vic25/phase_c_p1.hpp"
+#include "vic25/phase_c_cabinet.hpp"
 #include "vic25/phase_c_judiciary.hpp"
 #include "vic25/phase_c_p1_capacities.hpp"
 #include "vic25/phase_c_economic_statistics.hpp"
@@ -37,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+namespace vic25::phased { class Stage; }
 namespace vic25::phasegh { class Stage; }
 namespace vic25::p0 { class DailyGame; }
 
@@ -279,10 +281,56 @@ struct AdvanceReport {
     std::uint64_t commit_id{};
 };
 
+// Statistics only. This seven-day sample never owns cash or inventory.
+// grade selects next week's optional furniture order; realized_bp measures
+// goods actually consumed. No quote is different from a fully in-kind day.
+struct HouseholdLiving {
+    People population{};
+    std::int64_t last_day{-1};
+    int days{}, grade{}, realized_bp{-1}, satisfaction_sum{};
+    Money receipts{}, basket{}, next_basket{};
+    bool priced{true}, upgrade_priced{true};
+    void observe(std::int64_t day,People residents,int satisfaction,Money income,
+                 std::optional<Money> cost,std::optional<Money> next) {
+        ensure(day>=0&&residents>0&&satisfaction>=0&&satisfaction<=10'000&&
+               income>=0&&(!cost||*cost>=0)&&(!next||*next>=0)&&day>last_day,
+               "invalid living conditions sample");
+        if(last_day!=day-1||population!=residents) {
+            // Never attribute a prior pool's income to new arrivals.
+            days=satisfaction_sum=0;
+            receipts=basket=next_basket=0;
+            priced=upgrade_priced=true;
+            realized_bp=-1;
+        }
+        population=residents;
+        last_day=day;
+        satisfaction_sum+=satisfaction;
+        receipts=phaseb::add_checked(receipts,income);
+        priced=priced&&cost.has_value();
+        upgrade_priced=upgrade_priced&&next.has_value();
+        if(priced)basket=phaseb::add_checked(basket,*cost);
+        if(upgrade_priced)next_basket=phaseb::add_checked(next_basket,*next);
+        if(++days<7)return;
+        const int filled=satisfaction_sum/7;
+        // A higher basket only adds welfare AFTER actual fulfillment.
+        const int observed=filled*(10+grade)/10;
+        realized_bp=realized_bp<0?observed:(3*realized_bp+observed)/4;
+        // Exact comparisons with 98% / 102% without multiplying money by 100.
+        if(grade>0&&(filled<9800||(priced&&receipts<basket-basket/50)))--grade;
+        else if(grade<3&&filled==10'000&&priced&&upgrade_priced&&next_basket>basket&&
+                receipts>=next_basket&&receipts-next_basket>=next_basket/50+(next_basket%50!=0))
+            ++grade;
+        days=satisfaction_sum=0;
+        receipts=basket=next_basket=0;
+        priced=upgrade_priced=true;
+    }
+};
+
 class IntegratedWorld {
     using P1PopulationTotals=std::map<std::string,People>;
     friend struct SnapshotCodec;
     friend class ::vic25::phasegh::Stage;
+    friend class ::vic25::phased::Stage;
 public:
     using Task = std::function<void(IntegratedWorld&)>;
     using Plan = std::array<std::vector<Task>, 12>;
@@ -799,7 +847,7 @@ public:
                p.drill_fee>=0&&p.repair_fee>=0,
                "unlawful or invalid military programme");
         if(stage_==9)
-            ensure(governments_.at(p.country).prime_minister==prime,
+            ensure(executive_head(p.country)==prime,
                    "military programme lacks legal executive authorization");
         if(p.daily_drill_limit>0||p.daily_repair_limit>0)
             ensure(actors_.contains(p.service_provider)&&
@@ -1021,8 +1069,7 @@ public:
                         *model,"state_conscription_rate_add");
                     if(rate&&rate->value_ppm>0&&!rate->boolean)
                         recruited=std::min(recruited,p4_scaled(
-                            row.count,std::clamp<std::int64_t>(
-                                rate->value_ppm,0,1'000'000),1'000'000));
+                            row.count,conscription_limit_ppm(p.country,rate->value_ppm),1'000'000));
                 }
                 if(recruited<=0)continue;
                 mobilize(id,recruited,unit);
@@ -1464,7 +1511,7 @@ public:
                               std::int64_t maturity_day) {
         require_stage({1});
         ensure(governments_.contains(country)&&
-               governments_.at(country).prime_minister==prime_minister&&
+               executive_head(country)==prime_minister&&
                has_country_treasury(country)&&
                !sovereign_bonds_.contains(id)&&coupon_ppm>=0&&
                coupon_ppm<=1'000'000&&today>=0&&maturity_day>today,
@@ -1505,6 +1552,16 @@ public:
             }
         }
         return total;
+    }
+    // Read at auction and before discretionary payments. Actual interest
+    // accrual and redemption remain exclusively in bond servicing.
+    [[nodiscard]] Money sovereign_service_due(const std::string& country,
+                                               std::int64_t today)const {
+        Money due=matured_sovereign_bond_principal(country,today);
+        for(const auto& [key,amount]:sovereign_coupon_due_)
+            if(sovereign_bonds_.at(key.first).country==country)
+                due=phaseb::add_checked(due,amount);
+        return phaseb::add_checked(due,new_sovereign_coupons_due_today(country,today));
     }
     void phase_time_service_sovereign_bonds(std::int64_t today) {
         require_stage({5});
@@ -1635,6 +1692,9 @@ public:
         if(const auto link=p1_institutions_.find(institution);
            link!=p1_institutions_.end()&&
            link->second.kind==P1InstitutionKind::healthcare) {
+            if(has_cabinet(link->second.country))
+                ensure(people_.demographic(people_.slice(patient_slice).key.demographic).region==service.region,
+                       "clinic must serve local patients");
             const auto capacity=p1_institution_capacity(institution);
             ensure(service.provided+patients<=capacity.usable_slots,
                    "P1 healthcare level, real payroll or staff capacity exhausted");
@@ -1652,6 +1712,18 @@ public:
     }
     [[nodiscard]] const std::map<std::string,PublicInstitution>&
             public_institutions()const{return public_institutions_;}
+    [[nodiscard]] bool active_service_provider(const std::string& country,
+                                               const std::string& actor)const {
+        if(!has_cabinet(country))return true;
+        bool linked=false;
+        for(const auto& [id,link]:p1_institutions_) {
+            if(link.country!=country||public_institutions_.at(id).operator_id!=actor)continue;
+            const auto* p=service_portfolio(link.kind);
+            if(!p||policy_active(country,*p))return true;
+            linked=true;
+        }
+        return !linked; // unrelated civil commitments keep their own authority
+    }
     [[nodiscard]] People public_services_rendered(const std::string& id) const {
         return public_institutions_.at(id).provided;
     }
@@ -2084,7 +2156,8 @@ public:
     // resource debit in the Phase D domain journal.
     void phase_d_emit_extraction(const std::string& holder,const std::string& region,
                                  const std::string& good,Quantity qty,
-                                 const std::string& deposit_id) {
+                                 const std::string& deposit_id,
+                                 const std::vector<std::pair<std::string,Quantity>>& inputs={}) {
         require_stage({4});
         ensure(phase_d_reservation_mode_&&actors_.contains(holder) &&
                sovereignty_.contains(region)&&!good.empty() &&
@@ -2093,7 +2166,7 @@ public:
         resources_.record_stage4_output({holder,region,good},qty);
         tracked_goods_.insert(good);
         p1_observe_value_added("phase-d-extraction:"+deposit_id,
-                               region,{},{{good,qty}});
+                               region,inputs,{{good,qty}});
         events_.push_back("phase-d-verified-extraction:"+deposit_id);
     }
     // Cash-settled pilot path only: a verified cost was already paid via
@@ -2755,7 +2828,8 @@ public:
                            const std::string& anchor, const std::string& party) {
         require_stage({9});
         ensure(!election_id.empty() && !district.empty() && !party.empty() &&
-               person_anchors_.contains(anchor), "unknown election identity");
+               person_anchors_.contains(anchor)&&!retired_candidates_.contains(anchor),
+               "unknown election identity");
         const Id slice=person_anchors_.at(anchor);
         ensure(people_.has_slice(slice), "voter no longer exists");
         const auto& dem=people_.demographic(people_.slice(slice).key.demographic);
@@ -2772,7 +2846,8 @@ public:
     // Phase E uses the Phase C eligibility and named-person registry,
     // not a duplicated writable population/electoral ledger.
     [[nodiscard]] Id phase_e_anchor_slice(const std::string& anchor)const {
-        ensure(person_anchors_.contains(anchor),"unknown election anchor");
+        ensure(person_anchors_.contains(anchor)&&!retired_candidates_.contains(anchor),
+               "unknown election anchor");
         return person_anchors_.at(anchor);
     }
     [[nodiscard]] People phase_e_eligible_slice(Id slice)const {
@@ -3016,6 +3091,89 @@ public:
     [[nodiscard]] P1JudiciaryView p1_judiciary_view(
         const std::string&)const;
     void p1_observe_legal_disputes(std::int64_t);
+    // New scenarios opt in at creation. Older saves have no cabinet block.
+    void seed_cabinet(const std::string&,std::map<std::string,MinisterProfile>,bool separate=false);
+    [[nodiscard]] bool has_cabinet(const std::string& country)const {
+        return cabinets_.contains(country);
+    }
+    [[nodiscard]] bool separate_executive(const std::string&)const;
+    [[nodiscard]] const std::string& executive_head(const std::string&)const;
+    [[nodiscard]] const std::string& state_head(const std::string& country)const {
+        return governments_.at(country).head_of_state;
+    }
+    [[nodiscard]] bool can_confirm_cabinet(const std::string& country,std::int64_t today)const;
+    [[nodiscard]] MinistryView ministry(const std::string&,const std::string&)const;
+    void appoint_minister(const std::string&,const std::string&,const std::string&,
+                          const std::string&,std::int64_t today);
+    void open_cabinets(std::int64_t today);
+    void advance_careers(std::int64_t today);
+    void order_department(const std::string&,const std::string&,const std::string&,
+                          bool establish,std::int64_t today);
+    void seed_department(const std::string&,const std::string&);
+    void seed_character_trait(const std::string&,const std::string&);
+    [[nodiscard]] const Career* career(const std::string& person)const {
+        auto it=careers_.find(person);
+        return it==careers_.end()?nullptr:&it->second;
+    }
+    // Non-persistent projection of Phase D knowledge. Only a government or
+    // a completed public commission can supply evidence for its own country.
+    template<class Known> void project_public_research(Known known) {
+        usable_studies_.clear();
+        for(const auto& [country,government]:governments_) {
+            (void)government;
+            for(const auto& d:departments)
+                if(!d.technology.empty()&&known(country,std::string(d.technology)))
+                    usable_studies_.emplace(country,std::string(d.id));
+        }
+    }
+    [[nodiscard]] std::int64_t regional_effect_ppm(const std::string&,P1InstitutionKind,
+                                                  std::string_view,const std::string&)const;
+    void retire_ineligible_ministers();
+    [[nodiscard]] bool cabinet_due(std::int64_t day)const {
+        return !cabinets_.empty()||appointments_.contains(day)||department_orders_.contains(day);
+    }
+    [[nodiscard]] std::int64_t institutional_effect_ppm(
+        const std::string&,P1InstitutionKind,std::string_view)const;
+    [[nodiscard]] int office_operation_ppm(const std::string& country,
+                                            std::string_view office)const {
+        if(!has_cabinet(country))return 1'000'000;
+        const auto* p=portfolio(office);
+        ensure(p&&p->service==P1InstitutionKind::administration,"not a core office");
+        const auto base=service_operation(country,p->service);
+        return base+static_cast<int>(p4_scaled(base,office_bonus(country,*p),1'000'000));
+    }
+    [[nodiscard]] Money executable_daily_pension(
+            const std::string& country,Money ceiling,People eligible)const {
+        if(!has_cabinet(country))return ceiling;
+        MinistryView view;
+        if(eligible<=0||p2_selected_law(country,"welfare")!="old_age_pension")return 0;
+        (void)service_operation(country,P1InstitutionKind::welfare,&view);
+        if(!view.served)return 0;
+        // Processing is capped by actual slots. A statutory payment and a
+        // reformer's improvement may only offset a delivery shortfall.
+        const auto limit=p4_scaled(ceiling,std::min(eligible,view.served),eligible);
+        const auto bonus=service_effect(country,*portfolio("welfare"),"state_welfare_payments_add",1'000'000);
+        const auto delivered=p4_scaled(1'000'000,view.served,view.capacity);
+        return p4_scaled(limit,std::clamp<std::int64_t>(delivered+bonus,0,1'000'000),1'000'000);
+    }
+    [[nodiscard]] std::int64_t conscription_limit_ppm(
+            const std::string& country,std::int64_t base)const {
+        return std::clamp<std::int64_t>(phaseb::add_checked(base,
+            institutional_effect_ppm(country,P1InstitutionKind::interior,
+                "state_conscription_rate_add")),0,1'000'000);
+    }
+    [[nodiscard]] Money statutory_wage_floor(const std::string& country)const {
+        const auto floor=p2_rule(country,country,
+            P2ClauseKind::minimum_monthly_contract_wage).value_or(0);
+        if(!has_cabinet(country)||floor<=0)return floor;
+        Money wage=floor;
+        for(auto kind:{P1InstitutionKind::welfare,P1InstitutionKind::labor}) {
+            const auto delta=institutional_effect_ppm(country,kind,"building_minimum_wage_mult");
+            wage=phaseb::add_checked(wage,delta>=0?p4_scaled(floor,delta,1'000'000):
+                -p4_scaled(floor,-delta,1'000'000));
+        }
+        return std::max<Money>(wage,0);
+    }
     [[nodiscard]] P1LegitimacyView p1_legitimacy(const std::string&)const;
     // National capacities derive from enacted laws, actual organizations and
     // ongoing policy commitments; they are never spendable financial stocks.
@@ -3102,6 +3260,8 @@ public:
     }
     void p4_set_group_affinity(const std::string&,const std::string&,int);
     void p4_seed_contest(P4Contest);
+    void p4_seed_general_election(std::string country,std::string id,
+        std::string legal_basis,std::int64_t first_day,std::int32_t turnout_ppm);
     // Named nominees must bind to actual P1 PersonAnchor/POP, not phantom
     // politician populations. Party-only legacy lists remain supported.
     void p4_nominate(const std::string&,const std::string&,
@@ -3196,6 +3356,11 @@ public:
     [[nodiscard]] bool p2_migration_permitted(
         Id pop_slice,const std::string& destination_region,
         MigrationRule rule=MigrationRule::scenario)const;
+    [[nodiscard]] const auto& living_conditions()const {return living_;}
+    [[nodiscard]] int household_grade(Id household)const {
+        const auto it=living_.find(household);
+        return it==living_.end()?0:it->second.grade;
+    }
     struct MarketJobMigrationRegion {
         std::string market;
         std::optional<int> staple_coverage_bp;
@@ -3467,7 +3632,7 @@ public:
         require_stage({9});
         ensure(daily_cap>=0,"invalid civilian spending cap");
         ensure(has_civilian_spending_cap_authority(country)&&
-               government(country).prime_minister==proposer,
+               executive_head(country)==proposer,
                "unauthorized civilian spending cap");
         schedule_civilian_spending_cap(country,daily_cap);
     }
@@ -3477,7 +3642,7 @@ public:
         require_stage({9});
         ensure(daily_cap>=0,"invalid civilian spending cap");
         ensure(has_elected_civilian_spending_cap_authority(country)&&
-               government(country).prime_minister==proposer,
+               executive_head(country)==proposer,
                "unauthorized elected civilian spending cap");
         require_elected_support(country,supporting_parties,
             "P4 dissolved parliament cannot enact a civilian spending cap");
@@ -3520,8 +3685,7 @@ public:
         ensure(ppm>=0&&ppm<=1'000'000,"invalid tax rate");
         ensure(national_income_tax_rate_permitted(country,ppm),
                "P2 national tax proposal outside binding legal rate limits");
-        const auto& g=governments_.at(country);
-        ensure(g.prime_minister==proposer&&!has_pending_country_tax(country),
+        ensure(executive_head(country)==proposer&&!has_pending_country_tax(country),
                "unauthorized or duplicate national income-tax bill");
         if(country_tax_uses_direct_executive(country)) {
             ensure(supporting_parties.empty(),
@@ -4076,7 +4240,8 @@ public:
     // even if its live household did not start with a financial actor.
     // Register only that household and never seed a balance or bank posting.
     void phase_time_accrue_live_contract_wage(Id worker,const std::string& employer,
-            const std::string& claim,int day,int days_in_month,std::int64_t today) {
+            const std::string& claim,int day,int days_in_month,std::int64_t today,
+            std::string_view sector={}) {
         require_stage({5});
         if(!people_.has_slice(worker))return;
         const auto* job=people_.job(worker);
@@ -4106,6 +4271,24 @@ public:
         }
         accrue_contract_wage(claim,employer,wallet,treasury,
                             governed?country:"",gross,today,governed);
+        // The worker may change region or occupation before a partial
+        // payment. Preserve source evidence on the outstanding claim only.
+        if(governed) {
+            bool exempt=p1_region_incorporated(demo.region)==std::optional<bool>{false};
+            if(exempt) {
+                for(const auto& [id,member]:people_.slices()) {
+                    (void)id;
+                    if(member.key.household!=row.key.household||member.count<=0)continue;
+                    const auto& home=people_.demographic(member.key.demographic).region;
+                    if(!is_sovereign_region(home,country)||
+                       p1_region_incorporated(home)!=std::optional<bool>{false}) {
+                        exempt=false;
+                        break;
+                    }
+                }
+            }
+            wage_sources_.emplace(claim,std::make_tuple(demo.region,std::string(sector),exempt));
+        }
     }
     void phase_time_accrue_contract_wage(const std::string& claim_id,
                                           const std::string& employer,
@@ -4152,7 +4335,7 @@ public:
             const std::function<void(const WageArrearsClaim&,Money)>& observe_settlement={}) {
         require_stage({5});
         std::map<std::string,std::int32_t> country_enforcement;
-        std::map<std::string,int> country_collectible_rate;
+        std::map<std::string,int> collection_by_country;
         std::optional<P1PopulationTotals> payroll_population;
         std::optional<std::map<std::string,std::string>> frontier_households;
         const auto same_day_exempt=[&](const WageArrearsClaim& claim) {
@@ -4171,6 +4354,7 @@ public:
         };
         for(auto it=wage_arrears_.begin();it!=wage_arrears_.end();) {
             auto& claim=it->second;
+            const auto source=wage_sources_.find(claim.id);
             const Money free=std::max<Money>(0,
                 phase_d_cash_available(claim.employer));
             Money enforceable=free;
@@ -4192,22 +4376,14 @@ public:
             if(paid<=0){++it;continue;}
             int tax=income_tax_ppm_;
             if(!claim.country.empty()&&governments_.contains(claim.country)) {
-                const auto [rate,first]=country_collectible_rate.try_emplace(claim.country);
-                if(first) {
-                    rate->second=income_tax_ppm(claim.country);
-                    if(rate->second>0) {
-                        const auto admin=p1_bureaucracy_for_batch(
-                            claim.country,payroll_population);
-                        // Apply the same verified national tax waste as
-                        // scenario payroll, before carrying fractions of
-                        // the collectible amount for actual paid wages.
-                        if(admin.capacity.complete)
-                            rate->second=static_cast<int>(phaseb::mul_checked(
-                                rate->second,1'000'000-admin.tax_waste_ppm)/1'000'000);
-                    }
-                }
-                tax=rate->second;
-                if(tax>0&&same_day_exempt(claim))tax=0;
+                const auto [collection,first]=collection_by_country.try_emplace(claim.country);
+                if(first)collection->second=wage_collection_ppm(claim.country,&payroll_population);
+                const bool known=source!=wage_sources_.end();
+                const bool exempt=known?std::get<2>(source->second):same_day_exempt(claim);
+                const std::string_view sector=known?std::string_view(std::get<1>(source->second)):
+                                                    std::string_view{};
+                tax=exempt?0:collectible_wage_tax_rate(claim.country,sector,
+                    income_tax_ppm(claim.country),collection->second);
             }
             const auto tax_key=std::pair{claim.worker,claim.treasury};
             const auto prior=wage_tax_fraction_.find(tax_key);
@@ -4246,7 +4422,10 @@ public:
                 paid_staff_this_month_[claim.employer],paid);
             claim.outstanding-=paid;
             events_.push_back("earned-wage-arrears-paid");
-            if(claim.outstanding==0)it=wage_arrears_.erase(it);
+            if(claim.outstanding==0) {
+                wage_sources_.erase(claim.id);
+                it=wage_arrears_.erase(it);
+            }
             else ++it;
         }
     }
@@ -4372,8 +4551,7 @@ public:
         const auto country=sovereignty_.find(dem.region);
         Money legal=0;
         if(country!=sovereignty_.end()) {
-            legal=p2_rule(country->second,country->second,
-                 P2ClauseKind::minimum_monthly_contract_wage).value_or(0);
+            legal=statutory_wage_floor(country->second);
             ensure(wage>=legal,
                    "P2 minimum wage law forbids underpaid new labor contracts");
         }
@@ -4510,7 +4688,7 @@ public:
             const std::string& proposer,WageTaxLevel level) {
         require_stage({9});
         ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
-               governments_.at(country).prime_minister==proposer&&!pending_country_tax(country),
+               executive_head(country)==proposer&&!pending_country_tax(country),
                "unauthorized or pending historical wage tax policy");
         const auto law=p2_selected_law(country,"taxation");
         const auto ppm=law?canonical_wage_tax_ppm(*law,level):std::nullopt;
@@ -4531,7 +4709,7 @@ public:
             const std::string& proposer,GovernmentWageLevel level) {
         require_stage({9});
         ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
-               governments_.at(country).prime_minister==proposer&&p1_has_office(country),
+               executive_head(country)==proposer&&p1_has_office(country),
                "unauthorized government wage policy");
         ensure(static_cast<std::size_t>(level)<government_wage_level_names.size()&&
                country_government_wage_level(country)!=level,
@@ -4604,6 +4782,47 @@ private:
     [[nodiscard]] P1BureaucracyView p1_bureaucracy_for_batch(
         const std::string& country,std::optional<P1PopulationTotals>& population)const;
 
+    [[nodiscard]] int wage_collection_ppm(const std::string& authority,
+            std::optional<P1PopulationTotals>* population)const {
+        const auto admin=population?p1_bureaucracy_for_batch(authority,*population):
+                                      p1_bureaucracy(authority);
+        return admin.capacity.complete?1'000'000-admin.tax_waste_ppm:1'000'000;
+    }
+    [[nodiscard]] int collectible_wage_tax_rate(const std::string& authority,
+            std::string_view source_industry,int rate,int collected_ppm)const {
+        // Sector-specific IG tax traits change a real taxable payroll
+        // withholding, never create government receipts. Industry is
+        // sourced from the actual Phase D recipe rather than product names.
+        int effective_rate=rate;
+        if(!authority.empty()&&governments_.contains(authority)&&
+           !source_industry.empty()) {
+            const auto key=[&]()->std::string {
+                if(source_industry=="bg_manufacturing"||
+                   source_industry=="MANU"||source_industry=="manufacturing")
+                    return "building_group_bg_manufacturing_tax_mult";
+                if(source_industry=="bg_agriculture"||
+                   source_industry=="agriculture")
+                    return "building_group_bg_agriculture_tax_mult";
+                if(source_industry=="bg_ranching"||
+                   source_industry=="ranching")
+                    return "building_group_bg_ranching_tax_mult";
+                if(source_industry=="bg_plantations"||
+                   source_industry=="plantations")
+                    return "building_group_bg_plantations_tax_mult";
+                return "";
+            }();
+            if(!key.empty()) {
+                const auto adjustment=phaseb::add_checked(
+                    p2_modifier_ppm(authority,key),
+                    p3_trait_modifier_ppm(authority,key));
+                const auto multiplier=std::clamp<std::int64_t>(
+                    1'000'000+adjustment,0,2'000'000);
+                effective_rate=static_cast<int>(std::min<std::int64_t>(
+                    1'000'000,phaseb::mul_checked(rate,multiplier)/1'000'000));
+            }
+        }
+        return static_cast<int>(phaseb::mul_checked(effective_rate,collected_ppm)/1'000'000);
+    }
     void wages_under_law_impl(const std::string& payer,const std::string& worker,
                               const std::string& treasury,Money gross,
                               const std::string& country,
@@ -4627,45 +4846,10 @@ private:
             else if(governments_.size()>1)
                 ensure(treasury==authority,"national treasury binding required");
         }
-        // Sector-specific IG tax traits change a real taxable payroll
-        // withholding, never create government receipts. Industry is
-        // sourced from the actual Phase D recipe rather than product names.
-        int effective_rate=rate;
-        if(!authority.empty()&&governments_.contains(authority)&&
-           !source_industry.empty()) {
-            const auto key=[&]()->std::string {
-                if(source_industry=="bg_manufacturing"||
-                   source_industry=="manufacturing")
-                    return "building_group_bg_manufacturing_tax_mult";
-                if(source_industry=="bg_agriculture"||
-                   source_industry=="agriculture")
-                    return "building_group_bg_agriculture_tax_mult";
-                if(source_industry=="bg_ranching"||
-                   source_industry=="ranching")
-                    return "building_group_bg_ranching_tax_mult";
-                if(source_industry=="bg_plantations"||
-                   source_industry=="plantations")
-                    return "building_group_bg_plantations_tax_mult";
-                return "";
-            }();
-            if(!key.empty()) {
-                const auto adjustment=phaseb::add_checked(
-                    p2_modifier_ppm(authority,key),
-                    p3_trait_modifier_ppm(authority,key));
-                const auto multiplier=std::clamp<std::int64_t>(
-                    1'000'000+adjustment,0,2'000'000);
-                effective_rate=static_cast<int>(std::min<std::int64_t>(
-                    1'000'000,phaseb::mul_checked(rate,multiplier)/1'000'000));
-            }
-        }
-        Money withholding=positive_product(gross,effective_rate)/1'000'000;
-        if(!authority.empty()&&governments_.contains(authority)) {
-            const auto admin=population?p1_bureaucracy_for_batch(authority,*population):
-                                         p1_bureaucracy(authority);
-            if(admin.capacity.complete)
-                withholding=phaseb::mul_checked(withholding,
-                    1'000'000-admin.tax_waste_ppm)/1'000'000;
-        }
+        const auto admin=!authority.empty()&&governments_.contains(authority)?
+            wage_collection_ppm(authority,population):1'000'000;
+        const auto effective_rate=collectible_wage_tax_rate(authority,source_industry,rate,admin);
+        const auto withholding=p4_scaled(gross,effective_rate,1'000'000);
         wages(payer,worker,treasury,gross,withholding);
     }
 public:
@@ -4851,8 +5035,7 @@ public:
                 if(const auto rate=politics::catalogue().modifier(
                        *model,"state_conscription_rate_add");
                    rate&&rate->value_ppm>0&&!rate->boolean) {
-                    const auto ppm=std::clamp<std::int64_t>(
-                        rate->value_ppm,0,1'000'000);
+                    const auto ppm=conscription_limit_ppm(country,rate->value_ppm);
                     ensure(n<=p4_scaled(s.count,ppm,1'000'000),
                            "P2 army conscription exceeds actual legal POP quota");
                 }
@@ -5086,7 +5269,8 @@ public:
                 colonization=static_cast<std::int64_t>(std::llround(
                     p2_catalog_raw_modifier(p2_catalog_canonical_choice(*choice),
                         unincorporated_migration_key)*1'000'000.0));
-            // Internal Colonization's separate per-institution row is not flat.
+            colonization=phaseb::add_checked(colonization,institutional_effect_ppm(
+                country,P1InstitutionKind::colonies,unincorporated_migration_key));
             return phaseb::add_checked(colonization,active_attraction_amendment(
                 country,"amendment_homestead_acts","land_reform",
                 unincorporated_migration_key));
@@ -5114,6 +5298,7 @@ public:
         using InstitutionKey=std::pair<std::string,P1InstitutionKind>;
         std::map<InstitutionKey,int> institution_levels;
         for(const auto& [id,link]:p1_institutions_) {
+            if(has_cabinet(link.country))continue;
             if(link.kind!=P1InstitutionKind::healthcare&&
                link.kind!=P1InstitutionKind::education)continue;
             const auto& service=public_institutions_.at(id);
@@ -5145,6 +5330,7 @@ public:
                 P1InstitutionKind kind,const std::optional<std::string>& law,
                 const char* key)->std::int64_t {
             if(!law)return 0;
+            if(has_cabinet(country))return 0; // computed per region below
             const auto level=institution_levels.find({country,kind});
             if(level==institution_levels.end())return 0;
             const auto canonical=p2_catalog_canonical_choice(*law);
@@ -5249,6 +5435,29 @@ public:
             return static_cast<People>(
                 std::clamp<std::int64_t>(adjusted,0,1'000'000));
         };
+        // Snapshot reach before demography mutates any cohort. Never borrow
+        // vacant school or clinic slots across a state boundary.
+        std::map<std::string,std::pair<std::int64_t,std::int64_t>> local_services;
+        std::map<InstitutionKey,std::map<std::string,People>> supplied;
+        for(const auto& [id,link]:p1_institutions_) {
+            if(!has_cabinet(link.country)||(link.kind!=P1InstitutionKind::education&&
+                link.kind!=P1InstitutionKind::healthcare))continue;
+            auto& n=supplied[{link.country,link.kind}][public_institutions_.at(id).region];
+            n=phaseb::add_checked(n,p1_institution_capacity(id).usable_slots);
+        }
+        for(const auto& [owner,regions]:supplied) {
+            const auto& [country,kind]=owner;
+            const auto targets=service_population(country,kind);
+            const bool school=kind==P1InstitutionKind::education;
+            for(const auto& [area,n]:regions) {
+                if(!n||!targets.contains(area)||!targets.at(area))continue;
+                const auto eligible=targets.at(area);
+                auto& effects=local_services[area];
+                (school?effects.first:effects.second)=service_effect(country,*service_portfolio(kind),
+                    school?school_key:mortality_key,static_cast<int>(
+                        p4_scaled(1'000'000,std::min(n,eligible),eligible)));
+            }
+        }
         phaseb::Engine::RateAdjustment adjustment;
         if(!rates.empty()||(demographic_rules_.migration_ppm>0&&
                             !demographic_rules_.destination_by_region.empty()))
@@ -5283,6 +5492,7 @@ public:
             const auto found=rates.find(juris->second);
             if(found==rates.end())return base;
             const auto& policy=found->second;
+            const auto local=local_services.find(dem.region);
             if(metric=="school") {
                 if(!policy.schools_allowed)return 0;
                 auto access=phaseb::add_checked(policy.school,
@@ -5292,7 +5502,8 @@ public:
                     access=phaseb::add_checked(access,policy.peasant_school);
                 const auto incorporated=p1_incorporation_.find(dem.region);
                 if(incorporated!=p1_incorporation_.end()&&incorporated->second)
-                    access=phaseb::add_checked(access,policy.school_institution);
+                    access=phaseb::add_checked(access,local==local_services.end()?
+                        policy.school_institution:local->second.first);
                 const auto absolute=std::clamp<std::int64_t>(
                     access,-1'000'000,1'000'000);
                 const auto daily=vic25::daily_budget::increment(
@@ -5315,7 +5526,8 @@ public:
                     }
                 const auto incorporated=p1_incorporation_.find(dem.region);
                 if(incorporated!=p1_incorporation_.end()&&incorporated->second)
-                    factor=phaseb::add_checked(factor,policy.healthcare);
+                    factor=phaseb::add_checked(factor,local==local_services.end()?
+                        policy.healthcare:local->second.second);
             } else return base;
             return apply_rate_factor(base,factor);
         };
@@ -5357,6 +5569,7 @@ public:
                 staged.people_.finish_native_calendar_month();
                 staged.people_.release_ineligible();
             }
+            if(n==10&&!staged.cabinets_.empty())staged.reconcile_cabinet_residents();
             if(n==10&&(!staged.p3_groups_.empty()||
                        !staged.p3_attitudes_.empty()||
                        !staged.p3_movements_.empty()||
@@ -5421,6 +5634,7 @@ public:
             if (n == 11) {
                 stage.reprice_markets();
             }
+            if(n==10&&!stage.cabinets_.empty())stage.reconcile_cabinet_residents();
             if(n==10&&(!stage.p3_groups_.empty()||
                        !stage.p3_attitudes_.empty()||
                        !stage.p3_movements_.empty()||
@@ -5455,7 +5669,7 @@ public:
                    !retired_typed_ids_.contains(newid),"invalid lineage/retirement");
 
         for (const auto& [anchor, slice]:person_anchors_) {
-            (void)anchor;
+            if(retired_candidates_.contains(anchor))continue;
             ensure(people_.has_slice(slice) && anchor_counts_.at(slice)<=people_.slice(slice).count,
                    "orphaned or duplicate voter identity");
         }
@@ -5798,6 +6012,7 @@ public:
                    p1_coalitions_.contains(country)&&
                    p1_coalitions_.at(country).caretaker,
                    "P1 censured government must remain caretaker");
+        validate_cabinets();
         ensure(p1_constitutions_.size()==p1_coalitions_.size(),
                "P1 constitution/coalition mismatch");
         for(const auto& [country,order]:p1_constitutions_) {
@@ -5896,7 +6111,7 @@ public:
                    p1_constitutions_.contains(entry.country)&&
                    public_institutions_.contains(id)&&entry.level<=5&&
                    static_cast<unsigned>(entry.kind)<=
-                      static_cast<unsigned>(P1InstitutionKind::elections)&&
+                      static_cast<unsigned>(P1InstitutionKind::colonies)&&
                    sovereignty_.contains(public_institutions_.at(id).region)&&
                    sovereignty_.at(public_institutions_.at(id).region)==entry.country,
                    "P1 invalid or foreign public institution");
@@ -5918,7 +6133,7 @@ public:
         for(const auto& [id,character]:p1_characters_)
             ensure(id==character.person_id&&person_anchors_.contains(id)&&
                    governments_.contains(character.country)&&
-                   character.roles>0&&character.roles<=31&&
+                   character.roles>0&&character.roles<=63&&
                    character.popularity_ppm>=-1'000'000&&
                    character.popularity_ppm<=1'000'000,
                    "P1 political character is not POP backed");
@@ -6266,6 +6481,20 @@ public:
             ensure(money_.has_account(account(holder,"bond_coupon_receivable"))&&
                    money_.balance(account(holder,"bond_coupon_receivable"))==
                      amount,"sovereign bond coupon creditor not backed");
+        for(const auto& [id,s]:living_) {
+            (void)people_.household(id);
+            ensure(s.population>0&&s.last_day>=0&&s.days>=0&&s.days<7&&
+                   s.grade>=0&&s.grade<=3&&s.realized_bp>=-1&&s.realized_bp<=13000&&
+                   s.receipts>=0&&s.basket>=0&&s.next_basket>=0&&
+                   s.satisfaction_sum>=0&&s.satisfaction_sum<=s.days*10000,
+                   "invalid saved household living conditions");
+        }
+        for(const auto& [id,source]:wage_sources_) {
+            const auto& [region,sector,exempt]=source;
+            (void)exempt;
+            ensure(wage_arrears_.contains(id)&&!wage_arrears_.at(id).country.empty()&&
+                   sovereignty_.contains(region)&&sector.size()<=128,"invalid wage origin");
+        }
         for(const auto& [key,fraction]:wage_tax_fraction_)
             ensure(key.first!=key.second&&actors_.contains(key.first)&&
                    actors_.contains(key.second)&&fraction>0&&
@@ -6463,7 +6692,9 @@ private:
     std::map<std::string,SovereignBond> sovereign_bonds_;
     std::map<std::pair<std::string,std::string>,Money> sovereign_coupon_due_;
     std::map<std::pair<std::string,std::string>,Money> sovereign_coupon_fraction_;
+    std::map<Id,HouseholdLiving> living_;
     std::map<std::string,WageArrearsClaim> wage_arrears_;
+    std::map<std::string,std::tuple<std::string,std::string,bool>> wage_sources_;
     static constexpr Money wage_tax_denominator_=1'000'000;
     std::map<std::pair<std::string,std::string>,Money> wage_tax_fraction_;
     std::map<std::string,std::int64_t> bankrupt_firms_;
@@ -6544,6 +6775,45 @@ private:
     std::map<std::int64_t,std::map<Id,People>> scheduled_strikes_;
     std::map<std::string, GovernmentState> governments_;
     // P1 stores constitutional choices and coalition identity only.
+    std::map<std::string,Cabinet> cabinets_;
+    std::set<std::string> retired_candidates_;
+    void reconcile_cabinet_residents();
+    using OfficeKey=std::pair<std::string,std::string>;
+    std::map<std::int64_t,std::map<OfficeKey,Appointment>> appointments_;
+    [[nodiscard]] bool ministry_enabled(const std::string&,const Portfolio&)const;
+    [[nodiscard]] bool cabinet_candidate(const std::string&,const std::string&)const;
+    [[nodiscard]] MinisterChoice rate_candidate(const std::string&,const Portfolio&,
+                                                 const std::string&)const;
+    std::set<OfficeKey> independent_,usable_studies_;
+    std::map<std::int64_t,std::map<OfficeKey,DepartmentOrder>> department_orders_;
+    std::map<std::string,Career> careers_;
+    std::int64_t last_career_day_{-1};
+    void initialize_careers(const std::string&);
+    void migrate_departments();
+    void change_trait(const std::string&,const std::string&,bool);
+    [[nodiscard]] bool has_trait(const std::string&,std::string_view)const;
+    [[nodiscard]] bool policy_active(const std::string&,const Portfolio&)const;
+    [[nodiscard]] bool permits_department(const std::string&,const Portfolio&)const;
+    [[nodiscard]] std::string responsible(const std::string&,const Portfolio&)const;
+    [[nodiscard]] std::string official(const std::string&,const Portfolio&)const;
+    [[nodiscard]] int office_bonus(const std::string&,const Portfolio&)const;
+    [[nodiscard]] int administrative_adjustment(const std::string&,const Portfolio&)const;
+    [[nodiscard]] int cabinet_penalty(const std::string&,const std::string& office={},
+                                     const std::string& person={})const;
+    [[nodiscard]] People service_targets(const std::string&,P1InstitutionKind,
+                                         const std::string& region={})const;
+    [[nodiscard]] std::map<std::string,People> service_population(
+        const std::string&,P1InstitutionKind)const;
+    [[nodiscard]] std::int64_t service_effect(const std::string&,const Portfolio&,
+                                             std::string_view,int)const;
+    [[nodiscard]] std::string describe_traits(const std::string&)const;
+    [[nodiscard]] std::string describe_effects(const std::string&,const Portfolio&,
+                                              const std::string&)const;
+    [[nodiscard]] int service_operation(const std::string&,P1InstitutionKind,
+                                        MinistryView* view=nullptr)const;
+    [[nodiscard]] bool cabinet_locked(const std::string&)const;
+    void refresh_cabinet(const std::string&,bool reform);
+    void validate_cabinets()const;
     std::map<std::string,P1Constitution> p1_constitutions_;
     std::map<std::string,P1Coalition> p1_coalitions_;
     // One procedural marker per unseated cabinet; not a new legislature.
@@ -6698,7 +6968,8 @@ private:
     void p1_observe_value_added(
         const std::string&,const std::string&,
         const std::vector<std::pair<std::string,Quantity>>&,
-        const std::vector<std::pair<std::string,Quantity>>&);
+        const std::vector<std::pair<std::string,Quantity>>&,
+        Money service_output=0);
     static std::string security_account(const std::string& who, const std::string& asset) {
         return who + ":security:" + asset;
     }
@@ -6955,6 +7226,9 @@ private:
 } // namespace vic25::phasec
 
 #include "vic25/phase_c_p1_impl.hpp"
+#include "vic25/phase_c_departments_impl.hpp"
+#include "vic25/phase_c_service_coverage_impl.hpp"
+#include "vic25/phase_c_cabinet_impl.hpp"
 #include "vic25/phase_c_judiciary_impl.hpp"
 #include "vic25/phase_c_p1_capacities_impl.hpp"
 #include "vic25/phase_c_p1_power_projection_impl.hpp"

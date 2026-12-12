@@ -216,7 +216,7 @@ inline P1LegitimacyView IntegratedWorld::p1_legitimacy(
     // votes, support, confidence threshold or coalition membership.
     const auto legal_base=phaseb::add_checked(result.score,base_points_ppm/1'000'000);
     result.score=static_cast<int>(std::clamp<std::int64_t>(
-        phaseb::add_checked(legal_base,-result.ideological_incompatibility),0,100));
+        phaseb::add_checked(legal_base,-result.ideological_incompatibility-cabinet_penalty(country)),0,100));
     return result;
 }
 
@@ -227,13 +227,19 @@ inline void IntegratedWorld::seed_p1_institution(
            p1_constitutions_.contains(country)&&
            public_institutions_.contains(institution_id)&&level<=5&&
            static_cast<unsigned>(kind)<=
-               static_cast<unsigned>(P1InstitutionKind::elections)&&
+               static_cast<unsigned>(P1InstitutionKind::colonies)&&
            !p1_institutions_.contains(institution_id),
            "P1 institution must reference an actual service");
     const auto& service=public_institutions_.at(institution_id);
     const auto sovereign=sovereignty_.find(service.region);
     ensure(sovereign!=sovereignty_.end()&&sovereign->second==country,
            "P1 institution crosses sovereign jurisdiction");
+    if(has_cabinet(country))for(const auto& [id,existing]:p1_institutions_) {
+        if(existing.country!=country)continue;
+        const auto& other=public_institutions_.at(id);
+        ensure(other.operator_id!=service.operator_id||other.region!=service.region,
+               "cabinet services cannot count the same local staff twice");
+    }
     p1_institutions_.emplace(institution_id,
         P1Institution{country,institution_id,kind,level});
 }
@@ -242,6 +248,8 @@ inline std::pair<std::uint8_t,People> IntegratedWorld::p1_institution_legal_capa
         const std::string& institution_id)const {
     const auto& link=p1_institutions_.at(institution_id);
     const auto& service=public_institutions_.at(institution_id);
+    if(const auto* p=service_portfolio(link.kind);p&&has_cabinet(link.country))
+        return {0,policy_active(link.country,*p)?service.monthly_slots:0};
     const auto law_level=p2_rule(link.country,institution_id,
          P2ClauseKind::public_institution_level);
     const auto level=law_level?
@@ -256,7 +264,7 @@ inline P1InstitutionView IntegratedWorld::p1_institution_capacity(
     const auto& link=p1_institutions_.at(institution_id);
     const auto& service=public_institutions_.at(institution_id);
     People staff=0;
-    if(link.kind!=P1InstitutionKind::education) {
+    if(link.kind!=P1InstitutionKind::education&&!has_cabinet(link.country)) {
         staff=employed_by(service.operator_id);
     } else {
         // An operator can employ workers in multiple regions. Only the
@@ -291,9 +299,7 @@ inline P1InstitutionView IntegratedWorld::p1_institution_capacity(
                                      1'000'000+bonus,1'000'000);
     }
     const People staffed=std::min(slots,staff_capacity);
-    const bool funded=cash(service.operator_id)>0||
-        (has_country_treasury(link.country)&&
-         cash(country_treasury(link.country))>0);
+    const bool funded=p1_office_funded(link.country,service.operator_id);
     // Irregular conflict can interrupt a real paid institution's reach;
     // it neither destroys equipment nor creates fictional policing staff.
     const People staffed_and_funded=funded?staffed:0;
@@ -316,8 +322,13 @@ inline P1InstitutionView IntegratedWorld::p1_institution_capacity(
     // Apply regional reach to the target's legal/trait-constrained output.
     const auto decree=p1_region_decree_bonus_ppm(
         link.country,service.region,P1DecreeKind::public_service_reach);
-    const auto improved=std::min(staffed_and_funded,
+    auto improved=std::min(staffed_and_funded,
         phaseb::add_checked(lawful,p4_scaled(lawful,decree,1'000'000)));
+    if(const auto* p=service_portfolio(link.kind);p&&has_cabinet(link.country)) {
+        if(link.kind==P1InstitutionKind::healthcare)
+            improved=std::min(improved,phaseb::add_checked(service.provided,
+                stock(service.operator_id,service.region,service.good)));
+    }
     return {link.country,institution_id,link.kind,level,
             staff,slots,staffed,improved,funded};
 }
@@ -336,6 +347,7 @@ inline void IntegratedWorld::p1_vote_no_confidence(
     ensure(election.total_seats>0&&
            coalition_seats(parties,election)>election.total_seats/2,
            "P1 no-confidence motion lacks real absolute seat majority");
+    if(has_cabinet(country))change_trait(executive_head(country),"negotiator",false);
     p1_lost_confidence_[country]=today;
     p1_coalitions_.at(country).caretaker=true;
     events_.push_back("p1-parliament-no-confidence:"+country);
@@ -353,6 +365,14 @@ inline void IntegratedWorld::schedule_p1_cabinet_daily(
            !legal_basis.empty()&&!successor_prime.empty()&&
            governments_.at(country).head_of_state==incumbent_head,
            "P1 invalid cabinet formation");
+    if(has_cabinet(country)) {
+        ensure(separate_executive(country)?successor_prime!=incumbent_head:
+                   successor_prime==incumbent_head,"incompatible executive office");
+        if(successor_prime!=executive_head(country))
+            ensure(cabinet_candidate(country,successor_prime),"ineligible prime minister");
+        ensure(!p1_lost_confidence_.contains(country)||coalition.caretaker||
+               successor_prime!=executive_head(country),"ousted premier cannot reappoint self");
+    }
     // Share the exact Austrian source/parent/tag check with the staged
     // legal reviews; a generic same-ID attachment cannot block reform.
     if(p2_austrian_enactment_modifier_ppm(
@@ -433,13 +453,29 @@ inline void IntegratedWorld::phase_time_apply_p1_government(std::int64_t today) 
     for(const auto& [country,change]:it->second) {
         auto& government=governments_.at(country);
         if(change.replace_head)government.head_of_state=change.new_head;
-        if(change.replace_prime) {
+        bool install=change.replace_prime;
+        if(install&&has_cabinet(country)) {
+            const bool eligible=change.new_prime==executive_head(country)?
+                !retired_candidates_.contains(change.new_prime):
+                cabinet_candidate(country,change.new_prime);
+            const bool confidence=p1_authority(country).assembly_confidence_required;
+            if(!eligible||(confidence&&(p4_parliament_dissolved(country)||
+                (p1_lost_confidence_.contains(country)&&
+                 change.new_prime==executive_head(country))))) {
+                install=false;
+                events_.push_back("cabinet-formation-lapsed:"+country);
+                if(!change.replace_head)continue;
+            }
+        }
+        if(install) {
             government.prime_minister=change.new_prime;
             p1_coalitions_.at(country)=change.coalition;
             if(!change.coalition.caretaker)
                 p1_lost_confidence_.erase(country);
         }
         ++government.revision;
+        if(has_cabinet(country))refresh_cabinet(country,install||
+            (change.replace_head&&!separate_executive(country)));
         events_.push_back("p1-daily-government-effective:"+country);
     }
     p1_pending_.erase(it);

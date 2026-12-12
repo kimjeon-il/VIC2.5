@@ -647,20 +647,35 @@ static void automatic_budget_retains_real_coupon_only_financing() {
         return game.world().engine().base().core().core();
     };
     game.advance_day(obligation);
-    game.advance_day(); // The first actual coupon accrues, but cannot be paid.
-    check(core().country_fiscal("A").unpaid_coupons==1&&
-          core().country_fiscal("A").realized_revenue==500&&
-          core().cash("TREASURY")==0&&core().cash("STANDING_BIDDER")==100&&
-          core().sovereign_bond_principal("A")==365,
-          "unfunded authentic coupon must be visible before automatic financing");
-    check(core().country_fiscal("A").total_debt()==366,
-          "country debt stopped including unpaid bond coupons");
-    game.advance_day(); // Existing unpaid coupon is enough to derive an envelope.
+    auto no_bids=policies;
+    no_bids.bond_buyer_orders.clear();
+    p0::DailyGame unfunded(game.world(),no_bids);
+    unfunded.advance_day();
+    const auto& shortfall=unfunded.world().engine().base().core().core();
+    check(shortfall.country_fiscal("A").unpaid_coupons==1&&
+          shortfall.country_fiscal("A").realized_revenue==500&&
+          shortfall.cash("TREASURY")==0&&shortfall.cash("STANDING_BIDDER")==100&&
+          shortfall.sovereign_bond_principal("A")==365&&
+          shortfall.country_fiscal("A").total_debt()==366,
+          "without a bid, an unpaid coupon must remain a real liability");
+
+    // With the same opening ledger and a funded buyer, Stage1 now includes
+    // interest accruing today. The new security itself earns nothing today.
+    game.advance_day();
     check(core().sovereign_bond_principal("A")==366&&
-          core().country_fiscal("A").unpaid_coupons==1&&
-          core().cash("STANDING_BIDDER")==99&&
-          core().cash("INITIAL_HOLDER")==1&&core().cash("TREASURY")==0,
-          "coupon-only automatic envelope must fund actual dated coupon cash");
+          core().country_fiscal("A").unpaid_coupons==0&&
+          core().cash("STANDING_BIDDER")==99&&core().cash("INITIAL_HOLDER")==1&&
+          core().cash("TREASURY")==0&&core().financial().balanced(),
+          "a funded current coupon was delayed or charged twice");
+
+    p0::DailyGame catch_up(daily::SnapshotCodec::decode(
+        daily::SnapshotCodec::encode(unfunded.world())),policies);
+    catch_up.advance_day();
+    const auto& paid=catch_up.world().engine().base().core().core();
+    check(paid.sovereign_bond_principal("A")==367&&paid.cash("STANDING_BIDDER")==98&&
+          paid.country_fiscal("A").unpaid_coupons==0&&paid.cash("INITIAL_HOLDER")==2&&
+          paid.cash("TREASURY")==0&&paid.financial().balanced(),
+          "prior arrears plus today's coupon must be financed exactly once");
 }
 
 static void refinance_only_matured_sovereign_principal_with_existing_cash() {

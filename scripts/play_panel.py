@@ -56,6 +56,7 @@ class PlayPanel:
     EXPANSION = "A 민간 증설 시범판"
     SUPPLY = "A 공급망 복구 시범판"
     STAPLES = "A 가계 소비 시범판"
+    ECONOMY = "A 산업·가계·재정"
     STEEL = "A 철강·건설 시범판"
     HISTORY = "역사 지리 미리보기"
     TAX_LEVELS = {"매우 낮음": "very_low", "낮음": "low", "보통": "medium",
@@ -82,6 +83,8 @@ class PlayPanel:
             return "EDU-A"
         if choice == cls.CAMPAIGN:
             return "CAMPAIGN-A"
+        if choice == cls.ECONOMY:
+            return "ECONOMY-A"
         if choice == cls.STAPLES:
             return "STAPLES-A"
         if choice == cls.STEEL:
@@ -127,7 +130,7 @@ class PlayPanel:
         setup.grid(row=2, sticky="ew")
         ttk.Label(setup, text="시작·불러올 국가/시나리오:").grid(row=0, column=0, padx=(0, 6))
         choices = ("A", "B", self.FACTORY, *self.BUDGETS, self.LEGISLATURE,
-                   self.EDUCATION, self.CAMPAIGN, self.EXPANSION, self.SUPPLY, self.STAPLES, self.STEEL, self.HISTORY)
+                   self.EDUCATION, self.CAMPAIGN, self.EXPANSION, self.SUPPLY, self.STAPLES, self.ECONOMY, self.STEEL, self.HISTORY)
         self.selector = ttk.Combobox(setup, textvariable=self.country, values=choices,
                                      width=16, state="readonly")
         self.selector.grid(row=0, column=1, padx=(0, 8))
@@ -136,6 +139,9 @@ class PlayPanel:
         self.save_button = ttk.Button(setup, text="다른 이름으로 저장…", command=self.save)
         for column, button in enumerate((self.new_button, self.load_button, self.save_button), 2):
             button.grid(row=0, column=column, padx=(0, 5))
+        self.politics_window = None
+        self.politics_button = ttk.Button(setup, text="정치·내각", command=self.show_politics)
+        self.politics_button.grid(row=0, column=5, padx=(4, 0))
         self.history_label = ttk.Label(setup, text="미리 볼 국가:")
         self.history_label.grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.history_choice = ttk.Combobox(setup, width=16, state="readonly")
@@ -166,6 +172,10 @@ class PlayPanel:
         actions.grid(row=5, sticky="ew")
         self.step_button = ttk.Button(actions, text="하루 진행", command=self.step)
         self.step_button.grid(row=0, column=0, padx=(0, 12))
+        self.week_button = ttk.Button(actions, text="7일 진행", command=lambda: self._send("step 7"))
+        self.month_button = ttk.Button(actions, text="30일 진행", command=lambda: self._send("step 30"))
+        self.week_button.grid(row=0, column=1)
+        self.month_button.grid(row=0, column=2)
         self.ore_pact_button = ttk.Button(actions, text="광석 면제 협정 제안", command=self.propose_ore_pact)
         self.ore_pact_button.grid(row=3, column=0, sticky="w", padx=(0, 8), pady=(4, 0))
         self.tariff_label = ttk.Label(actions, text="수입 관세율(%):")
@@ -244,8 +254,221 @@ class PlayPanel:
         self.selector.focus_set()
         root.after(30, self._poll)
 
+    _laws = {
+        "old_age_pension": "노령 연금", "proportional_taxation": "비례 과세",
+        "no_schools": "학교 없음", "public_schools": "공립학교", "private_schools": "사립학교",
+        "religious_schools": "종교 학교", "no_social_security": "사회보장 없음",
+        "wage_subsidies": "임금 보조", "poor_laws": "구빈법", "chiefs_distribute_aid": "전통적 구호",
+        "no_workers_rights": "노동권 없음", "regulatory_bodies": "규제 기관", "worker_protections": "노동자 보호",
+        "no_home_affairs": "내무 치안법 없음", "no_police": "경찰 없음",
+        "no_health_system": "의료 제도 없음", "no_colonial_affairs": "식민 행정 없음",
+    }
+
+    def show_politics(self):
+        if not self.current or not self.current.get("politics"):
+            return
+        if self.politics_window and self.politics_window.winfo_exists():
+            self.politics_window.lift()
+            return
+        win = self.politics_window = tk.Toplevel(self.root)
+        win.title("VIC2.5 · 정치와 내각")
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(0, weight=1)
+        box = ttk.Frame(win, padding=16)
+        box.grid(sticky="nsew")
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(3, weight=1)
+        self.constitution = ttk.Label(box, font=("TkDefaultFont", 12, "bold"))
+        self.constitution.grid(row=0, sticky="w")
+        self.assembly = ttk.Label(box, justify="left", wraplength=760)
+        self.assembly.grid(row=1, sticky="ew", pady=(6, 8))
+        self.confidence_button = ttk.Button(box, text="현 연정 신임 확인 후 하루 진행",
+                                            command=lambda: self._send("confirm-cabinet"))
+        self.confidence_button.grid(row=2, sticky="w", pady=(0, 8))
+        self.show_department_options = tk.BooleanVar(win, value=False)
+        self.department_filter = ttk.Checkbutton(
+            box, text="미설치 부처와 설립 조건 보기", variable=self.show_department_options,
+            command=self._update_controls)
+        self.department_filter.grid(row=2, sticky="e", pady=(0, 8))
+        cols = ("office", "law", "minister", "title", "capacity", "operation", "pending")
+        table = self.cabinet_table = ttk.Treeview(box, columns=cols, show="headings",
+                                                  height=10, selectmode="browse")
+        for key, heading, width in zip(cols, ("부처", "시행 법률", "각료 · 담당", "직함",
+                                            "가용 / 전체", "대상 충족률", "발효 대기"),
+                                       (104, 130, 108, 132, 96, 92, 88)):
+            table.heading(key, text=heading)
+            table.column(key, width=width, anchor="center")
+        table.tag_configure("off", foreground="#747474")
+        table.grid(row=3, sticky="nsew")
+        table.bind("<<TreeviewSelect>>", lambda event: self._cabinet_selection())
+        controls = ttk.Frame(box)
+        controls.grid(row=4, sticky="ew", pady=(12, 4))
+        ttk.Label(controls, text="교체 후보").pack(side="left")
+        self.nominee = ttk.Combobox(controls, width=23, state="readonly")
+        self.nominee.pack(side="left", padx=8)
+        self.nominee.bind("<<ComboboxSelected>>", lambda event: self._cabinet_preview())
+        self.nominate_button = ttk.Button(controls, text="임명 제청 후 하루 진행",
+                                          command=self._nominate)
+        self.nominate_button.pack(side="left")
+        self.organize_button = ttk.Button(controls, command=self._organize)
+        self.organize_button.pack(side="right")
+        self.forecast = ttk.Label(box, justify="left", wraplength=750)
+        self.forecast.grid(row=5, sticky="ew", pady=4)
+        ttk.Label(box, text="서비스는 지역별 대상 인구, 기본 부처는 관청 인력 기준입니다. 인사와 조직 개편은 다음 날 다시 심사합니다."
+                  ).grid(row=6, sticky="w", pady=(4, 0))
+        ttk.Label(box, textvariable=self.notice, wraplength=750).grid(row=7, sticky="w")
+        self._update_controls()
+
+    def _refresh_politics(self, info, ready):
+        systems = ("족장제", "군주제", "신정", "대통령제 공화국", "의원내각제 공화국",
+                   "평의회 공화국", "식민 통치", "사회군주제", "기업 통치")
+        power = ("전제정", "과두정", "지주 선거", "재산 선거", "보통선거", "법적 일당제",
+                 "기술관료제", "막부", "신절대주의", "유기적 규제", "원로회", "제한 선거", "노동자 선거", "무정부")
+        chambers = ("무의회", "단원제", "양원제")
+        veto = ("거부권 없음", "재의결 가능", "절대 거부권")
+        justice = ("행정부 종속", "제한적 독립", "독립", "법률 미지정")
+        competition = ("경쟁 구도 미확정", "법적 일당제", "일당우위제", "양당제", "다당제")
+        offices = ("총선", "지방선거", "국가원수 선거", "상원선거", "지방 수반 선거")
+        system = systems[info["government"]]
+        title = f"{self.current['country']}  ·  {self.current['date']}    {system}  ·  {power[info['power']]}"
+        if info["read_only"]:
+            title += "  ·  열람 전용"
+        self.constitution.configure(text=title)
+        leader = (f"국가원수 {info['head']}   행정수반 {info['executive']}" if info["separate"]
+                  else f"국가원수 겸 행정수반 {info['head']}")
+        ruling = " + ".join(info["ruling"]) or "소속 정당 없음"
+        state = "관리내각" if info["caretaker"] else "현 정부"
+        lines = [f"{leader}     {state}  {ruling}   ·   정통성 {info['legitimacy']}/100",
+                 f"{chambers[info['legislature']]}  ·  {veto[info['veto']]}  ·  사법부 {justice[info['judiciary']]}"]
+        if info["legislature"]:
+            seats = " / ".join(f"{p} {n}석" for p, n in info["seats"].items()) or "개표 전"
+            if info["dissolved"]:
+                seats = "의회 해산"
+            lines.append(f"총 {info['total']}석  ·  정족수 {info['quorum']}석  ·  {seats}  ·  "
+                         + competition[info["competition"]])
+        for poll in sorted(info["polls"], key=lambda row: row["date"]):
+            method = ("비례대표", "다수대표")[poll["method"]]
+            result = "  ".join(f"{p} {n}석" for p, n in poll["seats"].items())
+            lines.append(f"다음 {offices[poll['office']]}  {poll['date']}  ·  {method}  ·  임기 {poll['term']}개월  {result}")
+        if not info["polls"]:
+            lines.append("예정된 선거 없음")
+        self.assembly.configure(text="\n".join(lines))
+        if info["caretaker"] and info["confidence"]:
+            self.confidence_button.grid()
+            self.confidence_button.state(["!disabled"] if ready and info["can_confirm"] else ["disabled"])
+        else:
+            self.confidence_button.grid_remove()
+        table = self.cabinet_table
+        for key, m in info["ministries"].items():
+            active = m["enabled"]
+            if not active and not self.show_department_options.get():
+                if table.exists(key):
+                    table.delete(key)
+                continue
+            law = self._laws.get(m["law"], m["law"]) or ("기본 행정" if active else "—")
+            owner = info["ministries"].get(m["owner"], {}).get("name", "")
+            assigned = f"{owner} 소관" if owner else "전통 구호" if m["work"] else "업무 없음"
+            pending = {"form": "설립", "merge": "통폐합"}.get(m["organization"], m["pending"])
+            row = (m["name"] if active else f"{m['name']} 업무", law,
+                   (m["holder"] or "공석") if active else assigned, m["title"] if active else "—",
+                   f"{m['served']} / {m['capacity']}" if active or m["work"] else "—",
+                   f"{m['operation']/10000:.1f}%" if active or m["work"] else "—", pending or "—")
+            if not table.exists(key):
+                table.insert("", "end", iid=key)
+            table.item(key, values=row, tags=() if active else ("off",))
+        available = sum(m["can_organize"] and not m["enabled"] for m in info["ministries"].values())
+        self.department_filter.configure(text=f"미설치 부처와 설립 조건 보기  ·  설립 가능 {available}")
+        if not table.selection():
+            table.selection_set("finance")
+        self._cabinet_selection()
+
+    def _cabinet_selection(self):
+        if not self.cabinet_table.selection() or not (self.current or {}).get("politics"):
+            return
+        key = self.cabinet_table.selection()[0]
+        row = self.current["politics"]["ministries"][key]
+        names = [x["id"] for x in row["choices"]]
+        prior = self.nominee.get()
+        self.nominee.configure(values=names)
+        self.nominee.set(prior if prior in names else next(iter(names), ""))
+        self._cabinet_preview()
+
+    def _cabinet_preview(self):
+        info = self.current["politics"]
+        key = self.cabinet_table.selection()[0]
+        row = info["ministries"][key]
+        enabled = row["can_replace"] and not (self.busy or self.closing or self.disconnected)
+        self.nominate_button.state(["!disabled"] if enabled else ["disabled"])
+        self.nominee.configure(state="readonly" if enabled else "disabled")
+        choice = next((p for p in row["choices"] if p["id"] == self.nominee.get()), None)
+        editable = row["can_organize"] and not (self.busy or self.closing or self.disconnected)
+        if row["parent"]:
+            self.organize_button.pack(side="right")
+        else:
+            self.organize_button.pack_forget()
+        self.organize_button.configure(text=("통폐합" if row["enabled"] else "독립 설립") + " 제청 후 하루 진행")
+        self.organize_button.state(["!disabled"] if editable else ["disabled"])
+        if row["organization"]:
+            message = "설립 대기 중" if row["organization"] == "form" else "통폐합 대기 중"
+        elif not row["enabled"]:
+            owner = info["ministries"].get(row["owner"], {}).get("name")
+            law = "임금보조 또는 노령연금" if key == "welfare" else "관련 법률 시행"
+            research = "연구 완료" if row["researched"] else "연구 필요"
+            message = (f"{row['name']} 독립 조건    {law} {'충족' if row['law_ok'] else '필요'}"
+                       f"   ·   {row['study']} {research}\n"
+                       + (f"현재 {owner} 담당" if owner else "전통적 구호 유지" if row["work"] else "시행 업무 없음"))
+            if row["work"]:
+                message += f"   ·   대상 {row['eligible']:,}명"
+            if editable:
+                message += f"   ·   설립 시 {row['title']} 한 자리 신설"
+            elif row["law_ok"] and row["researched"]:
+                message += "   ·   열람 전용" if info["read_only"] else "   ·   정부 개편 제한"
+        elif row["pending"]:
+            message = f"{row['pending']} 임명 대기 중입니다. 하루를 더 진행하면 발효 여부를 확인할 수 있습니다."
+        elif not row["can_replace"]:
+            message = ("열람 전용입니다." if info["read_only"] else
+                       "관리내각에서는 각료를 교체할 수 없습니다." if info["caretaker"] else
+                       "교체 가능한 후보가 없습니다." if not choice else "정부 개편이 제한되어 있습니다.")
+        elif choice:
+            relation = "연정 소속" if choice["allied"] else "연정 외부" if choice["party"] else "무소속"
+            stance = {-1: "현행법과 이견", 0: "입장 미확인", 1: "현행법 지지"}[choice["aligned"]]
+            ideology = {"reform": "개혁", "traditional": "전통"}.get(choice["ideology"], choice["ideology"])
+            message = (f"예상 정책    {choice['traits'] or '특성 없음'} → {choice['effects']}   ·   "
+                       f"정통성 {choice['legitimacy_delta']:+d}   ·   {stance}\n"
+                       f"{relation}  ·  {choice['party'] or '당적 없음'}  ·  {choice['group'] or '소속 집단 없음'}"
+                       f"  ·  {ideology}  ·  인기도 {choice['popularity']/10000:+.1f}%")
+        else:
+            message = "후보를 선택하세요."
+        if row["enabled"]:
+            duties = f"   ·   겸관 {row['duties']}" if row["duties"] else ""
+            message = (f"{row['title']}   {row['holder'] or '공석'}   ·   {row['traits'] or '특성 없음'}"
+                       f"   ·   {row['effects']}{duties}\n" + message)
+            if row["parent"]:
+                message += f"\n대상 {row['eligible']:,}명   ·   통폐합 시 {info['ministries'][row['parent']]['name']}로 이관하고 현 직책을 폐지합니다."
+        if row["enabled"] and row["tenure"]:
+            message += f"   ·   해당 직책 누적 재임 {row['tenure']:,}일"
+        self.forecast.configure(text=message)
+
+    def _organize(self):
+        key = self.cabinet_table.selection()[0]
+        row = self.current["politics"]["ministries"][key]
+        if row["can_organize"]:
+            action = "merge-ministry" if row["enabled"] else "form-ministry"
+            self._send(f"{action} {key}")
+
+    def _nominate(self):
+        key = self.cabinet_table.selection()[0]
+        self._send(f"minister {key} {self.nominee.get()}")
+
     def _update_controls(self):
         ready = not (self.busy or self.closing or self.disconnected)
+        politics = (self.current or {}).get("politics")
+        self.politics_button.state(["!disabled"] if ready and politics else ["disabled"])
+        if self.politics_window and self.politics_window.winfo_exists():
+            if politics:
+                self._refresh_politics(politics, ready)
+            else:
+                self.politics_window.destroy()
         for widget in (self.new_button, self.load_button):
             widget.state(["!disabled"] if ready else ["disabled"])
         history = self._history(self.current)
@@ -262,7 +485,14 @@ class PlayPanel:
         factory = self._industry(self.current)
         legislature = self._legislature(self.current)
         campaign = self._campaign(self.current)
-        direct_actions = not (history or factory or legislature or campaign or self._expansion(self.current)
+        economy = self._economy(self.current)
+        for button in (self.week_button, self.month_button):
+            button.state(["!disabled"] if ready and economy else ["disabled"])
+            if economy:
+                button.grid()
+            else:
+                button.grid_remove()
+        direct_actions = not (economy or history or factory or legislature or campaign or self._expansion(self.current)
                               or self._staples(self.current))
         can_campaign_act = self._campaign_can_act(self.current)
         pact = self.current.get("ore_trade_pact") if can_campaign_act else None
@@ -290,7 +520,7 @@ class PlayPanel:
             else:
                 widget.grid_remove()
         history_tax = history and "income_tax_ppm" in self.current
-        direct_tax = (ready and self.current and (direct_actions or history_tax)
+        direct_tax = (ready and self.current and (direct_actions or economy or history_tax)
                       and self.current["pending_income_tax_ppm"] is None)
         level_mode = bool(history_tax and self.current.get("taxation_law"))
         self.tax_label.configure(text="임금세 단계:" if level_mode else "소득세율(%):")
@@ -305,7 +535,7 @@ class PlayPanel:
             can_edit = (campaign_tax and ready and (campaign_party or widget is not self.tax_button)
                         if campaign else direct_tax)
             widget.state(["!disabled"] if can_edit else ["disabled"])
-            if (direct_actions or can_campaign_act or history_tax) and not (
+            if (direct_actions or economy or can_campaign_act or history_tax) and not (
                     level_mode and widget is self.tax_entry):
                 widget.grid()
             else:
@@ -420,6 +650,8 @@ class PlayPanel:
                                 choice = self.STEEL
                             else:
                                 choice = self.SUPPLY if self.current.get("supply_recovery") else self.CAMPAIGN
+                        elif self._economy(self.current):
+                            choice = self.ECONOMY
                         elif self._staples(self.current):
                             choice = self.STAPLES
                         elif self._expansion(self.current):
@@ -483,6 +715,10 @@ class PlayPanel:
     @staticmethod
     def _expansion(status):
         return bool(status and status.get("scenario") == "expansion-v1")
+
+    @staticmethod
+    def _economy(status):
+        return bool(status and status.get("scenario") == "industrial-economy-v1")
 
     @staticmethod
     def _staples(status):
@@ -696,6 +932,7 @@ class PlayPanel:
         factory = self._industry(status)
         expansion = self._expansion(status)
         staples = self._staples(status)
+        economy = self._economy(status)
         campaign = self._campaign(status)
         recovery = status.get("supply_recovery") if campaign else None
         steel = status.get("steel_chain") if campaign else None
@@ -706,6 +943,8 @@ class PlayPanel:
             perspective += " · 공급망 복구 시범판" if recovery else " · 공동 캠페인"
         elif expansion:
             perspective += " · 민간 증설 시범판"
+        elif economy:
+            perspective += " · 산업·가계·재정"
         elif staples:
             perspective += " · 가계 소비 시범판"
         elif self._budget(status):
@@ -768,6 +1007,48 @@ class PlayPanel:
                          "실제 국고 지급액을 보여줍니다.\n"
                          "일정 금액은 국고에 남겨 둡니다.")
             titles = ("재정", "생산 조건", "공장 재고·생산", "공공사업 지급")
+        elif economy:
+            data = status["economy"]
+            budget += (f"\n국채 원금 {data['bond']} · 미지급 이자 {data['arrears']}"
+                       f"\n오늘 상환 예정 {data['due']} · 공공사업 지급 {data['public_paid']}")
+            budget += f"\n행정력 {data['office_output']} · 관청 종이 재고 {data['paper']}"
+            rate = status["income_tax_ppm"]
+            pending = status["pending_income_tax_ppm"]
+            self.tax.set(self._percent(rate if pending is None else pending))
+            law = {"interventionism": "개입주의", "industry_banned": "산업 금지",
+                   "extraction_economy": "자원 수탈 경제"}.get(data["law"], data["law"])
+            policy = (f"{law} · 소득세 {self._percent(rate)}%\n"
+                      "세율을 올리면 실수령 임금이 줄어듭니다.\n"
+                      "실제 세수는 고용과 임금 지급에 따라 달라집니다.")
+            if pending is not None:
+                policy += f"\n{status['pending_income_tax_date']}부터 {self._percent(pending)}% 시행"
+            names = {"steel": "철강", "tools": "공구", "clothes": "의류",
+                     "groceries": "식품", "furniture": "가구", "engines": "엔진"}
+            if grid := data.get("power"):
+                policy += (f"\n전일 발전 {grid['generated']} · 송전 손실 {grid['loss']} · 잉여 {grid['curtailed']}"
+                           f"\n수전 {grid['delivered']} / 요청 {grid['requested']} · 부족 {grid['shortfall']}"
+                           f"\n누적 수전 {grid['total_delivered']} · 전기료 {grid['total_paid']}")
+            methods = {"arc": "전기로", "electric_sewing": "전동 재봉", "steam_engines": "증기기관",
+                       "crucible": "도가니", "converter": "전로", "wooden": "목제",
+                       "machined": "기계 가공", "loom": "직기", "power_loom": "동력 직기",
+                       "bakery": "제빵", "leavened": "팽창제", "fittings": "가구 조립",
+                       "": "가동 전"}
+            market = "\n".join(
+                f"{names[good]} · {methods.get(row['method'], row['method'])} · "
+                f"{row['batches']}회 · 재고 {row['stock']} · 단가 {row['price']}"
+                for good, row in data["lines"].items())
+            annex = "준공" if data["annex_open"] else f"대금 지급 {data['annex_paid']}/{data['annex_total']}회"
+            market += f"\n제빵공장 증설 · {annex}"
+            living = data["living_bp"]
+            score = "첫 주 집계 중" if living is None else f"{living / 100:.2f} (기준 100)"
+            diplomacy = (f"취업 {data['employed']}명 · 실업 {data['unemployed']}명\n"
+                         f"생활수준 {score}\n"
+                         f"추가 소비 가능 {data['upgraded']}명 / 집계 {data['observed']}명\n"
+                         "식품·의류·연료를 충족한 뒤 가구를 구매합니다.")
+            overdue = sum(row["wage_debt"] for row in data["lines"].values())
+            if overdue:
+                diplomacy += f"\n공장 체불 임금 {overdue}"
+            titles = ("재정과 국채", "소득세와 가계", "마지막 공정과 누적 생산", "고용과 주간 생활수준")
         elif staples:
             basket = status["household_staples"]
             policy = ("식량과 의류 우선\n"
@@ -925,7 +1206,7 @@ class PlayPanel:
         self.policy.set(policy)
         self.market.set(market)
         self.diplomacy.set(diplomacy or "현재 분쟁 없음.")
-        if not (factory or expansion or staples or self._legislature(status) or self._campaign(status)):
+        if not (factory or expansion or staples or economy or self._legislature(status) or self._campaign(status)):
             self.tariff.set(self._percent(status["tariff_ppm"]))
             self.tax.set(self._percent(status["income_tax_ppm"] if pending_tax is None else pending_tax))
         self.current = status
@@ -949,7 +1230,7 @@ class PlayPanel:
 
     def set_tariff(self):
         if (not self.current or self._industry(self.current) or self._legislature(self.current)
-                or self._expansion(self.current) or self._staples(self.current)):
+                or self._expansion(self.current) or self._staples(self.current) or self._economy(self.current)):
             return
         if self._history(self.current) and "grain_trade" not in self.current:
             return
