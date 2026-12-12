@@ -2131,7 +2131,7 @@ public:
             for(const auto& b:decisions.sovereign_financing)
                 managed.insert(b.country);
             plan[1].push_back([national_day,payroll_due,managed=std::move(managed),
-                               programs=decisions.public_budget,pensions=decisions.old_age_pensions,date,dim,
+                               programs=decisions.public_budget,date,dim,
                                today=world_.day_index()]
                               (phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
@@ -2161,20 +2161,8 @@ public:
                            valid_public_budget_recipient(c,public_program))
                             real_need=phaseb::add_checked(real_need,
                                 public_program.daily_spending_limit);
-                    for(const auto& pension:pensions) {
-                        if(pension.country!=country||
-                           c.p2_selected_law(country,"welfare")!="old_age_pension")continue;
-                        for(const auto& [id,row]:c.people().slices()) {
-                            (void)id;
-                            const auto& region=c.people().demographic(row.key.demographic).region;
-                            const auto wallet="HH:"+std::to_string(row.key.household);
-                            if(c.people().economic(row.key.economic).labor_class!="retired"||
-                               !c.is_sovereign_region(region,country)||
-                               c.people().household(row.key.household).region!=region||
-                               !c.has_actor(wallet)||wallet==fiscal.treasury)continue;
-                            real_need=phaseb::add_checked(real_need,times(row.count,pension.daily_per_retired_person));
-                        }
-                    }
+                    // Pensions draw only from the remaining Stage5 budget.
+                    // They must never create a new borrowing requirement.
                     // Opening contractual principal is a funding requirement,
                     // not new gross borrowing headroom (C-E4-4 / E4-5).
                     auto committed=c.sovereign_service_due(country,today);
