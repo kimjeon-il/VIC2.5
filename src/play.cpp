@@ -1016,7 +1016,9 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
             if(i<=ag::subsistence){
                 const auto& s=r.sites[i];
                 out<<R"(,"owner":)"<<json_string(ag::firm_names[s.owner])
-       <<R"(,"levels":)"<<s.levels<<R"(,"wage":)"<<s.wage<<R"(,"revenue":)"<<s.revenue
+       <<R"(,"levels":)"<<s.levels<<R"(,"jobs_per_level":)"<<ag::jobs_per_level(i,s.advanced)
+       <<R"(,"job_capacity":)"<<ag::job_capacity(i,s)<<R"(,"factory":)"<<ag::factory(i)
+       <<R"(,"wage":)"<<s.wage<<R"(,"revenue":)"<<s.revenue
        <<R"(,"cost":)"<<s.cost<<R"(,"advanced":)"<<s.advanced<<R"(,"efficiency":)"<<s.efficiency
        <<R"(,"produced":)"<<s.produced;
             }

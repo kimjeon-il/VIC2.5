@@ -30,19 +30,32 @@ inline void order(Region& r,Basket& items,Q limit){
         r.market[i].buy+=items[i];
     }
 }
-inline Q returns(const Region& r,int i,bool advanced) {
+// Staffing determines utilisation. Raw material and electricity quantities
+// are specified per full level, including when only part of a crew is hired.
+inline Basket input_orders(int i,bool advanced,Q workers) {
     const auto& recipe=recipes.at(i);
-    Q sales=recipe.volume*r.market[recipe.product].price;
-    const auto& m=r.market[recipe.product];
+    const Q staff=jobs_per_level(i,advanced);
+    const auto units=[&](Q full){return (full*workers+staff-1)/staff;};
+    Basket inputs{};
+    if(recipe.need)inputs[recipe.input]=units(recipe.need);
+    if(recipe.extra)inputs[recipe.second]=units(recipe.extra);
+    if(advanced)inputs[power]=units(24);
+    return inputs;
+}
+inline Q output_at(int i,bool advanced,Q workers) {
+    const Q volume=recipes.at(i).volume*workers/jobs_per_level(i,advanced);
+    return advanced?pct(volume,135):volume;
+}
+inline Q returns(const Region& r,int i,bool advanced) {
+    const auto staff=jobs_per_level(i,advanced);
+    const auto& m=r.market[recipes.at(i).product];
+    Q sales=output_at(i,advanced,staff)*m.price;
     if(m.sell)sales=pct(sales,std::min<Q>(100,15+ratio(m.sold,m.sell)));
-    Q outlay=r.sites[i].wage*labor_per_level;
-    if(recipe.need)outlay+=recipe.need*r.market[recipe.input].price;
-    if(recipe.extra)outlay+=recipe.extra*r.market[recipe.second].price;
-    if(advanced){
-        sales=pct(sales,135);
-        outlay+=24*r.market[power].price;
-    }
-    return sales-outlay;
+    return sales-r.sites[i].wage*staff-cost(r,input_orders(i,advanced,staff));
+}
+inline bool best_method(const Region& r,int i,const Rules& law) {
+    return law.mechanized&&i!=generator&&r.market[power].fill>60&&
+           (!factory(i)||r.market[power].sell>0)&&returns(r,i,true)>returns(r,i,false);
 }
 inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
     if(n.public_work.site<0&&n.priority>=0&&n.states[n.location].remaining(n.priority)>0)
@@ -51,7 +64,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
     Q best=0;
     for(int k=0;k<2;++k) {
         const auto& r=n.states[k];
-        if(n.jobless(b,k)+n.jobs(b,k,subsistence)<labor_per_level/2)continue;
+        const auto available=n.jobless(b,k)+n.jobs(b,k,subsistence);
         for(int i=0;i<construction;++i){
             const auto& s=r.sites[i];
             if(!r.remaining(i)||s.owner==state||(n.public_work.region==k&&n.public_work.site==i)||
@@ -60,7 +73,9 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
             const auto& q=r.market[recipes[i].product];
             if(!q.buy||q.sell>=q.buy+q.exports)continue;
             if(s.levels&&s.margin<0)continue;
-            const auto score=pct(returns(r,i,s.advanced),r.access)+
+            const bool method=s.levels?s.advanced:best_method(r,i,law);
+            if(available*2<jobs_per_level(i,method))continue;
+            const auto score=pct(returns(r,i,method),r.access)+
                 (i==n.focus?n.subsidy:0)-s.loss_days*5;
             if(score<=best)continue;
             auto owner=s.owner;
@@ -100,7 +115,7 @@ inline void finish(Nation& n,Project& p,bool government,Q work,Q& treasury) {
         // Investors also supply working capital when expanding a going
         // concern. These reserves leave the pool before they can fund wages.
         if(!government&&f.active&&s.levels&&n.pool>0&&f.cash<f.cost*10){
-            const Q equity=std::min({n.pool,f.cost*10-f.cash,s.wage*labor_per_level*8});
+            const Q equity=std::min({n.pool,f.cost*10-f.cash,s.wage*jobs_per_level(p.site,s.advanced)*8});
             n.pool-=equity;f.cash+=equity;
             const auto previous=std::max<Q>(1,f.cash-equity);
             f.public_pct=f.public_pct*previous/f.cash;
@@ -136,12 +151,11 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         auto& f=n.firms[s.owner];
         const bool commercial=i<construction;
         if(commercial&&s.levels&&n.days%7==0){
-            s.advanced=law.mechanized&&i!=generator&&r.market[power].fill>60&&
-                       returns(r,i,true)>returns(r,i,false);
+            s.advanced=best_method(r,i,law);
             if(s.loss_days>=28&&s.levels>1){--s.levels;s.loss_days=0;}
             const Q payroll=n.jobs(b,k,i)*s.wage;
             const auto change=s.margin<0?-std::clamp<Q>(-s.margin*2/std::max<Q>(1,payroll),1,4):
-                s.margin>payroll/10&&n.jobs(b,k,i)<s.levels*labor_per_level?1:0;
+                s.margin>payroll/10&&n.jobs(b,k,i)<job_capacity(i,s)?1:0;
             s.wage=std::clamp<Q>(s.wage+change,law.minimum_wage,55);
         }
         if(i==subsistence)s.wage=1;
@@ -149,7 +163,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         else if(i==construction)s.wage=30;
         else if(i>=office)s.wage=law.civil_wage;
         else if(i<=plantation)s.wage=law.serfdom?16:std::max<Q>(s.wage,law.homestead?25:19);
-        Q wanted=s.levels*jobs_per_level(i);
+        Q wanted=job_capacity(i,s);
         if(i==construction&&n.public_work.site<0&&n.investment.site<0)wanted=0;
         if(commercial&&!f.active)wanted=0;
         else if(commercial&&s.loss_days>=4&&s.produced>0) {
@@ -168,7 +182,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         if(job&&job->wage_per_month!=s.wage*30)b.release(p.id,job->count);
         else if(job&&job->count>wanted)b.release(p.id,job->count-wanted);
         // Peasants on unused land can take offers before returning to subsistence.
-        if(i==subsistence&&b.employed(p.id)&&b.slice(idle.id).count<labor_per_level)
+        if(i==subsistence&&b.employed(p.id)&&b.slice(idle.id).count<jobs_per_level(construction))
             b.release(p.id,b.employed(p.id));
         const auto keep=std::max<Q>(1,i==subsistence?b.employed(p.id):wanted);
         move(b,p,idle,b.slice(p.id).count-keep);
@@ -232,8 +246,7 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         Q employed=n.jobs(b,k,i);
         const Q bill=employed*s.wage;
         const auto& rec=recipes[i];
-        const Q required=bill+(rec.need?rec.need*r.market[rec.input].price*employed/labor_per_level:0)+
-            (rec.extra?rec.extra*r.market[rec.second].price*employed/labor_per_level:0);
+        const Q required=bill+cost(r,input_orders(i,s.advanced,employed));
         if(f.active&&required>f.cash&&f.limit>f.debt){
             const Q loan=std::min({required*2-f.cash,n.liquidity,f.limit-f.debt});
             n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
@@ -243,14 +256,10 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         const auto payroll=funded*s.wage;
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
         wages(r,i,payroll,law,n.flow);
-        Q volume=rec.volume*funded/labor_per_level;
-        if(s.advanced)volume=pct(volume,135);
-        s.produced=pct(volume,s.efficiency);s.revenue=0;
+        s.produced=pct(output_at(i,s.advanced,funded),s.efficiency);s.revenue=0;
         r.market[rec.product].sell+=s.produced;
         auto& inputs=book.inputs[i];
-        if(rec.need)inputs[rec.input]=(rec.need*funded+31)/labor_per_level;
-        if(rec.extra)inputs[rec.second]=(rec.extra*funded+31)/labor_per_level;
-        if(s.advanced)inputs[power]=(24*funded+31)/labor_per_level;
+        inputs=input_orders(i,s.advanced,funded);
         const Q target=cost(r,inputs);
         order(r,inputs,f.cash);
         const Q escrow=cost(r,inputs);

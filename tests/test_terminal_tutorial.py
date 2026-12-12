@@ -307,6 +307,12 @@ def main():
                 duty[3]["status"]["national"]["fiscal"]["consumption"] > 0 and
                 duty[5]["status"]["national"]["fiscal"]["consumption"] == 0,
                 str([row.get("error") for row in duty]))
+        factories = duty[1]["status"]["national"]["regions"]["PORT"]["groups"]
+        for plant, staff in (("mill", 28), ("workshop", 26), ("textile", 28), ("bakery", 24)):
+            site = factories[plant]
+            require(site["factory"] and site["jobs_per_level"] == staff and
+                    site["jobs"] <= site["job_capacity"] == site["levels"] * staff,
+                    "invalid factory capacity shown by panel")
         national = d / "집계 경제.sav"
         run_a = panel("new ECONOMY-A", "tax-level high", "government-wages low", "military-wage 3",
                       "priority hospital VALLEY", "focus mill", "subsidy 100", "tariff 20",

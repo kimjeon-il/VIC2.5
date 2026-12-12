@@ -74,6 +74,8 @@ inline daily::World start(const Opening& opening={}) {
             std::array{9,3,3,5,3,0,0,0,2,2,2,1,2,0,1,1,0,0,0};
         const auto id=b.demographic_profile({regions[k],23640,phaseb::Sex::female,
             "valley","local","citizen","free",b.default_health(),phaseb::Service::civilian});
+        // Changing a production method must not change the opening population.
+        constexpr std::array<Q,2> opening_workers{1278,902};
         Q workers=0;
         for(int i=0;i<groups;++i){
             Q count=1;
@@ -81,8 +83,8 @@ inline daily::World start(const Opening& opening={}) {
                 auto& s=r.sites[i];
                 s.levels=i==subsistence?r.arable-r.used():levels[i];s.owner=default_owners[i];
                 if(opening.scarcity&&i==mine)s.levels=0;
-                count=std::max<Q>(1,s.levels*jobs_per_level(i));
-            }else if(i==seekers)count=90;
+                count=std::max<Q>(1,job_capacity(i,s));
+            }else if(i==seekers)count=opening_workers[k]-workers;
             else if(i==owners)count=45;
             else count=workers*11/9;
             if(i<=seekers)workers+=count;

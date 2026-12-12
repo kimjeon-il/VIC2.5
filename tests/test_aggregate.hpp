@@ -4,6 +4,45 @@
 static const aggregate::Nation& economy_of(const daily::World& w) {
     return w.engine().base().core().core().national_economy().value();
 }
+static void check_factory_staffing(const daily::World& opening){
+    namespace ag=vic25::aggregate;
+    const auto run=[&](bool mechanized,bool electricity){
+        auto n=economy_of(opening);
+        auto people=opening.engine().base().core().core().people();
+        const auto before=n.money();
+        ag::Rules law;
+        law.civil_wage=32;law.mechanized=mechanized;
+        auto& r=n.states[1];
+        r.market[ag::power].price=1;
+        r.market[ag::power].sell=electricity?500:0;
+        ag::labor(n,people,1,law);
+        check(people.population()==4934&&n.money()==before,"factory change moved population or created cash");
+        ag::Book book;
+        ag::produce(n,people,book,1,law);
+        ag::Q payroll=0;
+        for(int i=ag::mill;i<=ag::bakery;++i){
+            const auto& s=r.sites[i];
+            const auto staff=ag::jobs_per_level(i,s.advanced);
+            const auto& recipe=ag::recipes.at(i);
+            check(s.advanced==(mechanized&&electricity)&&staff<32&&
+                  n.jobs(people,1,i)==staff*s.levels&&s.cost==s.wage*staff*s.levels,
+                  "factory method did not change hiring and payroll together");
+            check(s.produced>=s.levels*recipe.volume&&
+                  book.inputs[i][recipe.input]==s.levels*recipe.need&&
+                  book.inputs[i][ag::power]==(s.advanced?24*s.levels:0),
+                  "factory cut output or primary inputs along with staff");
+            check(ag::output_at(i,s.advanced,staff/2)<=ag::output_at(i,s.advanced,staff)/2&&
+                  ag::input_orders(i,s.advanced,staff/2)[recipe.input]==(recipe.need+1)/2,
+                  "partial crew produced a full level");
+            payroll+=s.cost;
+        }
+        return payroll;
+    };
+    const auto basic=run(false,true);
+    check(run(true,true)<basic&&run(true,false)==basic,"factory labour saving without power");
+    check(ag::jobs_per_level(ag::mine,true)==32&&ag::jobs_per_level(ag::construction)==32&&
+          ag::jobs_per_level(ag::office)==16,"factory rules leaked into other sectors");
+}
 static void check_aggregate(){
     namespace ag=vic25::aggregate;
     check(ag::policy::private_allocation("laissez_faire")==75&&
@@ -12,16 +51,24 @@ static void check_aggregate(){
     check(ag::price(20,20,10)==35&&ag::price(20,10,20)==5&&ag::price(20,0,0)==20&&
           ag::policy::throughput(100,0)==25&&ag::policy::throughput(95,40)==94,"price or shortage");
     auto world=aggregate::start();
+    check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();
     const auto cash=opening.cash("A")+opening.cash("SECTOR");
     const auto population=opening.people().population();
     std::string checkpoint;
+    ag::Q automated_days=0;
     for(int d=1;d<=366;++d){
         world.advance_day();
         const auto& c=world.engine().base().core().core();
         const auto& n=economy_of(world);
         check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money(),"lost sector cash");
         check(c.people().population()==population+n.births-n.deaths,"lost population");
+        for(int k=0;k<2;++k)for(int i=ag::mill;i<=ag::bakery;++i){
+            const auto& s=n.states[k].sites[i];
+            const auto capacity=ag::job_capacity(i,s);
+            check(n.jobs(c.people(),k,i)<=capacity,"factory has too many workers");
+            if(s.advanced&&s.produced)++automated_days;
+        }
         check(c.physical_inventory().empty()&&c.facilities().empty(),"detailed path ran");
         check(c.p3_attitudes().size()==c.people().slices().size(),"POP political projection");
         ag::Q imports=0;
@@ -147,6 +194,7 @@ static void check_aggregate(){
     ag::finance(borrower,treasury,blocked,0);
     check(borrower.defaulted&&borrower.crisis&&borrower.due>0&&borrower.flow.unfunded>0,
           "unserviceable national debt");
+    check(automated_days>0,"factories never automated");
     check(end.defaults==0&&end.value_added>0&&end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
           end.mechanized&&end.prospecting&&end.states[0].survey>=100,"missing national activity");
     for(int d=367;d<=1096;++d){

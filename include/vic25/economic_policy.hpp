@@ -16,6 +16,13 @@ constexpr Amount private_allocation(std::string_view law){
     return 50;
 }
 constexpr std::array<Amount,5> head_tax{400,550,700,850,1000};
+// VIC2.5 workers per building level, independent of opening population.
+// Full utilisation still means one complete recipe in either method.
+struct FactoryStaff {
+    Amount basic,automated;
+    constexpr Amount jobs(bool powered)const{return powered?automated:basic;}
+};
+constexpr FactoryStaff steel_mill{28,18},tool_shop{26,14},textile_mill{28,16},food_plant{24,16};
 constexpr Amount price_limit=75,market_weight=75;
 constexpr Amount quote(Amount base,Amount buy,Amount sell){
     const auto thin=std::min(buy,sell);

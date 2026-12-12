@@ -41,12 +41,16 @@ inline constexpr int railway=groups,port=groups+1,road=groups+2,shipping=groups+
 inline constexpr Q partner_price(int g){
     return base[g]+(g==ore?-2:g==clothes||g==tools||g==steel?7:0);
 }
-inline constexpr int labor_per_level=32;
-inline constexpr Q jobs_per_level(int i){
+inline constexpr bool factory(int i){return i>=mill&&i<=bakery;}
+inline constexpr Q jobs_per_level(int i,bool advanced=false){
+    if(i==mill)return policy::steel_mill.jobs(advanced);
+    if(i==workshop)return policy::tool_shop.jobs(advanced);
+    if(i==textile)return policy::textile_mill.jobs(advanced);
+    if(i==bakery)return policy::food_plant.jobs(advanced);
     if(i==subsistence)return 12;
     if(i==trade)return 12;
     if(i>=office)return i==office?16:10;
-    return labor_per_level;
+    return 32;
 }
 inline constexpr Q work_required=1200;
 inline Q pct(Q x,Q rate){
@@ -68,6 +72,9 @@ struct Building {
     Q levels{},wage{26},revenue{},cost{},margin{},loss_days{},produced{},efficiency{100};
     bool advanced{};
 };
+inline Q job_capacity(int i,const Building& s){
+    return s.levels*jobs_per_level(i,s.advanced);
+}
 struct Region {
     std::array<Cohort,groups> pop{};
     std::array<Building,subsistence+1> sites{};
