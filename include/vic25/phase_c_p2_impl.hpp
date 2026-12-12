@@ -435,6 +435,11 @@ IntegratedWorld::p2_active_modifiers(const std::string& country)const {
         if(old!=politics::catalogue().modifiers.end())
             resolved=old->second;
         const auto canonical=p2_catalog_canonical_choice(normalized);
+        // An older compact entry cannot stand in for a conditional service.
+        if(has_cabinet(country)&&!resolved.empty())
+            for(const auto& row:p2_catalog_115().modifiers)
+                if(row.source_id==canonical&&row.institution)
+                    resolved.erase(std::string(row.key));
         const auto source=raw.find(canonical);
         if(source!=raw.end())
             for(const auto& [key,effect]:source->second)
@@ -547,6 +552,16 @@ inline double IntegratedWorld::p2_catalog_modifier_value(
            "P2 invalid institutional effect level");
     // Institution modifiers are a projected effect of a genuine institutional
     // level, never an extra national account or invented facility.
+    if(has_cabinet(country)) {
+        const auto effects=p2_active_modifiers(country);
+        const auto it=effects.find(std::string(key));
+        if(it!=effects.end()&&it->second.boolean)return static_cast<double>(it->second.value_ppm);
+        std::int64_t ppm=it==effects.end()?0:it->second.value_ppm;
+        for(const auto& p:portfolios)
+            if(p.service!=P1InstitutionKind::administration)
+                ppm=phaseb::add_checked(ppm,institutional_effect_ppm(country,p.service,key));
+        return static_cast<double>(ppm)/1'000'000.0;
+    }
     if(institution_level>0) {
         double sourced=0;
         bool found=false;
@@ -621,6 +636,17 @@ inline std::int32_t IntegratedWorld::p2_political_strength_ppm(
            !politics::catalogue().has(law.domain,law.base_choice))continue;
         // Prefer exact source IG multipliers if they exist. The previous
         // simplified clout bonus remains a fallback for uncoded new laws.
+        if(*group_id&&has_cabinet(country)) {
+            const auto source=p2_catalog_canonical_choice(law.base_choice);
+            const auto& rows=p2_catalog_115().modifiers;
+            if(std::any_of(rows.begin(),rows.end(),[&](const auto& r){
+                return r.source_id==source&&r.key==metric&&r.institution;
+            })) {
+                strength=phaseb::add_checked(strength,static_cast<std::int64_t>(std::llround(
+                    p2_catalog_raw_modifier(source,metric,0)*1'000'000.0)));
+                continue;
+            }
+        }
         if(*group_id) {
             const auto original=politics::catalogue().modifier(
                 law.base_choice,metric);
@@ -730,6 +756,8 @@ inline std::int32_t IntegratedWorld::p2_political_strength_ppm(
 
 inline std::int32_t IntegratedWorld::p2_institution_factor_ppm(
         const std::string& country,P1InstitutionKind kind)const {
+    if(const auto* p=service_portfolio(kind);p&&has_cabinet(country))
+        return ministry_enabled(country,*p)?1'000'000:0;
     std::int32_t factor=1'000'000;
     for(const auto& [slot,id]:p2_active_base_) {
         (void)slot;
@@ -905,6 +933,17 @@ inline void IntegratedWorld::p2_submit_bill(P2Bill bill,std::int64_t today) {
     ensure(static_cast<unsigned>(bill.action)<=
                static_cast<unsigned>(P2BillAction::repeal_base),
            "P2 invalid legal bill operation");
+    if(has_cabinet(bill.country)) {
+        const auto no_level=[&](const auto& clauses) {
+            for(const auto& clause:clauses)
+                if(clause.kind==P2ClauseKind::public_institution_level&&
+                   p1_institutions_.contains(clause.target))
+                    ensure(!service_portfolio(p1_institutions_.at(clause.target).kind),
+                           "ministry service is based on real operation");
+        };
+        no_level(bill.proposed_base.clauses);
+        no_level(bill.proposed_amendment.clauses);
+    }
     std::set<std::string> affected_contests;
     for(const auto& transition:bill.transitions) {
         const auto contest=p4_contests_.find(transition.contest_id);

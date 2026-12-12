@@ -298,13 +298,9 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
         const auto supply=phaseb::add_checked(
             phaseb::mul_checked(nominal/needed,productive),
             phaseb::mul_checked(nominal%needed,productive)/needed);
-        auto output=supply;
-        if(has_cabinet(country)) {
-            int sum=0;
-            for(const auto& p:portfolios)
-                if(p.service==P1InstitutionKind::administration)sum+=minister_efficiency(country,p);
-            output=p4_scaled(supply,sum,3'000'000);
-        }
+        // Existing tax and dividend collection use this office output.
+        const auto output=has_cabinet(country)?
+            p4_scaled(supply,minister_efficiency(country,*portfolio("finance")),1'000'000):supply;
         v.office_output=phaseb::add_checked(v.office_output,output);
     }
     // Distinct P1 institutions are only charged once per legal family, not
@@ -465,6 +461,11 @@ inline P1BureaucracyView IntegratedWorld::p1_bureaucracy_with_population(
            deployment->second.country==country)
             v.commander_cost=phaseb::add_checked(
                 v.commander_cost,officer.cost);
+    }
+    if(has_cabinet(country)&&v.commander_cost>0) {
+        const auto gap=1'000'000-office_operation_ppm(country,"defence");
+        v.commander_cost=phaseb::add_checked(v.commander_cost,
+            p4_scaled(v.commander_cost,gap,1'000'000));
     }
     constexpr const char* bureaucracy_key="country_bureaucracy_add";
     auto legal=phaseb::add_checked(

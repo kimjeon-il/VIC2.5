@@ -2498,7 +2498,7 @@ public:
                             static_cast<int>(legal_ceiling),
                             fiscal.income_tax_ppm+step});
                         if(next>fiscal.income_tax_ppm&&next>=legal_floor)
-                            c.propose_tax_law(country,gov.prime_minister,
+                            c.propose_tax_law(country,c.executive_head(country),
                                                {majority},next);
                     }
                 });
@@ -4468,7 +4468,7 @@ public:
             });
         // An optional pension pays from actual remaining treasury funds;
         // it never participates in the Stage1 financing demand. Its authored
-        // money amount is independent of the catalog's unbound rate modifier.
+        // money amount is a ceiling on the welfare office's real delivery.
         std::shared_ptr<std::map<std::string,Money>> pension_receipts;
         if(!decisions.old_age_pensions.empty()) {
             if(decisions.observe_household_need_settlements)
@@ -4529,8 +4529,8 @@ public:
                     if(eligible<=0)continue;
                     // Same whole money units per person, not wallet ID
                     // priority. Any indivisible remainder stays in treasury.
-                    const Money per=std::min(program.daily_per_retired_person,
-                                             available/eligible);
+                    const Money per=std::min(c.executable_daily_pension(
+                        country,program.daily_per_retired_person,eligible),available/eligible);
                     if(per<=0)continue;
                     for(const auto& [wallet,n]:recipients) {
                         const Money payment=times(n,per);

@@ -266,6 +266,30 @@ def main():
             require(len(replies) == len(commands), f"unexpected panel replies: {replies}")
             return replies
 
+        nomination = d / "각료 임명.sav"
+        actions = panel("new ECONOMY-A", "minister finance A-C9", "minister finance A-C11",
+                        f"save {nomination}", "step 1", f"load ECONOMY-A {nomination}", "step 1", "quit")
+        require(not actions[1]["ok"] and all(actions[i]["ok"] for i in (0, 2, 3, 4, 5, 6)),
+                "cabinet command or save failed")
+        government = actions[0]["status"]["politics"]
+        require(government["head"] == government["executive"] and not government["separate"] and
+                len(government["ministries"]) == 10 and
+                government["ministries"]["finance"]["holder"] == "A-C8" and
+                actions[2]["status"]["politics"]["ministries"]["finance"]["pending"] == "A-C11" and
+                actions[4]["status"]["politics"]["ministries"]["finance"]["holder"] == "A-C11" and
+                actions[2]["status"] == actions[5]["status"] and actions[4]["status"] == actions[6]["status"],
+                "pending cabinet identity, executive or replay mismatch")
+        poll = panel("new LAW-A", "step 2", "minister finance A-C11", "confirm-cabinet", "step 1", "quit")
+        assembly = poll[1]["status"]["politics"]
+        require(assembly["separate"] and assembly["head"] != assembly["executive"] and
+                assembly["caretaker"] and assembly["can_confirm"] and
+                sum(assembly["seats"].values()) == 5 and len(assembly["polls"]) == 1 and
+                not poll[2]["ok"] and poll[3]["ok"] and not poll[4]["status"]["politics"]["caretaker"],
+                "election must precede a distinct confidence decision")
+        peer = panel("new CAMPAIGN-A", "inspect B", "minister finance B-C11", "quit")
+        require(peer[1]["status"]["politics"]["read_only"] and not peer[2]["ok"],
+                "foreign cabinet was editable")
+
         integrated = d / "통합 경제.sav"
         year = panel("new ECONOMY-A", "income-tax 15", "step 13", f"save {integrated}",
                      "step 20", "tariff 5", "quit")
@@ -688,7 +712,10 @@ def main():
                 actual["law_bill"]["phase"] == inactive["law_bill"]["phase"] == "effective" and
                 before["education"]["local_staff"] == actual["education"]["local_staff"] == 2 and
                 inactive["education"]["local_staff"] == 0 and
-                actual["education"]["usable_slots"] == 10 and
+                actual["politics"]["caretaker"] and
+                actual["politics"]["ministries"]["education"]["holder"] == "" and
+                actual["education"]["usable_slots"] ==
+                    actual["politics"]["ministries"]["education"]["served"] == 7 and
                 actual["education"]["school_primary"] > actual["education"]["comparison_primary"] > 0 and
                 inactive["education"]["usable_slots"] == 0 and
                 inactive["education"]["school_primary"] == inactive["education"]["comparison_primary"] ==

@@ -234,6 +234,12 @@ inline void IntegratedWorld::seed_p1_institution(
     const auto sovereign=sovereignty_.find(service.region);
     ensure(sovereign!=sovereignty_.end()&&sovereign->second==country,
            "P1 institution crosses sovereign jurisdiction");
+    if(has_cabinet(country))for(const auto& [id,existing]:p1_institutions_) {
+        if(existing.country!=country)continue;
+        const auto& other=public_institutions_.at(id);
+        ensure(other.operator_id!=service.operator_id||other.region!=service.region,
+               "cabinet services cannot count the same local staff twice");
+    }
     p1_institutions_.emplace(institution_id,
         P1Institution{country,institution_id,kind,level});
 }
@@ -362,6 +368,8 @@ inline void IntegratedWorld::schedule_p1_cabinet_daily(
     if(has_cabinet(country)) {
         ensure(separate_executive(country)?successor_prime!=incumbent_head:
                    successor_prime==incumbent_head,"incompatible executive office");
+        if(successor_prime!=executive_head(country))
+            ensure(cabinet_candidate(country,successor_prime),"ineligible prime minister");
         ensure(!p1_lost_confidence_.contains(country)||coalition.caretaker||
                successor_prime!=executive_head(country),"ousted premier cannot reappoint self");
     }

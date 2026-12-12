@@ -1,6 +1,21 @@
 #pragma once
 static void check_cabinet() {
     using namespace phasec;
+    std::map<std::string_view,int> rows;
+    for(const auto& row:p2_catalog_115().modifiers) {
+        if(!row.institution)continue;
+        const auto* source=p2_catalog_law(row.source_id);
+        check(source&&!row.boolean,"unassigned institution effect");
+        int matches=0;
+        for(const auto& p:portfolios)if(p.domain==source->group) {
+            ++matches;
+            ++rows[p.id];
+        }
+        check(matches==1,"catalogue row must have exactly one ministry");
+    }
+    check(rows.size()==7&&rows["interior"]==35&&rows["police"]==9&&
+          rows["health"]==11&&rows["education"]==9&&rows["welfare"]==14&&
+          rows["colonies"]==3&&rows["labor"]==1,"82 ministry source rows changed");
     const auto opening=[](P1GovernancePrinciple system,bool modern,bool funds,bool workers) {
         phasegh::World gh(24000);
         auto& geo=gh.seed_geography();
@@ -49,6 +64,10 @@ static void check_cabinet() {
           c.institutional_effect_ppm("A",P1InstitutionKind::education,
              "state_education_access_add")>0&&!c.ministry("A","police").enabled,
           "presidency or continuous school service failed");
+    const auto school=c.p2_catalog_modifier_value("A","state_education_access_add",5);
+    check(std::abs(school-0.625*m.operation_ppm/1'000'000)<0.000001&&
+          school==c.p2_catalog_modifier_value("A","state_education_access_add",1),
+          "flat/legacy/institutional school effect counted twice");
     const auto nominate=[&](std::string actor,std::string person) {
         phasegh::World::Plan plan;
         plan[9].push_back([actor,person,day=w.day_index()](phasegh::Stage& s) {

@@ -3085,6 +3085,7 @@ public:
     [[nodiscard]] const std::string& state_head(const std::string& country)const {
         return governments_.at(country).head_of_state;
     }
+    [[nodiscard]] bool can_confirm_cabinet(const std::string& country,std::int64_t today)const;
     [[nodiscard]] MinistryView ministry(const std::string&,const std::string&)const;
     void appoint_minister(const std::string&,const std::string&,const std::string&,
                           const std::string&,std::int64_t today);
@@ -3095,6 +3096,28 @@ public:
     }
     [[nodiscard]] std::int64_t institutional_effect_ppm(
         const std::string&,P1InstitutionKind,std::string_view)const;
+    [[nodiscard]] int office_operation_ppm(const std::string& country,
+                                            std::string_view office)const {
+        if(!has_cabinet(country))return 1'000'000;
+        const auto* p=portfolio(office);
+        ensure(p&&p->service==P1InstitutionKind::administration,"not a core office");
+        return static_cast<int>(p4_scaled(service_operation(country,p->service),
+            minister_efficiency(country,*p),1'000'000));
+    }
+    [[nodiscard]] Money executable_daily_pension(
+            const std::string& country,Money ceiling,People eligible)const {
+        if(!has_cabinet(country))return ceiling;
+        MinistryView view;
+        const auto operation=service_operation(country,P1InstitutionKind::welfare,&view);
+        if(!operation||eligible<=0)return 0;
+        // Equal shares, including when the bureau can serve only part of
+        // the eligible population. The programme's money ceiling still binds.
+        const auto rate=std::clamp<std::int64_t>(phaseb::add_checked(operation,
+            institutional_effect_ppm(country,P1InstitutionKind::welfare,
+                                      "state_welfare_payments_add")),0,1'000'000);
+        const auto authorized=p4_scaled(ceiling,rate,1'000'000);
+        return p4_scaled(authorized,std::min(eligible,view.served),eligible);
+    }
     [[nodiscard]] Money statutory_wage_floor(const std::string& country)const {
         const auto floor=p2_rule(country,country,
             P2ClauseKind::minimum_monthly_contract_wage).value_or(0);
@@ -3616,7 +3639,6 @@ public:
         ensure(ppm>=0&&ppm<=1'000'000,"invalid tax rate");
         ensure(national_income_tax_rate_permitted(country,ppm),
                "P2 national tax proposal outside binding legal rate limits");
-        const auto& g=governments_.at(country);
         ensure(executive_head(country)==proposer&&!has_pending_country_tax(country),
                "unauthorized or duplicate national income-tax bill");
         if(country_tax_uses_direct_executive(country)) {

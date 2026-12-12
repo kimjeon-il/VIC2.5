@@ -775,6 +775,20 @@ def run_industrial_economy(root, panel):
     assert panel.current["date"] == "2000-02-08" and panel.current["income_tax_ppm"] == 150000
     assert "엔진" in panel.market.get() and "누적 수전" in panel.policy.get()
     assert panel.current["economy"]["power"]["total_paid"] > 0
+    panel.politics_button.invoke()
+    root.update()
+    assert len(panel.cabinet_table.get_children()) == 10
+    assert "국가원수 겸 행정수반" in panel.assembly.cget("text")
+    assert "예상 집행 효율" in panel.forecast.cget("text")
+    choice = panel.nominee.get()
+    assert choice and panel.nominate_button.instate(["!disabled"])
+    panel.nominate_button.invoke()
+    wait(root, panel)
+    assert panel.current["politics"]["ministries"]["finance"]["pending"] == choice
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert panel.current["politics"]["ministries"]["finance"]["holder"] == choice
+    panel.politics_window.destroy()
 
 
 def run_household_staples(root, panel, save):

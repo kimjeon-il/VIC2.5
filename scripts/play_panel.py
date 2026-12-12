@@ -139,6 +139,9 @@ class PlayPanel:
         self.save_button = ttk.Button(setup, text="다른 이름으로 저장…", command=self.save)
         for column, button in enumerate((self.new_button, self.load_button, self.save_button), 2):
             button.grid(row=0, column=column, padx=(0, 5))
+        self.politics_window = None
+        self.politics_button = ttk.Button(setup, text="정치·내각", command=self.show_politics)
+        self.politics_button.grid(row=0, column=5, padx=(4, 0))
         self.history_label = ttk.Label(setup, text="미리 볼 국가:")
         self.history_label.grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.history_choice = ttk.Combobox(setup, width=16, state="readonly")
@@ -251,8 +254,172 @@ class PlayPanel:
         self.selector.focus_set()
         root.after(30, self._poll)
 
+    _portfolios = {
+        "interior": "내무부", "police": "경찰부", "education": "교육부", "health": "보건부",
+        "welfare": "사회복지부", "labor": "노동부", "colonies": "식민부", "finance": "재무부",
+        "foreign": "외교부", "defence": "국방부",
+    }
+    _laws = {
+        "old_age_pension": "노령 연금", "proportional_taxation": "비례 과세",
+        "no_schools": "학교 없음", "public_schools": "공립학교", "private_schools": "사립학교",
+        "religious_schools": "종교 학교", "no_social_security": "사회보장 없음",
+        "no_home_affairs": "내무 조직 없음", "no_police": "경찰 없음",
+        "no_health_system": "의료 제도 없음", "no_colonial_affairs": "식민 행정 없음",
+    }
+
+    def show_politics(self):
+        if not self.current or not self.current.get("politics"):
+            return
+        if self.politics_window and self.politics_window.winfo_exists():
+            self.politics_window.lift()
+            return
+        win = self.politics_window = tk.Toplevel(self.root)
+        win.title("VIC2.5 · 정치와 내각")
+        win.columnconfigure(0, weight=1)
+        win.rowconfigure(0, weight=1)
+        box = ttk.Frame(win, padding=16)
+        box.grid(sticky="nsew")
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(3, weight=1)
+        self.constitution = ttk.Label(box, font=("TkDefaultFont", 12, "bold"))
+        self.constitution.grid(row=0, sticky="w")
+        self.assembly = ttk.Label(box, justify="left", wraplength=760)
+        self.assembly.grid(row=1, sticky="ew", pady=(6, 8))
+        self.confidence_button = ttk.Button(box, text="현 연정 신임 확인 후 하루 진행",
+                                            command=lambda: self._send("confirm-cabinet"))
+        self.confidence_button.grid(row=2, sticky="w", pady=(0, 8))
+        cols = ("office", "law", "minister", "efficiency", "capacity", "operation", "pending")
+        table = self.cabinet_table = ttk.Treeview(box, columns=cols, show="headings",
+                                                  height=10, selectmode="browse")
+        for key, heading, width in zip(cols, ("부처", "시행 법률", "각료", "집행 효율",
+                                            "가용 / 전체", "운영률", "임명 대기"),
+                                       (108, 154, 86, 88, 104, 84, 96)):
+            table.heading(key, text=heading)
+            table.column(key, width=width, anchor="center")
+        table.tag_configure("off", foreground="#747474")
+        table.grid(row=3, sticky="nsew")
+        table.bind("<<TreeviewSelect>>", lambda event: self._cabinet_selection())
+        controls = ttk.Frame(box)
+        controls.grid(row=4, sticky="ew", pady=(12, 4))
+        ttk.Label(controls, text="교체 후보").pack(side="left")
+        self.nominee = ttk.Combobox(controls, width=23, state="readonly")
+        self.nominee.pack(side="left", padx=8)
+        self.nominee.bind("<<ComboboxSelected>>", lambda event: self._cabinet_preview())
+        self.nominate_button = ttk.Button(controls, text="임명 제청 후 하루 진행",
+                                          command=self._nominate)
+        self.nominate_button.pack(side="left")
+        self.forecast = ttk.Label(box, justify="left", wraplength=750)
+        self.forecast.grid(row=5, sticky="ew", pady=4)
+        ttk.Label(box, text="운영률은 법과 실제 자원으로 가능한 공급 비율입니다. 임명은 다음 날 시작 시 발효됩니다."
+                  ).grid(row=6, sticky="w", pady=(4, 0))
+        ttk.Label(box, textvariable=self.notice, wraplength=750).grid(row=7, sticky="w")
+        self._update_controls()
+
+    def _refresh_politics(self, info, ready):
+        systems = ("족장제", "군주제", "신정", "대통령제 공화국", "의원내각제 공화국",
+                   "평의회 공화국", "식민 통치", "사회군주제", "기업 통치")
+        power = ("전제정", "과두정", "지주 선거", "재산 선거", "보통선거", "법적 일당제",
+                 "기술관료제", "막부", "신절대주의", "유기적 규제", "원로회", "제한 선거", "노동자 선거", "무정부")
+        chambers = ("무의회", "단원제", "양원제")
+        veto = ("거부권 없음", "재의결 가능", "절대 거부권")
+        justice = ("행정부 종속", "제한적 독립", "독립", "법률 미지정")
+        competition = ("경쟁 구도 미확정", "법적 일당제", "일당우위제", "양당제", "다당제")
+        offices = ("총선", "지방선거", "국가원수 선거", "상원선거", "지방 수반 선거")
+        system = systems[info["government"]]
+        title = f"{self.current['country']}  ·  {self.current['date']}    {system}  ·  {power[info['power']]}"
+        if info["read_only"]:
+            title += "  ·  열람 전용"
+        self.constitution.configure(text=title)
+        leader = (f"국가원수 {info['head']}   행정수반 {info['executive']}" if info["separate"]
+                  else f"국가원수 겸 행정수반 {info['head']}")
+        ruling = " + ".join(info["ruling"]) or "소속 정당 없음"
+        state = "관리내각" if info["caretaker"] else "현 정부"
+        lines = [f"{leader}     {state}  {ruling}   ·   정통성 {info['legitimacy']}/100",
+                 f"{chambers[info['legislature']]}  ·  {veto[info['veto']]}  ·  사법부 {justice[info['judiciary']]}"]
+        if info["legislature"]:
+            seats = " / ".join(f"{p} {n}석" for p, n in info["seats"].items()) or "개표 전"
+            if info["dissolved"]:
+                seats = "의회 해산"
+            lines.append(f"총 {info['total']}석  ·  정족수 {info['quorum']}석  ·  {seats}  ·  "
+                         + competition[info["competition"]])
+        for poll in sorted(info["polls"], key=lambda row: row["date"]):
+            method = ("비례대표", "다수대표")[poll["method"]]
+            result = "  ".join(f"{p} {n}석" for p, n in poll["seats"].items())
+            lines.append(f"다음 {offices[poll['office']]}  {poll['date']}  ·  {method}  ·  임기 {poll['term']}개월  {result}")
+        if not info["polls"]:
+            lines.append("예정된 선거 없음")
+        self.assembly.configure(text="\n".join(lines))
+        if info["caretaker"] and info["confidence"]:
+            self.confidence_button.grid()
+            self.confidence_button.state(["!disabled"] if ready and info["can_confirm"] else ["disabled"])
+        else:
+            self.confidence_button.grid_remove()
+        table = self.cabinet_table
+        for key, name in self._portfolios.items():
+            m = info["ministries"][key]
+            active = m["enabled"]
+            law = self._laws.get(m["law"], m["law"]) or ("기본 행정" if active else "—")
+            row = (name, law, (m["holder"] or "공석") if active else "미설치",
+                   f"{m['efficiency']/10000:.1f}%" if active else "—",
+                   f"{m['served']} / {m['capacity']}" if active else "—",
+                   f"{m['operation']/10000:.1f}%" if active else "—", m["pending"] or "—")
+            if not table.exists(key):
+                table.insert("", "end", iid=key)
+            table.item(key, values=row, tags=() if active else ("off",))
+        if not table.selection():
+            table.selection_set("finance")
+        self._cabinet_selection()
+
+    def _cabinet_selection(self):
+        key = self.cabinet_table.selection()[0]
+        row = self.current["politics"]["ministries"][key]
+        names = [x["id"] for x in row["choices"]]
+        prior = self.nominee.get()
+        self.nominee.configure(values=names)
+        self.nominee.set(prior if prior in names else next(iter(names), ""))
+        self._cabinet_preview()
+
+    def _cabinet_preview(self):
+        info = self.current["politics"]
+        key = self.cabinet_table.selection()[0]
+        row = info["ministries"][key]
+        enabled = row["can_replace"] and not (self.busy or self.closing or self.disconnected)
+        self.nominate_button.state(["!disabled"] if enabled else ["disabled"])
+        self.nominee.configure(state="readonly" if enabled else "disabled")
+        choice = next((p for p in row["choices"] if p["id"] == self.nominee.get()), None)
+        if not row["enabled"]:
+            message = "현재 법률과 시나리오에는 이 부처가 설치되어 있지 않습니다."
+        elif row["pending"]:
+            message = f"{row['pending']} 임명 대기 중입니다. 하루를 더 진행하면 발효 여부를 확인할 수 있습니다."
+        elif not row["can_replace"]:
+            message = ("열람 전용입니다." if info["read_only"] else
+                       "관리내각에서는 각료를 교체할 수 없습니다." if info["caretaker"] else
+                       "교체 가능한 후보가 없습니다." if not choice else "정부 개편이 제한되어 있습니다.")
+        elif choice:
+            relation = "연정 소속" if choice["allied"] else "연정 외부" if choice["party"] else "무소속"
+            stance = {-1: "현행법과 이견", 0: "입장 미확인", 1: "현행법 지지"}[choice["aligned"]]
+            ideology = {"reform": "개혁", "traditional": "전통"}.get(choice["ideology"], choice["ideology"])
+            message = (f"{self._portfolios[key]}    예상 집행 효율 {row['efficiency']/10000:.1f}% → "
+                       f"{choice['efficiency']/10000:.1f}%    역량 {choice['skill']}/100    {stance}\n"
+                       f"{relation}  ·  {choice['party'] or '당적 없음'}  ·  {choice['group'] or '소속 집단 없음'}"
+                       f"  ·  {ideology}  ·  인기도 {choice['popularity']/10000:+.1f}%")
+        else:
+            message = "후보를 선택하세요."
+        self.forecast.configure(text=message)
+
+    def _nominate(self):
+        key = self.cabinet_table.selection()[0]
+        self._send(f"minister {key} {self.nominee.get()}")
+
     def _update_controls(self):
         ready = not (self.busy or self.closing or self.disconnected)
+        politics = (self.current or {}).get("politics")
+        self.politics_button.state(["!disabled"] if ready and politics else ["disabled"])
+        if self.politics_window and self.politics_window.winfo_exists():
+            if politics:
+                self._refresh_politics(politics, ready)
+            else:
+                self.politics_window.destroy()
         for widget in (self.new_button, self.load_button):
             widget.state(["!disabled"] if ready else ["disabled"])
         history = self._history(self.current)

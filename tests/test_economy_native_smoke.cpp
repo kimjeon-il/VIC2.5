@@ -1627,6 +1627,10 @@ static void industrial_year() {
         scarce.advance_day();
         check(!paid.household_pensions_paid.empty(),"active pension not settled");
     }
+    check(core(game).executive_head("A")=="HEAD"&&!core(game).separate_executive("A")&&
+          core(game).ministry("A","welfare").served>0&&
+          core(game).executable_daily_pension("A",5,2)==5&&
+          core(game).executable_daily_pension("A",5,100)<5,"real pension coverage");
     check(core(game).sovereign_bond_principal("A")==3650&&core(game).cash("SAVINGS")==513,
           "bond subscription or accrued coupons not settled");
     check(production(game,"groceries")>0&&production(scarce,"groceries")==0&&

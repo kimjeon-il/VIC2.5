@@ -2086,6 +2086,92 @@ void fiscal_status(std::ostringstream& out,const phasec::CountryFiscalView& fisc
     if(tariff_revenue>0)out<<",\"tariff_revenue\":"<<tariff_revenue;
 }
 
+void politics_status(std::ostringstream& out,const daily::World& w,const std::string& tag) {
+    const auto& c=w.engine().base().core().core();
+    if(!c.has_cabinet(tag))return;
+    const auto& order=c.p1_constitution(tag);
+    const auto& g=c.government(tag);
+    const auto& coalition=c.p1_coalition(tag);
+    const auto court=c.p1_judiciary_view(tag);
+    const auto legislature=c.p1_legislative_powers(tag);
+    const bool player=!(is_campaign_world(w)&&tag!="A");
+    const auto flag=[](bool b){return b?"true":"false";};
+    out<<R"(,"politics":{"government":)"<<static_cast<int>(order.governance)
+       <<R"(,"power":)"<<static_cast<int>(order.power)
+       <<R"(,"legislature":)"<<static_cast<int>(order.legislature)
+       <<R"(,"veto":)"<<static_cast<int>(legislature.veto)
+       <<R"(,"judiciary":)"<<(court.defined_by_law?static_cast<int>(court.kind):-1)
+       <<R"(,"head":)"<<json_string(c.state_head(tag))
+       <<R"(,"executive":)"<<json_string(c.executive_head(tag))
+       <<R"(,"separate":)"<<flag(c.separate_executive(tag))
+       <<R"(,"caretaker":)"<<flag(coalition.caretaker)
+       <<R"(,"can_confirm":)"<<flag(player&&c.can_confirm_cabinet(tag,w.day_index()))
+       <<R"(,"read_only":)"<<flag(!player)
+       <<R"(,"confidence":)"<<flag(c.p1_authority(tag).assembly_confidence_required)
+       <<R"(,"legitimacy":)"<<c.p1_legitimacy(tag).score
+       <<R"(,"dissolved":)"<<flag(c.p4_parliament_dissolved(tag))
+       <<R"(,"competition":)"<<static_cast<int>(c.p4_competition(tag).pattern)
+       <<R"(,"quorum":)"<<g.quorum<<R"(,"total":)"<<g.chamber_seats;
+    const auto seats=[&](const auto& counts){
+        bool first=true;
+        for(const auto& [id,n]:counts) {
+            if(!first)out<<',';
+            first=false;
+            out<<json_string(id)<<':'<<n;
+        }
+    };
+    out<<R"(,"ruling":[)";
+    bool first=true;
+    for(const auto& party:coalition.ruling_parties) {
+        if(!first)out<<',';
+        first=false;
+        out<<json_string(party);
+    }
+    out<<R"(],"seats":{)";
+    if(c.country_elections().contains(tag))seats(c.country_election(tag).seats);
+    out<<R"(},"polls":[)";
+    first=true;
+    for(const auto& [id,poll]:c.p4_contests()) {
+        if(poll.country!=tag||!poll.active)continue;
+        if(!first)out<<',';
+        first=false;
+        out<<R"({"office":)"<<static_cast<int>(poll.office)
+           <<R"(,"method":)"<<static_cast<int>(poll.method)
+           <<R"(,"term":)"<<poll.term_months<<R"(,"date":)"<<json_string(day_label(poll.next_poll_day))
+           <<R"(,"seats":{)";
+        if(c.p4_nonparliament_results().contains(id))seats(c.p4_nonparliament_results().at(id).seats);
+        out<<"}}";
+    }
+    out<<R"(],"ministries":{)";
+    first=true;
+    for(const auto& p:phasec::portfolios) {
+        const auto v=c.ministry(tag,std::string(p.id));
+        if(!first)out<<',';
+        first=false;
+        out<<json_string(v.id)<<R"(:{"law":)"<<json_string(v.law)
+           <<R"(,"enabled":)"<<flag(v.enabled)<<R"(,"holder":)"<<json_string(v.holder)
+           <<R"(,"pending":)"<<json_string(v.pending)
+           <<R"(,"can_replace":)"<<flag(player&&v.can_replace)
+           <<R"(,"efficiency":)"<<v.efficiency_ppm<<R"(,"operation":)"<<v.operation_ppm
+           <<R"(,"served":)"<<v.served<<R"(,"capacity":)"<<v.capacity
+           <<R"(,"choices":[)";
+        bool comma=false;
+        for(const auto& person:v.choices) {
+            const auto& profile=c.p1_characters().at(person.person);
+            if(comma)out<<',';
+            comma=true;
+            out<<R"({"id":)"<<json_string(person.person)<<R"(,"party":)"<<json_string(person.party)
+               <<R"(,"group":)"<<json_string(person.group)<<R"(,"skill":)"<<person.skill
+               <<R"(,"ideology":)"<<json_string(profile.ideology)
+               <<R"(,"popularity":)"<<profile.popularity_ppm
+               <<R"(,"aligned":)"<<person.alignment<<R"(,"allied":)"<<flag(person.allied)
+               <<R"(,"efficiency":)"<<person.efficiency_ppm<<'}';
+        }
+        out<<"]}";
+    }
+    out<<"}}";
+}
+
 std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
     const auto& world=game.world();
     const auto& engine=world.engine();
@@ -2098,6 +2184,7 @@ std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
        <<'-'<<std::setw(2)<<date.day<<"\""
        <<",\"commit\":"<<engine.commit_id();
     fiscal_status(out,fiscal,engine.commerce());
+    politics_status(out,world,tag);
     if(economy_world(world)) {
         economy_status(out,world);
         return out.str();
@@ -2612,6 +2699,37 @@ void run_panel() {
                     p0::DailyGame(std::move(next),std::move(policy))});
                 last_status=panel_status(replacement->game,replacement->tag);
                 session=std::move(replacement);
+            } else if(command=="minister"||command=="confirm-cabinet") {
+                if(!session)throw std::invalid_argument("start or load a trial first");
+                const auto tag=session->tag;
+                const auto& w=session->game.world();
+                const auto& core=w.engine().base().core().core();
+                if(!core.has_cabinet(tag)||(is_campaign_world(w)&&tag!="A"))
+                    throw std::invalid_argument("no editable cabinet for this country");
+                const auto today=w.day_index();
+                const auto actor=core.executive_head(tag);
+                phasegh::World::Plan order;
+                if(command=="minister") {
+                    const auto [name,id]=panel_token(arg);
+                    if(name.empty()||id.empty()||id.find(' ')!=std::string_view::npos)
+                        throw std::invalid_argument("minister requires office and candidate");
+                    order[9].push_back([tag,actor,today,office=std::string(name),person=std::string(id)]
+                                       (phasegh::Stage& s){
+                        s.phase_c().appoint_minister(tag,actor,office,person,today);
+                    });
+                } else {
+                    if(!arg.empty()||!core.can_confirm_cabinet(tag,today))
+                        throw std::invalid_argument("no recorded majority for caretaker cabinet");
+                    order[9].push_back([tag,actor,today](phasegh::Stage& s) {
+                        auto& c=s.phase_c();
+                        auto coalition=c.p1_coalition(tag);
+                        coalition.caretaker=false;
+                        c.schedule_p1_cabinet_daily(tag,c.state_head(tag),actor,std::move(coalition),
+                                                    today+1,"panel:recorded-majority");
+                    });
+                }
+                session->game.advance_day(order);
+                last_status=panel_status(session->game,tag);
             } else if(command=="ore-pact"&&arg.empty()) {
                 if(!session||!is_ore_pact_campaign(session->game.world()))
                     throw std::invalid_argument("the ore pact is available only in the current shared campaign");

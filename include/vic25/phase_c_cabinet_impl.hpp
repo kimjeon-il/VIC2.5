@@ -14,13 +14,33 @@ inline const std::string& IntegratedWorld::executive_head(const std::string& cou
 inline bool IntegratedWorld::ministry_enabled(const std::string& country,const Portfolio& p)const {
     if(p.service==P1InstitutionKind::administration)return true;
     const auto law=p2_selected_law(country,std::string(p.domain));
-    if(law)return *law!=p.abolished;
-    // A scenario may explicitly operate a service without a catalogue law.
-    return std::any_of(p1_institutions_.begin(),p1_institutions_.end(),[&](const auto& row){
-        return row.second.country==country&&row.second.kind==p.service;
-    });
+    return law&&*law!=p.abolished;
+}
+inline bool IntegratedWorld::can_confirm_cabinet(const std::string& country,
+                                                  std::int64_t today)const {
+    if(!has_cabinet(country)||!p1_coalition(country).caretaker||
+       !p1_authority(country).assembly_confidence_required||
+       p1_lost_confidence_.contains(country)||p4_parliament_dissolved(country)||
+       executive_head(country)==state_head(country)||
+       !country_elections_.contains(country))return false;
+    const auto due=p1_pending_.find(today);
+    if(due!=p1_pending_.end()&&due->second.contains(country))return false;
+    const auto& seats=country_election(country).seats;
+    People support=0;
+    for(const auto& party:p1_coalition(country).ruling_parties) {
+        if(!seats.contains(party))return false;
+        support=phaseb::add_checked(support,seats.at(party));
+    }
+    return support>=government(country).quorum;
 }
 inline bool IntegratedWorld::cabinet_locked(const std::string& country)const {
+    if(p1_authority(country).assembly_confidence_required&&country_elections_.contains(country)) {
+        const auto& seats=country_election(country).seats;
+        People backing=0;
+        for(const auto& id:p1_coalition(country).ruling_parties)
+            if(seats.contains(id))backing=phaseb::add_checked(backing,seats.at(id));
+        if(backing<government(country).quorum)return true;
+    }
     return p1_coalition(country).caretaker||
         p2_austrian_enactment_modifier_ppm(country,"country_block_government_reform_bool")!=0||
         (p1_authority(country).assembly_confidence_required&&p4_parliament_dissolved(country));
@@ -120,6 +140,13 @@ inline void IntegratedWorld::seed_cabinet(const std::string& country,
         std::map<std::string,MinisterProfile> profiles,bool separate) {
     ensure(stage_==-1&&commit_id_==0&&p1_constitutions_.contains(country)&&
            !has_cabinet(country),"cabinet needs an opening constitution");
+    std::set<std::pair<std::string,std::string>> workplaces;
+    for(const auto& [id,link]:p1_institutions_) {
+        if(link.country!=country)continue;
+        const auto& service=public_institutions_.at(id);
+        ensure(workplaces.emplace(service.operator_id,service.region).second,
+               "cabinet services cannot count the same local staff twice");
+    }
     for(const auto& [id,profile]:profiles) {
         ensure(p1_characters_.contains(id)&&p1_characters_.at(id).country==country&&
                p1_character_available(id)&&(profile.specialty.empty()||portfolio(profile.specialty))&&
@@ -202,7 +229,7 @@ inline int IntegratedWorld::service_operation(const std::string& country,
             if(link.country!=country||link.kind!=kind)continue;
             const auto& service=public_institutions_.at(id);
             const auto incorporated=p1_region_incorporated(service.region);
-            if(incorporated&&*incorporated==(kind==P1InstitutionKind::colonies))continue;
+            if(!incorporated||*incorporated==(kind==P1InstitutionKind::colonies))continue;
             capacity=phaseb::add_checked(capacity,service.monthly_slots);
             served=phaseb::add_checked(served,p1_institution_capacity(id).usable_slots);
         }

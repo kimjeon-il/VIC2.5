@@ -35,7 +35,7 @@ inline daily::World start(bool failed_harvest=false) {
     geo.seed_assignment(1,1);
     auto& d=geo.seed_core();
     auto& c=d.seed_core();
-    c.seed_actor("A",0);c.seed_actor("SAVINGS",4150);c.seed_actor("CIVIL",0);
+    c.seed_actor("A",0);c.seed_actor("SAVINGS",4150);c.seed_actor("CIVIL",31);
     c.seed_government("A","HEAD","HEAD",5,3);
     c.seed_p1_constitution("A",{phasec::P1GovernancePrinciple::monarchy,
         phasec::P1PowerDistribution::autocracy,phasec::P1LegislatureKind::none,
@@ -72,8 +72,15 @@ inline daily::World start(bool failed_harvest=false) {
         const auto resident=pop.seed_population(demo,employee,home,n-technicians,serial++);
         c.seed_actor("HH:"+std::to_string(home),n*40);
         if(owner=="SOURCE:grain")phasec::seed_campaign_cabinet(c,"A",resident);
-        if(owner=="SEEKERS")return;
-        c.seed_actor(owner,failed_harvest&&owner=="WORKS:groceries"?0:n*4200);
+        if(owner=="SEEKERS") {
+            // One existing adult works for the funded civilian provider.
+            // Transfer a month's opening float from the grain enterprise.
+            pop.hire(resident,1,"CIVIL","worker",31,{});
+            c.seed_public_institution("PENSION","CIVIL",district,"paper",20,20);
+            c.seed_p1_institution("A","PENSION",phasec::P1InstitutionKind::welfare,0);
+            return;
+        }
+        c.seed_actor(owner,failed_harvest&&owner=="WORKS:groceries"?0:n*4200-(owner=="SOURCE:grain"?31:0));
         if(owner.starts_with("WORKS:"))
             c.seed_shares("company:"+owner,"HH:"+std::to_string(home),100);
         pop.hire(resident,n-technicians,owner,"worker",310,{});

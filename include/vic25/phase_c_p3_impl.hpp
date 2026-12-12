@@ -695,14 +695,15 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
     std::map<std::string,std::array<std::int64_t,3>> hostility;
     for(const auto& [country,government]:governments_) {
         (void)government;
-        if(p3_groups_.empty())break;
+        if(p3_groups_.empty()&&cabinets_.empty())break;
+        const auto hostility_modifier=[&](const char* key){
+            return phaseb::add_checked(p3_trait_modifier_ppm(country,key),
+                institutional_effect_ppm(country,P1InstitutionKind::policing,key));
+        };
         hostility.emplace(country,std::array<std::int64_t,3>{{
-            p3_trait_modifier_ppm(country,
-                "state_radicalism_increases_violent_hostility_mult"),
-            p3_trait_modifier_ppm(country,
-                "state_radicalism_increases_cultural_erasure_mult"),
-            p3_trait_modifier_ppm(country,
-                "state_radicalism_increases_open_prejudice_mult")}});
+            hostility_modifier("state_radicalism_increases_violent_hostility_mult"),
+            hostility_modifier("state_radicalism_increases_cultural_erasure_mult"),
+            hostility_modifier("state_radicalism_increases_open_prejudice_mult")}});
     }
     // Unaffiliated, unshocked POPs keep their aggregate existing profile.
     // One national movement cannot allocate millions of duplicate, mostly
