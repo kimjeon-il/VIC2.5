@@ -1887,6 +1887,17 @@ public:
     [[nodiscard]] InfluenceView trade_influence(const std::string& source,
                                                   const std::string& target) const {
         InfluenceView view;
+        if(const auto& national=base().core().core().national_economy();
+           national&&(target=="A"||target=="B")){
+            for(int g=0;g<aggregate::goods;++g){
+                const auto& q=national->market[g];
+                const auto units=target=="A"?q.imports:q.exports;
+                view.target_total_imports=phaseb::add_checked(view.target_total_imports,
+                    phaseb::mul_checked(units,aggregate::partner_price(g)));
+            }
+            if((target=="A"&&source=="B")||(target=="B"&&source=="A"))
+                view.bilateral_imports=view.target_total_imports;
+        }
         for(const auto& fill:trade_.fills) {
             if(fill.buyer_country!=target ||
                fill.seller_country==target)continue;

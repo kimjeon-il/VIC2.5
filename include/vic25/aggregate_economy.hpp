@@ -37,6 +37,9 @@ inline constexpr std::array<Recipe,12> recipes{{
     {clothes,115,fiber,43},{food,148,grain,73},{power,185,wood,33}
 }};
 inline constexpr int railway=groups,port=groups+1,road=groups+2,shipping=groups+3;
+inline constexpr Q partner_price(int g){
+    return base[g]+(g==ore?-2:g==clothes||g==tools||g==steel?7:0);
+}
 inline constexpr int labor_per_level=32;
 inline constexpr Q jobs_per_level(int i){
     if(i==subsistence)return 12;

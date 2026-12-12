@@ -23,6 +23,18 @@ static void check_aggregate(){
         check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money(),"lost sector cash");
         check(c.people().population()==population+n.births-n.deaths,"lost population");
         check(c.physical_inventory().empty()&&c.facilities().empty(),"detailed path ran");
+        check(c.p3_attitudes().size()==c.people().slices().size(),"POP political projection");
+        ag::Q imports=0;
+        for(int i=0;i<ag::goods;++i)imports+=n.market[i].imports*ag::partner_price(i);
+        check(world.engine().trade_influence("B","A").bilateral_imports==imports,
+              "unsettled foreign exposure");
+        check(n.market[ag::power].imports==0&&n.market[ag::power].exports==0,"nonlocal electricity");
+        if(d==1){
+            check(n.states[0].health==0&&n.states[1].health>0&&n.states[0].education>0,
+                  "public services need local staff and supplies");
+            check(n.states[0].sites[ag::subsistence].levels==n.states[0].arable-n.states[0].used(),
+                  "subsistence must only use free land");
+        }
         if(d==47)checkpoint=daily::SnapshotCodec::encode(world);
         if(d==53){
             auto copy=daily::SnapshotCodec::decode(checkpoint);
@@ -70,6 +82,21 @@ static void check_aggregate(){
     check(rail.inland.used>road.inland.used&&rail.inland.freight<road.inland.freight&&
           rail.states[1].access>road.states[1].access&&sea.sea.used>0&&
           !isolated.market[ag::ore].taken&&!isolated.sea.used,"capacity or blockade bypass");
+    {
+        ag::Opening rural;rural.taxation="land_based_taxation";rural.land="homesteading";
+        rural.economic_system="laissez_faire";rural.welfare="no_social_security";
+        auto contrasting=ag::start(rural);
+        contrasting.advance_day();
+        const auto& other=economy_of(contrasting);
+        check(other.flow.land>0&&!other.flow.poll&&!other.flow.wages_tax&&!other.flow.welfare&&
+              other.share==75&&other.firms[ag::estates].worker_pct==65,"policy or land-tax base");
+        const auto before=daily::SnapshotCodec::encode(contrasting);
+        phasegh::World::Plan bad;
+        bad[9].push_back([](phasegh::Stage& s){s.phase_c().economic_order("HEAD","tariff",51);});
+        bool rejected=false;
+        try{contrasting.advance_day(bad);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected&&daily::SnapshotCodec::encode(contrasting)==before,"national day rollback");
+    }
     ag::Opening failure;failure.failure=true;
     failure.scarcity=true;failure.blockade=true;failure.disconnected=true;
     auto shocked=ag::start(failure);
@@ -89,5 +116,6 @@ static void check_aggregate(){
     ag::finance(borrower,treasury,blocked,0);
     check(borrower.defaulted&&borrower.crisis&&borrower.due>0&&borrower.flow.unfunded>0,
           "unserviceable national debt");
-    check(end.days==366&&end.completed&&end.public_done&&end.births&&end.deaths,"missing national activity");
+    check(end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
+          end.mechanized&&end.prospecting&&end.states[0].survey>=100,"missing national activity");
 }

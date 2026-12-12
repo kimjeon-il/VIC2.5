@@ -1007,6 +1007,7 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
             out<<json_string(ag::names[i])<<R"(:{"count":)"<<row.count<<R"(,"jobs":)"<<b.employed(p.id)
                <<R"(,"culture":)"<<json_string(dem.culture)<<R"(,"religion":)"<<json_string(dem.religion)
                <<R"(,"occupation":)"<<json_string(ag::professions[i])
+               <<R"(,"radical_ppm":)"<<(c.p3_attitudes().contains(p.id)?c.p3_attitudes().at(p.id).radical_ppm:0)
                <<R"(,"literacy":)"<<static_cast<int>(ed.literacy)
                <<R"(,"skill":)"<<static_cast<int>(ed.occupational_skill)
        <<R"(,"standard":)"<<p.standard<<R"(,"cash":)"<<p.cash<<R"(,"income":)"<<p.income

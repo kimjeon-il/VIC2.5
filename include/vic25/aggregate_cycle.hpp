@@ -47,16 +47,19 @@ inline Q returns(const Region& r,int i,bool advanced) {
 inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
     if(n.public_work.site<0&&n.priority>=0&&n.states[n.location].remaining(n.priority)>0)
         n.public_work={n.location,n.priority,state,0};
-    if(!law.private_share||n.investment.site>=0||n.pool<1200)return;
+    if(!law.private_share||n.investment.site>=0||n.pool<1'200)return;
     Q best=0;
     for(int k=0;k<2;++k) {
         const auto& r=n.states[k];
         if(n.jobless(b,k)+n.jobs(b,k,subsistence)<labor_per_level/2)continue;
         for(int i=0;i<construction;++i){
             const auto& s=r.sites[i];
-            if(!r.remaining(i)||s.owner==state||(n.public_work.region==k&&n.public_work.site==i))continue;
+            if(!r.remaining(i)||s.owner==state||(n.public_work.region==k&&n.public_work.site==i)||
+               (i<=plantation&&n.public_work.region==k&&n.public_work.site>=0&&n.public_work.site<=plantation&&
+                r.remaining(i)<2))continue;
             const auto& q=r.market[recipes[i].product];
             if(!q.buy||q.sell>q.buy*2)continue;
+            if(s.levels&&s.margin<0)continue;
             const auto score=pct(returns(r,i,s.advanced),r.access)+
                 (i==n.focus?n.subsidy:0)-s.loss_days*5;
             if(score<=best)continue;
@@ -271,8 +274,8 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     order(r,book.civil,treasury);
     const Q escrow=cost(r,book.civil);treasury-=escrow;
     book.public_ratio=ratio(escrow,requested);
-    const auto inactive=b.slice(r.pop[dependents].id).count;
-    if(law.welfare==1||law.welfare==2){
+    const Q inactive=b.slice(r.pop[dependents].id).count;
+    if (law.welfare==1||law.welfare==2){
         const auto target=law.welfare==1?inactive/4:n.jobless(b,k);
         auto& p=r.pop[law.welfare==1?dependents:seekers];
         const auto amount=pay(std::min(target,r.relief)*(law.welfare==1?4:6),out.welfare);
@@ -289,16 +292,23 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     const auto current=n.jobs(b,k,construction);
     const Q desired=current*44;
     const auto private_pct=n.investment.site<0?0:n.public_work.site<0?100:law.private_share;
-    book.private_budget=std::min(n.pool,pct(desired,private_pct));
+    const Q seed=n.investment.site>=0&&!n.firms[n.investment.firm].active?4000:0;
+    book.private_budget=std::min(std::max<Q>(0,n.pool-seed),pct(desired,private_pct));
     book.public_budget=n.public_work.site<0?0:std::min(treasury,pct(desired,100-private_pct));
     const auto funds=book.private_budget+book.public_budget;
     n.pool-=book.private_budget;treasury-=book.public_budget;
     book.builders=funds/44;
     if(book.builders<current)b.release(r.pop[construction].id,current-book.builders);
     wages(r,construction,book.builders*30,law,out);
-    book.works[wood]=book.builders/3;
-    book.works[steel]=book.builders/5;
-    book.works[tools]=book.builders/8;
+    if(law.mechanized){
+        book.works[steel]=book.builders/3;
+        book.works[tools]=book.builders/6;
+    }else{
+        book.works[wood]=book.builders/2;
+        book.works[fiber]=book.builders/5;
+        book.works[ore]=book.builders/5;
+        book.works[tools]=book.builders/10;
+    }
     order(r,book.works,book.builders*14);
 }
 inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law) {
@@ -361,7 +371,8 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     route.capacity=route.cut?0:100*std::min(a.roads,z.roads)+
         (a.rail+z.rail)*260+20*(a.roads+z.roads);
     sea.capacity=sea.cut||law.closed||law.blockade?0:std::min({z.ships*180,z.ports*210,n.jobs(b,1,trade)*26});
-    n.blockaded=sea.cut||law.blockade;n.transport_income=0;
+    n.blockaded=sea.cut||law.blockade;
+    n.transport_income=0;
     sea.freight=1+sea.distance/300;
     for(int g=0;g<goods;++g){
         auto& x=a.market[g];auto& y=z.market[g];
@@ -386,7 +397,7 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
             }
             // A finite partner market, with the same cash backing imports,
             // exports and foreign credit. Local electricity never enters it.
-            const Q quote=base[g]+(g==ore?-2:g==clothes||g==tools||g==steel?7:0);
+            const Q quote=partner_price(g);
             const Q duty=law.free[g]?0:(quote*law.trade_rate+99)/100;
             const Q room=law.embargo[g]?0:sea.capacity-sea.used;
             if(y.price>quote+sea.freight+duty){
@@ -463,7 +474,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     r.health=pct(n.jobs(b,k,hospital)*240,operation);
     r.relief=std::min(n.jobs(b,k,office)*40,r.civil*40*(1'000'000+law.welfare_effect[k])/1'000'000);
     const Q next_collection=pct(ratio(r.civil*160*(1'000'000+law.office_bonus)/1'000'000,n.population(b,k)),100-law.waste/10000);
-    n.innovation+=r.civil*2+r.education/50;
+    if(n.study<7)n.innovation+=r.civil*2+r.education/50;
     if(law.discovery&&r.survey<100)r.survey+=r.civil/4;
     const Q materials=allocation.delivered(r,book.works,ignored);
     const Q funds=book.public_budget+book.private_budget;
@@ -472,10 +483,11 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         const Q private_cost=used*book.private_budget/funds;
         n.private_paid+=private_cost;n.flow.construction_paid+=used-private_cost;
         treasury+=book.public_budget-(used-private_cost);n.pool+=book.private_budget-private_cost;
-        const Q work=pct(book.builders,ratio(materials,book.builders*12))*(1'000'000+law.construction_bonus)/1'000'000;
+        const Q per_crew=law.mechanized?2:1;
+        const Q work=pct(book.builders*per_crew,ratio(materials,book.builders*12))*
+            (1'000'000+law.construction_bonus)/1'000'000;
         n.capacity+=work;
-        const Q private_work=work*book.private_budget/funds;
-        finish(n,n.investment,false,private_work);finish(n,n.public_work,true,work-private_work);
+        // Credit the two queues once, after every state's material fills.
     }
     Q standard=0;
     for(int i=0;i<groups;++i) {
@@ -484,8 +496,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         const auto tax=collect(taxable,law.goods_tax,r.collection);
         p.cash-=p.spent+tax;n.flow.consumption+=tax;
         const auto count=b.slice(p.id).count;
-        const auto saving=std::min(std::max<Q>(0,p.cash-count*30),
-                                   std::max<Q>(0,p.income-p.spent-tax)/(i==owners?2:8));
+        const auto saving=std::max<Q>(0,p.cash-count*50)/(i==owners?8:30);
         p.cash-=saving;n.savings+=saving;n.liquidity+=saving/2;n.pool+=saving-saving/2;
         if(n.days%7==6){
             if(policy::deficit(p.spent+tax,p.needs)||p.cash<count*3)p.standard=std::max<Q>(1,p.standard-1);
@@ -555,7 +566,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
         const Q parent=f.parent>=0&&n.firms[f.parent].active?pct(f.dividend,f.parent_pct):0;
         if(parent)n.firms[f.parent].cash+=parent;
         const auto private_part=f.dividend-public_part-parent;
-        const Q workers=std::min(private_part, pct(f.dividend,f.worker_pct));
+        const Q workers=std::min(private_part,pct(f.dividend,f.worker_pct));
         for(int k=0;k<2;++k){
             auto& r=n.states[k];
             const auto distribute=[&](int group,Q total) {
@@ -585,7 +596,9 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     finance(n,treasury,law,anticipated);
     n.value_added=0;
     for(auto& f:n.firms){
-        f.limit=std::min<Q>(120'000,f.revenue*(n.crisis?2:6));
+        // Shrink credit gradually when a single day has no sales. It is
+        // always drawn from the same liquidity as domestic public debt.
+        f.limit=std::min<Q>(120'000,(6*f.limit+f.revenue*(n.crisis?2:10))/7);
         f.cost=f.revenue=f.dividend=f.interest=0;
     }
     std::array<Book,2> books{};
@@ -598,6 +611,12 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     }
     clear(n,law,b);
     for(int k=0;k<2;++k)settle(n,b,books[k],k,law,treasury);
+    const auto works_cost=n.private_paid+n.flow.construction_paid;
+    if(works_cost>0){
+        const auto private_work=n.capacity*n.private_paid/works_cost;
+        finish(n,n.investment,false,private_work);
+        finish(n,n.public_work,true,n.capacity-private_work);
+    }
     n.value_added+=n.transport_income+n.flow.civil+n.flow.army;
     companies_close(n,b,law,treasury);
     treasury+=n.flow.receipts();

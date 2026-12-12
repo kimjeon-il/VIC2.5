@@ -535,7 +535,7 @@ class PlayPanel:
             ("시장", "상품 기준가 시장가 내륙가 해안가 구매 공급 충족률 수입 수출"),
             ("기업", "기업 매출 비용 이익 현금 부채 배당 정부지분 최대점유"),
             ("사업장", "주 산업 소유기업 규모 고용 일급 산출 매출 비용 생산방식"),
-            ("POP", "주 소속 인구 고용 문해율 자격 소득 소비 생활수준"),
+            ("POP", "주 소속 인구 고용 문해율 자격 소득 소비 생활수준 급진화"),
             ("토지·교통", "주 경작지 철광산 유전 벌목장 어장 철도 접근성 징세율"),
             ("재정", "항목 금액 항목별설명"),
         ):
@@ -629,7 +629,7 @@ class PlayPanel:
                         p["jobs"], p["wage"], p["produced"], p["revenue"], p["cost"],
                         "전동화" if p["advanced"] else "기본")
                 row("POP", title, self._sites[name], p["count"], p["jobs"], f"{p['literacy']}%",
-                    p["skill"], p["income"], p["spent"], p["standard"])
+                    p["skill"], p["income"], p["spent"], p["standard"], f"{p['radical_ppm']/10000:.1f}%")
             def cap(site, total):
                 return f"{r['groups'][site]['levels']} / {total}"
             row("토지·교통", title, f"{r['used']} / {r['arable']}", cap("mine", r["iron"]),

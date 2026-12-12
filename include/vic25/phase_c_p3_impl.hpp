@@ -637,7 +637,7 @@ inline P3MovementView IntegratedWorld::p3_movement_view(
 }
 
 inline bool IntegratedWorld::p3_needs_daily_tick()const {
-    if(!p3_attitudes_.empty()||!p3_movements_.empty())return true;
+    if(aggregate_||!p3_attitudes_.empty()||!p3_movements_.empty())return true;
     if(p3_groups_.empty())return false;
     // Opt-in national group members have economically grounded attitudes
     // even without a food shortage; membership is a real POP reference.
@@ -662,6 +662,13 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
            "P3 political attitudes updated twice or out of calendar order");
     if(!p3_needs_daily_tick())return;
     std::set<Id> candidates;
+    // Aggregate occupational groups are already the political observation
+    // unit. Read the last funded basket, with no second consumption ledger.
+    std::map<Id,int> aggregate_gap;
+    if(aggregate_)for(const auto& region:aggregate_->states)for(const auto& pop:region.pop){
+        candidates.insert(pop.id);
+        aggregate_gap[pop.id]=static_cast<int>(100-aggregate::ratio(pop.spent,pop.needs))*10'000;
+    }
     for(const auto& [id,att]:p3_attitudes_) {
         (void)att;
         if(people_.has_slice(id))candidates.insert(id);
@@ -730,7 +737,8 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
              p3_fraction(shortage,row.count):0;
         // Count hardship once even when the staple gap is part of the basket.
         const auto living=living_.find(row.key.household);
-        const int deprivation=living==living_.end()||living->second.realized_bp<0?0:
+        const int deprivation=aggregate_gap.contains(id)?aggregate_gap.at(id):
+            living==living_.end()||living->second.realized_bp<0?0:
             std::max(0,10000-living->second.realized_bp)*100;
         // Both changes use actually observed economic conditions. Political
         // memory evolves gradually, not a fixed trait of religion/culture.
