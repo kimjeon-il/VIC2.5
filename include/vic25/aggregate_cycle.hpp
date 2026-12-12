@@ -587,7 +587,20 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         const Q draw=std::min({n.savings,n.liquidity,std::max<Q>(0,p.needs-p.cash)});
         n.savings-=draw;n.liquidity-=draw;p.cash+=draw;
         const auto available=std::min(p.cash,p.needs);
-        if(available<p.needs)for(auto& item:needs)item=item*available/p.needs;
+        if(available<p.needs){
+            // Fractional cuts can erase every item in a small household.
+            // Use the remaining budget for affordable necessities first.
+            const auto wanted=needs;
+            for(auto& item:needs)item=phaseb::mul_checked(item,available)/p.needs;
+            const auto staple=r.market[grain].price<=r.market[fish].price?grain:fish;
+            for(auto good:{staple,staple==grain?fish:grain,food,meat,wood,oil,fiber,clothes,power,tools}){
+                const Q room=available-taxed_cost(needs);
+                const Q extra=std::min(wanted[good]-needs[good],room/r.market[good].price);
+                if(!extra)continue;
+                needs[good]+=extra;
+                if(taxed_cost(needs)>available)needs[good]-=extra;
+            }
+        }
         order(r,needs,p.cash);
     }
 }

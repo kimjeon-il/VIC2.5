@@ -118,6 +118,15 @@ inline void household_demand(){
         for(auto& q:f.n.states[0].market)units+=q.buy;
         return units;
     };
+    Fixture poor;
+    poor.seed(0,ag::seekers,2,false);
+    auto& group=poor.n.states[0].pop[ag::seekers];
+    group.cash=10;group.standard=30;
+    ag::Book purchases;
+    ag::consume(poor.n,poor.b,purchases,0,poor.law);
+    const auto& basket=purchases.needs[ag::seekers];
+    ag::check(ag::cost(poor.n.states[0],basket)==10&&basket[ag::grain]+basket[ag::fish]==1,
+              "small household lost an affordable staple after its budget cut");
     ag::check(demand(true)==demand(false)&&demand(false)>0,
               "splitting one community changed total household demand");
 }
