@@ -9,7 +9,7 @@ struct Book {
     std::array<Basket,groups> needs{};
     std::array<Q,groups> next_cost{};
     std::array<Basket,construction> inputs{};
-    Basket civil{},works{};
+    Basket civil{},works{},upkeep{};
     Q public_ratio{},builders{},staff{},military{},private_budget{},public_budget{};
 };
 inline void move(phaseb::World& b,Cohort& from,Cohort& to,Q count) {
@@ -127,8 +127,10 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 const Q volume=output_at(i,method,staff);
                 const Q orders=std::max<Q>(0,h.orders-h.made)/n.observations;
                 const Q additional=std::min(volume,orders);
-                if(!additional)continue;
-                operating+=cost(r,input_orders(i,method,staff));
+                if(additional*4<volume)continue;
+                if(!idle&&s.levels&&n.jobs(b,k,i)*10<job_capacity(i,s)*9)continue;
+                const Q crew=(staff*additional+volume-1)/volume;
+                operating=crew*s.wage+cost(r,input_orders(i,method,crew));
                 const Q expected=h.sold?(q.price+h.revenue/h.sold)/2:q.price;
                 // Orders are local and the quote already includes transport.
                 // Applying inland access again would block a local restart.
@@ -451,6 +453,33 @@ inline void pensions(Nation& n,const phaseb::World& b,Q& treasury){
     }
     n.flow.unfunded+=total*(4-rate);
 }
+// Worn public infrastructure uses goods, never another construction slot.
+// Use last settled traffic. Reserve a month of payroll and welfare and
+// spread available unborrowed cash over the year before placing orders.
+inline void upkeep(Nation& n,std::array<Book,2>& books,Q& treasury,const Rules& law){
+    const auto& x=n.flow;
+    const Q reserve=30*(x.civil+x.army+x.welfare);
+    const Q allowance=std::max<Q>(0,treasury-x.raised-reserve)/365;
+    if(!allowance)return;
+    const Q road=n.inland.cut?0:n.inland.used;
+    const Q sea=(n.sea.cut||law.blockade||law.closed)?0:n.sea.used;
+    Q requested=0;
+    for(int k=0;k<2;++k){
+        auto& order=books[k].upkeep;
+        const auto& r=n.states[k];
+        order[wood]=road/36+(k?sea/30:0);
+        order[tools]=road/32+(k?sea/24:0);
+        order[steel]=(r.rail?road/24:0)+(k&&r.ports?sea/30:0);
+        requested+=cost(r,order);
+    }
+    if(!requested)return;
+    for(int k=0;k<2;++k){
+        auto& r=n.states[k];
+        auto& basket=books[k].upkeep;
+        order(r,basket,cost(r,basket)*std::min(requested,allowance)/requested);
+        treasury-=cost(r,basket);
+    }
+}
 inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law) {
     auto& r=n.states[k];
     // The dependants' share is a transfer within the regional population.
@@ -562,7 +591,9 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     n.value_added+=farm_site.revenue;
     today.output+=farm_site.produced*base[grain];
     const auto procurement=allocation.delivered(r,book.civil,ignored);
-    n.flow.procurement+=procurement;treasury+=cost(r,book.civil)-procurement;
+    const Q maintenance=allocation.delivered(r,book.upkeep,ignored);
+    n.flow.procurement+=procurement+maintenance;
+    treasury+=cost(r,book.civil)-procurement+cost(r,book.upkeep)-maintenance;
     const auto operation=pct(book.public_ratio,ratio(procurement,cost(r,book.civil)));
     r.civil=pct(n.jobs(b,k,office),operation);
     r.education=pct(n.jobs(b,k,school)*80,operation);
@@ -697,7 +728,11 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     for(auto& r:n.states)for(auto& s:r.sites)if(s.idle_days)++s.idle_days;
     n.flow={};n.capacity=0;n.private_paid=0;n.share=law.private_share;
     n.mechanized=law.mechanized;n.prospecting=law.discovery;
+    const Q capital_before=n.pool+n.liquidity;
     choose(n,law,b);
+    // Moving a deposit into the pool is not spending. Count only the
+    // equity that actually reaches an acquired or commissioned business.
+    today.investment=capital_before-n.pool-n.liquidity;
     if(n.investment.site>=0&&n.pool<12'000)
         subscribe(n,std::min(investable(n),12'000-n.pool));
     Q treasury=opening,anticipated=0;
@@ -725,13 +760,16 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         services(n,b,books[k],k,law,treasury);
     }
     if(law.welfare==1)pensions(n,b,treasury);
+    upkeep(n,books,treasury,law);
     for(int k=0;k<2;++k)consume(n,b,books[k],k,law);
     clear(n,law,b);
     for(int k=0;k<2;++k)settle(n,b,books[k],k,law,treasury,today);
     const auto works_cost=n.private_paid+n.flow.construction_paid;
     if(works_cost>0){
         const auto private_work=n.capacity*n.private_paid/works_cost;
+        const Q pool_before=n.pool;
         finish(n,n.investment,false,private_work,treasury);
+        today.investment+=pool_before-n.pool;
         finish(n,n.public_work,true,n.capacity-private_work,treasury);
     }
     n.value_added+=n.transport_income+n.flow.civil+n.flow.army;
@@ -739,7 +777,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     for(int k=0;k<2;++k)households_close(n,b,k);
     treasury+=n.flow.receipts();
     today.added=n.value_added;
-    today.investment=n.private_paid;
+    today.investment+=n.private_paid;
     today.population=b.population();
     today.jobless=n.jobless(b,0)+n.jobless(b,1);
     today.workforce=today.jobless+b.labor().employed;

@@ -82,6 +82,39 @@ inline void check_recovery(const daily::World& fixture){
         ag::labor(n,b,1,law);
         check(n.jobs(b,1,site)>0,"no hiring after takeover");
     }
+    {
+        // Credit is withdrawn during distress. A repaid principal is
+        // available to lend again, with no change in combined cash.
+        ag::Nation bank;
+        bank.liquidity=14'000;bank.savings=10'000;
+        check(!ag::investable(bank),"household buffer could be pledged to a project");
+        bank.liquidity+=500;
+        ag::Q treasury=0;
+        ag::Rules domestic;domestic.closed=true;
+        ag::finance(bank,treasury,domestic,15'000);
+        check(treasury==14'500&&!bank.liquidity&&!ag::investable(bank),"double use of domestic liquidity");
+        bank.days=29;bank.flow={};bank.crisis=30;
+        ag::finance(bank,treasury,domestic,0);
+        check(bank.rate>=1000&&bank.flow.redeemed&&bank.liquidity==bank.flow.redeemed+bank.flow.interest&&
+              treasury+bank.liquidity==14'500,"debt service did not restore liquidity");
+    }
+    {
+        // Real household consumption and the next wealth tier include
+        // distributed profit only after corporate expenses and tax.
+        auto n=base;
+        n.days=6;n.flow={};n.pool=120'000;
+        for(auto& f:n.firms)f.active=false;
+        auto& firm=n.firms[ag::industrial];
+        firm={};firm.active=true;firm.revenue=10'000;firm.cash=10'000;
+        auto b=pop;
+        auto& p=n.states[0].pop[ag::owners];
+        p.cash=500;p.standard=12;p.week_income=0;p.income=0;
+        p.week_next=4'000;p.week_needs=p.week_spent=3'000;
+        ag::Q treasury=0;
+        ag::companies_close(n,b,{},treasury);
+        ag::households_close(n,b,0);
+        check(firm.dividend==10'000&&p.standard==13&&!p.week_income,"distribution missed weekly review");
+    }
     // An unprofitable expansion must not consume the pool.
     base.days=base.observations=28;base.priority=-1;base.public_work={};base.investment={};
     for(auto& record:base.history){
