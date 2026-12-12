@@ -135,12 +135,16 @@ static void check_aggregate(){
         pensions.flow.raised=100;
         ag::Q available=110;
         pensions.states[0].relief=2;pensions.states[1].relief=3;
-        const auto first=pensions.states[0].pop[ag::dependents].cash;
-        const auto second=pensions.states[1].pop[ag::dependents].cash;
+        const auto household_cash=[&](int k){
+            ag::Q amount=0;
+            for(const auto& p:pensions.states[k].pop)if(p.id&&p.site==ag::dependents)amount+=p.cash;
+            return amount;
+        };
+        const auto first=household_cash(0),second=household_cash(1);
         ag::pensions(pensions,b,available);
         check(available==100&&pensions.flow.welfare==10&&pensions.flow.unfunded==10&&
-              pensions.states[0].pop[ag::dependents].cash-first==4&&
-              pensions.states[1].pop[ag::dependents].cash-second==6,"loan-funded or uneven pensions");
+              household_cash(0)-first==4&&
+              household_cash(1)-second==6,"loan-funded or uneven pensions");
         ag::Opening lean;lean.cash=0;
         auto pension=ag::start(lean);
         lean.welfare="no_social_security";

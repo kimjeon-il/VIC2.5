@@ -258,6 +258,11 @@ struct Annual {
             <<" treasury "<<treasury<<" pool "<<n.pool<<" bank "<<n.liquidity<<" foreign "<<n.foreign
             <<" debt "<<n.debt()<<" defaults "<<n.defaults<<" failures "<<n.failed<<" acquired "<<n.acquisitions
             <<" completed "<<n.completed<<" pop "<<people/days<<" stopped "<<stopped<<'\n';
+        if(year==10||year==30)
+            std::cerr<<"society "<<scenario<<" year "<<year<<" births "<<n.births
+                <<" deaths "<<n.deaths<<" migrated "<<n.migrated
+                <<" assimilated "<<n.states[0].assimilated+n.states[1].assimilated
+                <<" converted "<<n.states[0].converted+n.states[1].converted<<'\n';
     }
 };
 // Compare two lawful opening brackets on the same industry and population.
