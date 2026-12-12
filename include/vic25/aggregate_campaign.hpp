@@ -35,6 +35,7 @@ inline daily::World start(const Opening& opening={}) {
         law.scope="national";law.base_choice="law_"+choice;law.legal_basis="valley:charter";
         c.p2_seed_base(law);
     };
+    statute("distribution_of_power","autocracy");
     statute("economic_system",opening.economic_system);
     statute("taxation",opening.taxation);
     statute("bureaucracy","appointed_bureaucrats");
@@ -44,7 +45,7 @@ inline daily::World start(const Opening& opening={}) {
     statute("land_reform",opening.land);
     statute("trade_policy","protectionism");
     statute("migration","no_migration_controls");
-    c.seed_country_wage_tax_level("A",phasec::WageTaxLevel::medium);
+    c.seed_country_wage_tax_level("A",phasec::WageTaxLevel::low);
     d.seed_administrative_studies();
     d.seed_technology({"mechanization",{"statistics"},false});
     d.seed_technology({"surveying",{"mechanization"},false});
@@ -93,6 +94,7 @@ inline daily::World start(const Opening& opening={}) {
             auto& p=r.pop[i];
             p.id=b.seed_population(id,profile,home,count);
             p.cash=count*(i==owners?230:60);
+            if(i==owners)p.standard=28;
         }
     }
     n.population_at_start=b.population();

@@ -301,6 +301,12 @@ def main():
         require(peer[1]["status"]["politics"]["read_only"] and not peer[2]["ok"],
                 "foreign cabinet was editable")
 
+        duty = panel("new ECONOMY-A", "step 2", "consumption-tax add meat", "step 2",
+                     "consumption-tax remove meat", "step 1", "quit")
+        require(all(row["ok"] for row in duty[:6]) and
+                duty[3]["status"]["national"]["fiscal"]["consumption"] > 0 and
+                duty[5]["status"]["national"]["fiscal"]["consumption"] == 0,
+                str([row.get("error") for row in duty]))
         national = d / "집계 경제.sav"
         run_a = panel("new ECONOMY-A", "tax-level high", "government-wages low", "military-wage 3",
                       "priority hospital VALLEY", "focus mill", "subsidy 100", "tariff 20",

@@ -33,8 +33,8 @@ inline constexpr std::array default_owners{estates,estates,estates,estates,indus
 struct Recipe {Good product; Q volume; Good input=goods; Q need=0; Good second=goods; Q extra=0;};
 inline constexpr std::array<Recipe,12> recipes{{
     {grain,160},{meat,105,grain,22},{fiber,115},{wood,136},{ore,135,tools,7},
-    {oil,95,tools,10},{fish,120},{steel,81,ore,70,wood,26},{tools,70,steel,25},
-    {clothes,88,fiber,61},{food,133,grain,84},{power,185,wood,33}
+    {oil,95,tools,10},{fish,120},{steel,88,ore,43,wood,15},{tools,80,steel,19},
+    {clothes,115,fiber,43},{food,148,grain,73},{power,185,wood,33}
 }};
 inline constexpr int railway=groups,port=groups+1,road=groups+2,shipping=groups+3;
 inline constexpr int labor_per_level=32;
@@ -61,7 +61,7 @@ struct Cohort {
 };
 struct Building {
     int owner{};
-    Q levels{},wage{26},revenue{},cost{},loss_days{},produced{},efficiency{100};
+    Q levels{},wage{26},revenue{},cost{},margin{},loss_days{},produced{},efficiency{100};
     bool advanced{};
 };
 struct Region {
@@ -88,7 +88,7 @@ inline Q slots(const Region& r,phasec::P1InstitutionKind kind,bool nominal=false
     return 0;
 }
 struct Firm {
-    Q cash{},debt{},revenue{},cost{},profit{},dividend{},interest{},limit{},distress{},generation{};
+    Q cash{},debt{},revenue{},cost{},profit{},retained{},dividend{},interest{},limit{},distress{},generation{};
     // Remainder goes to the capital-owning class.
     int parent{-1};
     Q public_pct{},worker_pct{},parent_pct{};

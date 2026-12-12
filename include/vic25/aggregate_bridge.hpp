@@ -29,7 +29,7 @@ inline void Stage::national_cycle(bool population_only) {
     rules.welfare=welfare=="old_age_pension"?1:welfare=="poor_laws"?2:welfare=="wage_subsidies"?3:0;
     rules.participation=law("rights_of_women")=="womens_suffrage"?51:
         law("rights_of_women")=="no_womens_rights"?39:law("rights_of_women")=="women_in_the_workplace"?49:45;
-    rules.minimum_wage=law("labor_rights")=="worker_protections"?29:19;
+    rules.minimum_wage=law("labor_rights")=="worker_protections"?29:15;
     rules.trade_rate=law("trade_policy")=="free_trade"?0:n.duty;
     rules.closed=law("trade_policy")=="isolationism"||law("trade_policy")=="sakoku";
     const auto admin=c.p1_bureaucracy("A");

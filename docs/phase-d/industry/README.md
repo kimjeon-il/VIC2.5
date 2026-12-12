@@ -1,5 +1,7 @@
 # VIC2.5 Phase D-I1~I5 — 산업 시스템 상세 설계 색인
 
+> 새 기본 캠페인에는 [현행 경제 정책 2.0](../../phase-c/economy/ECONOMIC_ADRS.md)을 먼저 적용한다. 아래 상세 설계와 인수 조건 중 변경된 부분은 구형 저장과 해당 특수 시나리오에 한정한다.
+
 > **상태: 산업 D-I1~I5 세부 설계 확정 / C++ 산업 엔진·45개 자동 인수시험 미실행**  
 > **계약:** `phase-d-industry/1.0` · 2026-11-04 · 브랜치 `work/phase-d-design`  
 > 상위: `phase-d-common/1.0`, `pop-design/1.1`, `phase-c-common/economy/politics/military/integration/1.0`, `phase-d-construction/1.0`.  

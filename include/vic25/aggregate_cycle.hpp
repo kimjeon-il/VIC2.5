@@ -31,7 +31,7 @@ inline void order(Region& r,Basket& items,Q limit){
     }
 }
 inline Q returns(const Region& r,int i,bool advanced) {
-    const auto& recipe=recipes[i];
+    const auto& recipe=recipes.at(i);
     Q sales=recipe.volume*r.market[recipe.product].price;
     const auto& m=r.market[recipe.product];
     if(m.sell)sales=pct(sales,std::min<Q>(100,15+ratio(m.sold,m.sell)));
@@ -117,22 +117,24 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             s.advanced=law.mechanized&&i!=generator&&r.market[power].fill>60&&
                        returns(r,i,true)>returns(r,i,false);
             if(s.loss_days>=28&&s.levels>1){--s.levels;s.loss_days=0;}
-            const auto change=s.loss_days>=5?-1:s.revenue>s.cost&&n.jobs(b,k,i)<s.levels*labor_per_level?1:0;
+            const Q payroll=n.jobs(b,k,i)*s.wage;
+            const auto change=s.margin<0?-std::clamp<Q>(-s.margin*2/std::max<Q>(1,payroll),1,4):
+                s.margin>payroll/10&&n.jobs(b,k,i)<s.levels*labor_per_level?1:0;
             s.wage=std::clamp<Q>(s.wage+change,law.minimum_wage,55);
         }
         if(i==subsistence)s.wage=1;
         else if(i==barracks)s.wage=20+n.military*4;
         else if(i==construction)s.wage=30;
         else if(i>=office)s.wage=law.civil_wage;
-        else if(i<=plantation)s.wage=law.serfdom?20:law.homestead?32:27;
+        else if(i<=plantation)s.wage=law.serfdom?16:std::max<Q>(s.wage,law.homestead?25:19);
         Q wanted=s.levels*jobs_per_level(i);
         if(i==construction&&n.public_work.site<0&&n.investment.site<0)wanted=0;
         if(commercial&&!f.active)wanted=0;
-        else if(commercial&&s.loss_days>=4&&s.cost>0){
-            // Use the paid share of the last run to reduce excess shifts.
-            // A new order can still reopen a temporarily idle plant.
-            const Q sold=ratio(s.revenue,s.cost);
-            wanted=pct(wanted,std::clamp<Q>(sold,15,90));
+        else if(commercial&&s.loss_days>=4&&s.produced>0) {
+            const auto& q=r.market[recipes[i].product];
+            const auto share=ratio(q.sold,q.sell);
+            const Q replacement=n.jobs(b,k,i)*share/100;
+            wanted=std::min(wanted,std::max<Q>(2,replacement+1));
         }
         if(i==trade&&!f.active)wanted=0;
         if(i>=mill&&i!=subsistence){
@@ -144,8 +146,9 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         if(job&&job->wage_per_month!=s.wage*30)b.release(p.id,job->count);
         else if(job&&job->count>wanted)b.release(p.id,job->count-wanted);
         // Peasants on unused land can take offers before returning to subsistence.
-        if(i==subsistence&&b.employed(p.id))b.release(p.id,b.employed(p.id));
-        const auto keep=std::max<Q>(1,i==subsistence?1:wanted);
+        if(i==subsistence&&b.employed(p.id)&&b.slice(idle.id).count<labor_per_level)
+            b.release(p.id,b.employed(p.id));
+        const auto keep=std::max<Q>(1,i==subsistence?b.employed(p.id):wanted);
         move(b,p,idle,b.slice(p.id).count-keep);
     }
     for(int i=0;i<=subsistence;++i){
@@ -206,8 +209,11 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         auto& s=r.sites[i];auto& f=n.firms[s.owner];
         Q employed=n.jobs(b,k,i);
         const Q bill=employed*s.wage;
-        if(f.active&&bill>f.cash&&f.limit>f.debt){
-            const Q loan=std::min({bill*2-f.cash,n.liquidity,f.limit-f.debt});
+        const auto& rec=recipes[i];
+        const Q required=bill+(rec.need?rec.need*r.market[rec.input].price*employed/labor_per_level:0)+
+            (rec.extra?rec.extra*r.market[rec.second].price*employed/labor_per_level:0);
+        if(f.active&&required>f.cash&&f.limit>f.debt){
+            const Q loan=std::min({required*2-f.cash,n.liquidity,f.limit-f.debt});
             n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
         }
         const Q funded=std::min(employed,f.cash/s.wage);
@@ -215,7 +221,6 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         const auto payroll=funded*s.wage;
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
         wages(r,i,payroll,law,n.flow);
-        const auto& rec=recipes[i];
         Q volume=rec.volume*funded/labor_per_level;
         if(s.advanced)volume=pct(volume,135);
         s.produced=pct(volume,s.efficiency);s.revenue=0;
@@ -324,12 +329,13 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         const auto basic=cheap(grain,fish);
         items[basic]+=staple*2/3;
         items[cheap(basic,standard>15?meat:food)]+=staple-staple*2/3;
-        items[food]+=count*standard/130;
-        items[meat]+=count*standard/170;
-        items[standard<12?cheap(fiber,clothes):clothes]+=count*(standard+5)/145;
+        const auto discretionary=count*(standard+std::max<Q>(0,standard-15)*5);
+        items[food]+=discretionary/130;
+        items[meat]+=discretionary/170;
+        items[standard<12?cheap(fiber,clothes):clothes]+=(discretionary+count*5)/145;
         items[cheap(wood,oil)]+=count/8;
         if(standard>=8)items[power]+=count*std::min<Q>(16,standard)/170;
-        items[tools]+=count*standard/430;
+        items[tools]+=discretionary/300;
         return items;
         };
         needs=basket(p.standard);
@@ -380,7 +386,7 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
             }
             // A finite partner market, with the same cash backing imports,
             // exports and foreign credit. Local electricity never enters it.
-            const Q quote=base[g]+(g==ore?-3:g==clothes?5:0);
+            const Q quote=base[g]+(g==ore?-2:g==clothes||g==tools||g==steel?7:0);
             const Q duty=law.free[g]?0:(quote*law.trade_rate+99)/100;
             const Q room=law.embargo[g]?0:sea.capacity-sea.used;
             if(y.price>quote+sea.freight+duty){
@@ -440,7 +446,8 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         f.cash+=requested-paid;s.cost+=paid;f.cost+=paid;
         s.revenue=allocation.sold(r,recipes[i].product,s.produced);
         f.revenue+=s.revenue;f.cash+=s.revenue;
-        s.loss_days=s.levels&&s.cost>s.revenue?s.loss_days+1:0;
+        s.margin=(6*s.margin+s.revenue-s.cost)/7;
+        s.loss_days=s.levels&&s.margin<0?s.loss_days+1:0;
         n.value_added+=s.revenue-paid;
     }
     auto& farm_site=r.sites[subsistence];
@@ -477,8 +484,8 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         const auto tax=collect(taxable,law.goods_tax,r.collection);
         p.cash-=p.spent+tax;n.flow.consumption+=tax;
         const auto count=b.slice(p.id).count;
-        const auto saving=std::min(std::max<Q>(0,p.cash-count*20),
-                                   std::max<Q>(0,p.income-p.spent-tax)/5);
+        const auto saving=std::min(std::max<Q>(0,p.cash-count*30),
+                                   std::max<Q>(0,p.income-p.spent-tax)/(i==owners?2:8));
         p.cash-=saving;n.savings+=saving;n.liquidity+=saving/2;n.pool+=saving-saving/2;
         if(n.days%7==6){
             if(policy::deficit(p.spent+tax,p.needs)||p.cash<count*3)p.standard=std::max<Q>(1,p.standard-1);
@@ -517,9 +524,10 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
         const Q interest=f.debt?(f.debt*n.rate+3'649'999)/3'650'000:0;
         f.interest=std::min(f.cash,interest);n.liquidity+=f.interest;f.cash-=f.interest;f.cost+=f.interest;
         f.profit=f.revenue-f.cost;
+        f.retained=phaseb::add_checked(f.retained,f.profit);
         const auto redeem=std::min(f.debt,std::max<Q>(0,f.profit)/3);
         n.liquidity+=redeem;f.cash-=redeem;f.debt-=redeem;
-        const bool stressed=interest>f.interest||(f.cash<50&&f.profit<=0&&f.debt>=f.limit);
+        const bool stressed=interest > f.interest||(f.cash<50&&f.profit<=0&&f.debt>=f.limit);
         f.distress=stressed?f.distress+1:0;
         if(f.distress>=7&&i!=state) {
             const Q recovered=std::min(f.debt,f.cash);
@@ -534,9 +542,12 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
             if(n.investment.firm==i)n.investment={};
             continue;
         }
-        if(f.profit<=0)continue;
-        const Q surplus=std::min(std::max<Q>(0,f.cash-2*f.cost),f.profit-redeem);
-        const Q reinvest=i==state?0:surplus/4;
+        // Losses carry forward. One good day cannot distribute working
+        // capital consumed by earlier losses. Retain payroll and input cover.
+        if(f.retained<=0||f.profit<=0||n.days%7!=6)continue;
+        const Q surplus=std::min(std::max<Q>(0,f.cash-6*f.cost-f.debt),f.retained);
+        f.retained-=surplus;
+        const Q reinvest=i==state?0:pct(surplus,i==estates?10:30);
         f.dividend=surplus-reinvest;
         f.cash-=surplus;n.pool+=reinvest;
         const Q public_part=pct(f.dividend,f.public_pct);

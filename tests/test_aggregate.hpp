@@ -35,7 +35,7 @@ static void check_aggregate(){
                 if(f.generation)std::cerr<<"  "<<aggregate::firm_names[i]<<" cash "<<f.cash
                     <<" profit "<<f.profit<<" debt "<<f.debt<<" dividend "<<f.dividend<<'\n';
             }
-            std::cerr<<"national day "<<d<<" cash "<<c.cash("A")<<" debt "<<n.debt()<<" default "<<n.defaults
+            std::cerr<<"national day "<<d<<" foreign "<<n.foreign<<" bank "<<n.liquidity<<" cash "<<c.cash("A")<<" debt "<<n.debt()<<" default "<<n.defaults
                      <<" output "<<n.value_added<<" private "<<n.completed<<" public "<<n.public_done
                      <<" firms "<<n.founded<<" failures "<<n.failed<<" tech "<<n.study
                      <<" unemployment "<<n.jobless(c.people(),0)+n.jobless(c.people(),1)
