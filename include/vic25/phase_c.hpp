@@ -2139,7 +2139,8 @@ public:
     // resource debit in the Phase D domain journal.
     void phase_d_emit_extraction(const std::string& holder,const std::string& region,
                                  const std::string& good,Quantity qty,
-                                 const std::string& deposit_id) {
+                                 const std::string& deposit_id,
+                                 const std::vector<std::pair<std::string,Quantity>>& inputs={}) {
         require_stage({4});
         ensure(phase_d_reservation_mode_&&actors_.contains(holder) &&
                sovereignty_.contains(region)&&!good.empty() &&
@@ -2148,7 +2149,7 @@ public:
         resources_.record_stage4_output({holder,region,good},qty);
         tracked_goods_.insert(good);
         p1_observe_value_added("phase-d-extraction:"+deposit_id,
-                               region,{},{{good,qty}});
+                               region,inputs,{{good,qty}});
         events_.push_back("phase-d-verified-extraction:"+deposit_id);
     }
     // Cash-settled pilot path only: a verified cost was already paid via

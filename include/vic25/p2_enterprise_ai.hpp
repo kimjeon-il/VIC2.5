@@ -122,7 +122,8 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
                       const phased::IndustryRecipe& recipe,
                       int day=0,int days=0,
                       const phased::ConstructionProject* planned=nullptr,
-                      std::optional<std::int64_t> investment_today=std::nullopt) {
+                      std::optional<std::int64_t> investment_today=std::nullopt,
+                      bool compare_installation=false) {
     Quote q;
     q.recipe=recipe.id;
     if(recipe.outputs.empty()||recipe.inputs.empty()||
@@ -137,12 +138,13 @@ inline Quote evaluate(const phasec::IntegratedWorld& c,
     q.owner=site==c.facilities().end()?planned->client:site->second.owner;
     q.region=site==c.facilities().end()?planned->region:site->second.region;
     if(c.firm_bankrupt(q.owner))return q;
-    if(!recipe.tech_id.empty()) {
-        if(site==c.facilities().end())return q; // no free adoption in a planned site
-        const auto tech=domain.active_site_tech.find(recipe.site);
-        if(tech==domain.active_site_tech.end()||
-           tech->second!=recipe.tech_id)return q;
-    }
+    if(compare_installation&&!recipe.tech_id.empty()) {
+        if(!phased::production_method(recipe)||site==c.facilities().end()||
+           !domain.permits(c,recipe,q.region)||
+           domain.level(q.owner,recipe.tech_id)!=phased::KnowledgeLevel::usable||
+           !domain.licensed(q.owner,recipe.tech_id,c.month()+1))return q;
+    } else if(!domain.operable(c,recipe,q.owner,q.region))return q;
+    if(domain.qualified_crews(c,recipe,q.owner)==0)return q;
     // A real declared building must match this production recipe.
     if(const auto it=domain.site_archetypes.find(recipe.site);
        it!=domain.site_archetypes.end()) {

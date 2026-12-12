@@ -1212,10 +1212,8 @@ inline std::map<std::string,People> project_operating_factory_slots(
            f.capacity<=f.damaged||r.needs_retrofit||
            r.requires_same_stage_nonstorable_energy||
            f.owner==c.sovereignty(f.region))continue;
-        if(!r.tech_id.empty()) {
-            const auto existing=domain.active_site_tech.find(r.site);
-            if(existing==domain.active_site_tech.end()||existing->second!=r.tech_id)continue;
-        }
+        if(!domain.operable(c,r,f.owner,f.region)||
+           domain.qualified_crews(c,r,f.owner)==0)continue;
         const auto& country=c.sovereignty(f.region);
         if((c.has_government(country)&&(!c.has_country_treasury(country)||
                                         f.owner==c.country_treasury(country)))||
@@ -1289,10 +1287,7 @@ inline Quantity available_production(const phased::Stage& d,
     if(f.capacity<=f.damaged||r.outputs.empty()||
        r.needs_retrofit||r.requires_same_stage_nonstorable_energy)
         return 0;
-    if(!r.tech_id.empty()) {
-        auto used=state.active_site_tech.find(r.site);
-        if(used==state.active_site_tech.end()||used->second!=r.tech_id)return 0;
-    }
+    if(!state.operable(c,r,f.owner,f.region))return 0;
     const auto& primary=r.outputs.front();
     if(c.stock(f.owner,f.region,primary.good)>=policy.target_inventory)return 0;
     const auto inputs=phased::recipe_input_totals(r);
@@ -1310,7 +1305,8 @@ inline Quantity available_production(const phased::Stage& d,
     batches=std::min(batches,(allowed-used)/r.capacity_per_batch);
     People labor=c.phase_d_workforce(f.owner)-c.phase_d_shared_labor_used(f.owner);
     if(labor<=0)return 0;
-    batches=std::min(batches,labor/r.workers_per_batch);
+    batches=std::min({batches,labor/r.workers_per_batch,
+        state.qualified_crews(c,r,f.owner,c.phase_d_shared_labor_used(f.owner))});
     for(const auto& input:inputs)
         batches=std::min(batches,c.phase_d_material_available(f.owner,f.region,input.good)/input.per_unit);
     if(policy.wage_per_worker_per_day>0)
@@ -1658,6 +1654,8 @@ public:
             for(const auto& id:options) {
                 const auto& recipe=industry.recipes.at(id);
                 if(recipe.outputs.empty() ||
+                   !industry.operable(game_c,recipe,facility.owner,facility.region)||
+                   industry.qualified_crews(game_c,recipe,facility.owner)==0||
                    !game_c.has_market(facility.region,recipe.outputs.front().good))
                     continue;
                 if(!decisions.allow_autonomous_recipe_comparison ||
@@ -1685,6 +1683,43 @@ public:
             if(decisions.gate_local_input_procurement_by_production)
                 same_day_procurement_targets.emplace(*recipe,target);
         }
+        phasegh::World::Plan plan;
+        // Compare only named, physically supplied methods at operating sites.
+        // A proposal at stage 9 cannot unlock output until next month's opening.
+        if(decisions.allow_autonomous_recipe_comparison&&date.day==1)
+            for(const auto& [site,options]:site_recipes) {
+                if(options.size()<2||explicitly_managed_sites.contains(site)||
+                   payroll_needs_explicit_placement.contains(game_c.facility(site).owner)||
+                   std::none_of(options.begin(),options.end(),[&](const auto& id){
+                       return phased::production_method(industry.recipes.at(id))!=nullptr;
+                   }))continue;
+                plan[9].push_back([site,options,date,dim](phasegh::Stage& gh) {
+                    const auto& c=gh.phase_c();
+                    const auto& ds=gh.phase_d().state();
+                    const auto& f=c.facility(site);
+                    if(f.capacity<=f.damaged||c.firm_bankrupt(f.owner)||
+                       c.outstanding_worker_wages(f.owner)>0)return;
+                    for(const auto& [month,queue]:ds.pending_adoptions) {
+                        (void)month;
+                        for(const auto& row:queue)if(row.site==site)return;
+                    }
+                    Money installed=0,best=0;
+                    std::string next;
+                    for(const auto& id:options) {
+                        const auto& r=ds.recipes.at(id);
+                        const auto q=enterprise_ai::evaluate(c,ds,gh.geography().spatial(),
+                            gh.commerce(),r,date.day,dim,nullptr,std::nullopt,true);
+                        if(!q.valid)continue;
+                        if(ds.operable(c,r,f.owner,f.region))
+                            installed=std::max(installed,q.margin_per_batch);
+                        else if(!r.tech_id.empty()&&q.margin_per_batch>best) {
+                            best=q.margin_per_batch;
+                            next=r.tech_id;
+                        }
+                    }
+                    if(best>installed)gh.phase_d().propose_adoption(site,next);
+                });
+            }
         // Production selection (including explicit overrides) also owns
         // hiring and replenishment. An installed alternative is not a plan.
         std::set<std::string> planned_operating_recipes;
@@ -1734,6 +1769,7 @@ public:
                    recipe.requires_same_stage_nonstorable_energy)continue;
                 const auto& facility=game_c.facility(recipe.site);
                 if(game_c.firm_bankrupt(facility.owner)||
+                   !industry.operable(game_c,recipe,facility.owner,facility.region)||
                    payroll_needs_explicit_placement.contains(facility.owner)||
                    facility.capacity<=facility.damaged)continue;
                 const auto& output=recipe.outputs.front();
@@ -1802,7 +1838,7 @@ public:
                         regional_need[{src.region,src.good}]));
                 const Quantity stock=game_c.stock(src.owner,src.region,src.good);
                 if(stock>=target)continue;
-                const Quantity flow=proportional(src.monthly_capacity,date.day,dim)-
+                const Quantity flow=proportional(industry.resource_flow_limit(game_c,src),date.day,dim)-
                                     src.produced_this_month;
                 const Quantity equipment=proportional(f.capacity-f.damaged,date.day,dim)-
                     used_site_capacity(industry,src.site,game_c.month());
@@ -2012,7 +2048,6 @@ public:
                 break;
             }
         }
-        phasegh::World::Plan plan;
         struct NationalBudgetDay {
             // Preserve auction allocation order for shared investors and
             // sorted country order for public service payout.
@@ -2908,11 +2943,12 @@ public:
                         src.workers_per_unit,0,highest_monthly_contract_wage(c,src.owner),dim);
                 if(!margin||c.stock(src.owner,src.region,src.good)>=policy.target_inventory)
                     return;
-                if(src.monthly_capacity<src.produced_this_month||
+                const auto flow=ds.resource_flow_limit(c,src);
+                if(flow<src.produced_this_month||
                    facility.capacity<=facility.damaged) return;
                 const Quantity target=policy.target_inventory-
                                       c.stock(src.owner,src.region,src.good);
-                Quantity available=proportional(src.monthly_capacity,date.day,dim);
+                Quantity available=proportional(flow,date.day,dim);
                 if(src.produced_this_month>=available)return;
                 available=std::min(available-src.produced_this_month,target);
                 if(src.renewable)available=std::min(available,src.standing_biomass);
@@ -3336,6 +3372,7 @@ public:
                        !c.facilities().contains(recipe.site))continue;
                     const auto& facility=c.facility(recipe.site);
                     if(c.firm_bankrupt(facility.owner)||
+                       !domain.operable(c,recipe,facility.owner,facility.region)||
                        facility.capacity<=facility.damaged||
                        !c.has_market(facility.region,recipe.outputs.front().good))
                         continue;
@@ -4674,11 +4711,7 @@ public:
                     if(c.firm_bankrupt(f.owner)||c.outstanding_worker_wages(f.owner)>0||
                        f.capacity<=f.damaged||
                        !c.has_market(f.region,r.outputs.front().good))continue;
-                    if(!r.tech_id.empty()) {
-                        auto it=domain.active_site_tech.find(r.site);
-                        if(it==domain.active_site_tech.end()||it->second!=r.tech_id)
-                            continue;
-                    }
+                    if(!domain.operable(c,r,f.owner,f.region))continue;
                     if(const auto it=domain.site_archetypes.find(r.site);
                        it!=domain.site_archetypes.end()) {
                         const auto* archetype=building::find(it->second);

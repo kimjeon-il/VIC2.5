@@ -486,8 +486,59 @@ static void food_industry_distillation_uses_actual_ingredients() {
           "distillery production and pending shortage did not survive reload");
 }
 
+static void actual_methods_and_enacted_law() {
+    using namespace vic25::phasec;
+    for(const std::string law:{"interventionism","industry_banned","extraction_economy"}) {
+        World w{24000};
+        auto& c=w.seed_core();
+        c.seed_region("R","STATE");c.seed_actor("STATE",0);
+        c.seed_actor("MILL",1000);c.seed_actor("MINE",500);
+        c.seed_government("STATE","HEAD","PM",5,3);
+        c.seed_p1_constitution("STATE",{P1GovernancePrinciple::monarchy,
+            P1PowerDistribution::autocracy,P1LegislatureKind::none,"fixture:constitution"});
+        P2BaseLaw act;
+        act.country="STATE";act.domain="economic_system";act.id="ECON";
+        act.base_choice="law_"+law;act.scope="national";act.legal_basis="fixture:constitution";
+        c.p2_seed_base(act);
+        w.seed_standard_industries();
+        w.seed_building_facility("SM","MILL","R",3,"vic3_115.urban.steel_mills");
+        w.seed_building_facility("IM","MINE","R",12,"vic3_115.rural.iron_mines");
+        ResourceSite mine;
+        mine.id="ore";mine.site="IM";mine.region="R";mine.owner="MINE";
+        mine.good="iron";mine.monthly_capacity=10;
+        w.seed_building_resource_site(mine);
+        const auto& base=industry_methods().front();
+        auto r=base.recipe("SM");
+        auto invalid=r;invalid.inputs[0].per_unit=1;
+        check(rejects([&]{w.seed_building_recipe(invalid);}),"changed method input was accepted");
+        w.seed_building_recipe(r);
+        w.seed_technology({"bessemer_process",{},false});
+        w.seed_building_recipe(industry_methods().at(1).recipe("SM"));
+        c.seed_stock("MILL","R","iron",12);c.seed_stock("MILL","R","coal",6);
+        const auto workers=seed_worker(w,10);
+        World::Plan hire;
+        hire[2].push_back([workers](Stage& s){s.phase_c().hire(workers,10,"MILL",1);});
+        w.advance(hire);
+        check(w.building_resource_capacity("ore").available_flow==
+              (law=="extraction_economy"?11:10),"mine flow did not use enacted law");
+        check(!w.building_production_capacity("method/SM/converter").technology_ready,
+              "uninstalled method was enabled");
+        World::Plan run;
+        run[4].push_back([r](Stage& s){s.manufacture(r.id,1);});
+        if(law!="interventionism") {
+            check(w.building_production_capacity(r.id).feasible_batches==0&&
+                  rejects([&]{w.advance(run);})&&w.core().stock("MILL","R","iron")==12,
+                  "prohibited method consumed goods");
+        } else {
+            w.advance(run);
+            check(w.core().stock("MILL","R","iron")==4&&w.core().stock("MILL","R","coal")==0&&
+                  w.core().stock("MILL","R","steel")==13,"steel lot did not settle");
+        }
+    }
+}
 int main() {
     try {
+        actual_methods_and_enacted_law();
         test_native_catalog_and_actual_production();
         tooling_methods_consume_their_own_physical_ingredients();
         electrics_recipe_keeps_both_material_contracts();

@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <cmath>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -90,6 +92,63 @@ struct IndustryRecipe {
     bool needs_retrofit{}; // retrofit pipeline remains unsupported by this slice
     bool requires_same_stage_nonstorable_energy{}; // I2-DISPATCH not yet contracted
 };
+// Complete operating lots in scenario units. One skilled post (when
+// needed) belongs to the crew, with no extra labor or payroll created.
+struct Method {
+    std::string key,building,technology;
+    std::vector<Input> ingredients;
+    Input product;
+    People crew;
+    int skill;
+    bool steam{},dispatch{};
+    IndustryRecipe recipe(const std::string& site)const {
+        IndustryRecipe r;
+        r.id="method/"+site+"/"+key;r.site=site;r.industry_class="MANU";
+        r.inputs=ingredients;r.outputs={product};r.workers_per_batch=crew;
+        r.tech_id=technology;r.requires_same_stage_nonstorable_energy=dispatch;
+        return r;
+    }
+};
+inline const std::vector<Method>& industry_methods() {
+    static const std::vector<Method> catalogue{
+        {"crucible","steel_mills","",{{"iron",8},{"coal",6}},{"steel",13},10,0},
+        {"converter","steel_mills","bessemer_process",{{"iron",12},{"coal",6}},{"steel",18},10,30},
+        {"hearth","steel_mills","open_hearth_process",{{"iron",18},{"coal",6}},{"steel",24},10,45},
+        {"arc","steel_mills","electric_arc_process",{{"iron",20},{"coal",6},{"electricity",6}},{"steel",30},10,60,false,true},
+        {"wooden","tooling_workshops","",{{"wood",3}},{"tools",3},10,0},
+        {"forged","tooling_workshops","steelworking",{{"wood",3},{"iron",2}},{"tools",6},10,20},
+        {"machined","tooling_workshops","mechanical_tools",{{"wood",3},{"steel",2}},{"tools",8},10,35},
+        {"steam","tooling_workshops","watertube_boiler",{{"wood",3},{"steel",2},{"coal",2}},{"tools",8},7,40,true},
+        {"rotary","tooling_workshops","rotary_valve_engine",{{"wood",3},{"steel",2},{"coal",3}},{"tools",8},6,50,true},
+        {"gripped","tooling_workshops","vulcanization",{{"steel",3},{"rubber",1}},{"tools",11},10,50},
+        {"loom","textile_mills","",{{"fabric",8}},{"clothes",9},10,0},
+        {"dyeing","textile_mills","lathe",{{"fabric",8},{"dye",1}},{"clothes",12},10,20},
+        {"power_loom","textile_mills","mechanized_workshops",{{"fabric",12},{"dye",2},{"tools",1}},{"clothes",20},10,35},
+        {"bakery","food_industries","",{{"grain",8}},{"groceries",9},10,0},
+        {"sweetened","food_industries","distillation",{{"grain",8},{"sugar",3}},{"groceries",13},10,20},
+        {"leavened","food_industries","baking_powder",{{"grain",16},{"sugar",6}},{"groceries",24},10,35}
+    };
+    return catalogue;
+}
+inline const Method* production_method(const IndustryRecipe& r) {
+    if(!r.id.starts_with("method/"))return nullptr;
+    for(const auto& m:industry_methods())
+        if(r.id=="method/"+r.site+"/"+m.key)return &m;
+    return nullptr;
+}
+inline bool method_matches(const std::string& binding,const IndustryRecipe& r) {
+    const auto* m=production_method(r);
+    if(!m)return !r.id.starts_with("method/");
+    const auto same=[](const Input& a,const Input& b) {
+        return a.good==b.good&&a.per_unit==b.per_unit;
+    };
+    return binding=="vic3_115.urban."+m->building&&r.tech_id==m->technology&&
+           r.workers_per_batch==m->crew&&r.capacity_per_batch==1&&
+           r.requires_same_stage_nonstorable_energy==m->dispatch&&
+           !r.needs_retrofit&&r.byproducts.empty()&&r.nonmarket_waste_per_batch==0&&
+           r.outputs.size()==1&&same(r.outputs.front(),m->product)&&
+           std::equal(r.inputs.begin(),r.inputs.end(),m->ingredients.begin(),m->ingredients.end(),same);
+}
 // Check output-specific material requirements for both recipe seeds and saves.
 // Optional methods do not alter existing bakery or electrics prototype inputs.
 inline bool building_recipe_materials_match(const building::OperatingProfile& spec,
@@ -243,6 +302,59 @@ struct DomainState {
                                          const std::string& tech) const {
         auto it=knowledge.find({holder,tech});
         return it==knowledge.end()?KnowledgeLevel::unknown:it->second;
+    }
+    [[nodiscard]] bool permits(const phasec::IntegratedWorld& c,
+            const IndustryRecipe& r,const std::string& region)const {
+        const auto binding=site_archetypes.find(r.site);
+        const auto* method=production_method(r);
+        if(r.id.starts_with("method/")&&(!method||binding==site_archetypes.end()||
+            !method_matches(binding->second,r)))return false;
+        const bool steel=(binding!=site_archetypes.end()&&
+                         binding->second=="vic3_115.urban.steel_mills")||
+            std::any_of(r.outputs.begin(),r.outputs.end(),[](const Input& i){return i.good=="steel";});
+        if(!steel&&!(method&&method->steam))return true;
+        const auto law=c.p2_selected_law(c.sovereignty(region),"economic_system");
+        return law!="industry_banned"&&(!steel||law!="extraction_economy");
+    }
+    [[nodiscard]] bool operable(const phasec::IntegratedWorld& c,
+            const IndustryRecipe& r,const std::string& owner,const std::string& region)const {
+        if(r.needs_retrofit||r.requires_same_stage_nonstorable_energy||
+           !permits(c,r,region))return false;
+        if(r.tech_id.empty())return true;
+        const auto active=active_site_tech.find(r.site);
+        return active!=active_site_tech.end()&&active->second==r.tech_id&&
+               level(owner,r.tech_id)==KnowledgeLevel::usable&&licensed(owner,r.tech_id,c.month());
+    }
+    // Shared labor cannot be offered again to a second line.
+    [[nodiscard]] static People qualified_crews(const phasec::IntegratedWorld& c,
+            const IndustryRecipe& r,const std::string& owner,People committed=0) {
+        const auto* m=production_method(r);
+        if(!m||!m->skill)return std::numeric_limits<People>::max();
+        People qualified=0;
+        const auto& pop=c.people();
+        for(const auto& [id,job]:pop.jobs()) {
+            if(job.employer!=owner||job.count<=0)continue;
+            const auto& eco=pop.economic(pop.slice(id).key.economic);
+            if(pop.education(eco.education).occupational_skill>=m->skill)
+                qualified=phaseb::add_checked(qualified,job.count);
+        }
+        return std::max<People>(0,qualified-committed);
+    }
+    [[nodiscard]] Quantity resource_flow_limit(const phasec::IntegratedWorld& c,
+            const ResourceSite& src,bool historical_ceiling=false)const {
+        const auto binding=site_archetypes.find(src.site);
+        if(binding==site_archetypes.end())return src.monthly_capacity;
+        const auto* type=building::find(binding->second);
+        if(!type)return src.monthly_capacity;
+        const auto group=type->throughput_modifier;
+        const bool farms=group=="building_group_bg_agriculture_throughput_add"||
+                         group=="building_group_bg_plantations_throughput_add";
+        if(!farms&&group!="building_group_bg_mining_throughput_add")return src.monthly_capacity;
+        // A mid-month repeal cannot invalidate earlier lawful deliveries.
+        const auto law=historical_ceiling?std::optional<std::string>{"extraction_economy"}:
+            c.p2_selected_law(c.sovereignty(src.region),"economic_system");
+        if(law!="extraction_economy"&&!(farms&&law=="industry_banned"))return src.monthly_capacity;
+        return phaseb::add_checked(src.monthly_capacity,src.monthly_capacity/10);
     }
     void append(std::int64_t month,const char* kind,const std::string& entity) {
         journal.push_back("D:"+std::to_string(month)+":"+
@@ -412,7 +524,7 @@ struct DomainState {
                         "invalid extraction operating material requirement");
             require(id==source.id && source.monthly_capacity>=0 &&
                     source.produced_this_month>=0 &&
-                    source.produced_this_month<=source.monthly_capacity &&
+                    source.produced_this_month<=resource_flow_limit(c,source,true) &&
                     source.cumulative_output>=source.produced_this_month &&
                     source.workers_per_unit>0 && source.site_service_per_unit>0 &&
                     source.decline_ppm_active_month<=1'000'000 &&
@@ -446,7 +558,11 @@ struct DomainState {
         for(const auto& [id,r]:recipes) {
             (void)id;
             const auto binding=site_archetypes.find(r.site);
-            if(binding==site_archetypes.end())continue;
+            if(binding==site_archetypes.end()) {
+                require(!r.id.starts_with("method/"),"unbound industry method");
+                continue;
+            }
+            require(method_matches(binding->second,r),"invalid method in saved production plan");
             const auto* spec=building::profile(binding->second);
             require(spec && spec->operation==building::Operation::recipe &&
                     building::find(binding->second)->industry==r.industry_class,
@@ -858,7 +974,7 @@ public:
            c_.firm_bankrupt(old->second.client)||
            c_.firm_bankrupt(old->second.contractor))return false;
         const auto& model=old->second;
-        if(!industry_financier_allowed(model))return false;
+        if(!industry_financier_allowed(model)||!d_.permits(c_,ri->second,model.region))return false;
         const auto& recipe=ri->second;
         if(model.work_required<=0||model.cash_price_per_work<=0||
            recipe.outputs.empty()||model.material_per_work<=0||
@@ -961,7 +1077,7 @@ public:
            c_.phase_d_material_available(project.contractor,project.region,
                   project.material_good)<project.material_per_work)
             return false;
-        if(!industry_financier_allowed(project))return false;
+        if(!industry_financier_allowed(project)||!d_.permits(c_,recipe,project.region))return false;
         // No template bypass: every ingredient must be quoted and every
         // recipe must have nonnegative physical material inputs.
         Money inputs=0;
@@ -1204,8 +1320,9 @@ public:
     void extract_resource(const std::string& id,Quantity units){
         must(4);
         auto& source=d_.resource_sites.at(id);
-        require(units>0 && source.produced_this_month<=source.monthly_capacity &&
-                units<=source.monthly_capacity-source.produced_this_month,
+        const auto flow=d_.resource_flow_limit(c_,source);
+        require(units>0 && source.produced_this_month<=flow &&
+                units<=flow-source.produced_this_month,
                 "extraction exceeds current monthly operational flow");
         require(!source.renewable || units<=source.standing_biomass,
                 "harvest exceeds current renewable biomass");
@@ -1219,10 +1336,12 @@ public:
                     "extraction missing real operating goods");
         occupy_labor(source.owner,product(units,source.workers_per_unit));
         occupy_site(source.site,product(units,source.site_service_per_unit));
-        for(const auto& input:inputs)
-            c_.phase_d_use_material(source.owner,source.region,input.good,
-                                    product(units,input.per_unit));
-        c_.phase_d_emit_extraction(source.owner,source.region,source.good,units,id);
+        std::vector<std::pair<std::string,Quantity>> consumed;
+        for(const auto& input:inputs) {
+            consumed.emplace_back(input.good,product(units,input.per_unit));
+            c_.phase_d_use_material(source.owner,source.region,input.good,consumed.back().second);
+        }
+        c_.phase_d_emit_extraction(source.owner,source.region,source.good,units,id,consumed);
         source.produced_this_month=phaseb::add_checked(source.produced_this_month,units);
         source.cumulative_output=phaseb::add_checked(source.cumulative_output,units);
         if(source.renewable)source.standing_biomass-=units;
@@ -1244,7 +1363,7 @@ public:
                 phaseb::mul_checked(cap/days_in_month,day),
                 phaseb::mul_checked(cap%days_in_month,day)/days_in_month);
         };
-        const Quantity source_limit=prorate(source.monthly_capacity);
+        const Quantity source_limit=prorate(d_.resource_flow_limit(c_,source));
         require(source.produced_this_month<=source_limit&&
                 units<=source_limit-source.produced_this_month,
                 "D_DAILY_RESOURCE_FLOW_BUDGET_EXCEEDED");
@@ -1278,14 +1397,10 @@ public:
         must(4);
         const auto& r=d_.recipes.at(recipe);
         const auto& f=c_.facility(r.site);
-        require(batches>0 && f.owner.size()>0 &&
-                (r.tech_id.empty() ||
-                 (d_.active_site_tech.contains(r.site) &&
-                  d_.active_site_tech.at(r.site)==r.tech_id)),
-                "manufacture requires installed and adopted technique");
-        require(!r.needs_retrofit,"phase D recipe retrofit not commissioned");
-        require(!r.requires_same_stage_nonstorable_energy,
-                "I2-DISPATCH nonstorable same-stage energy unsupported");
+        require(batches>0 && !f.owner.empty() && d_.operable(c_,r,f.owner,f.region),
+                "manufacture requires a lawful, installed and serviceable technique");
+        require(batches<=d_.qualified_crews(c_,r,f.owner,c_.phase_d_shared_labor_used(f.owner)),
+                "insufficient qualified crew");
         const auto capacity=product(batches,r.capacity_per_batch);
         const auto workers=product(batches,r.workers_per_batch);
         for(const auto& x:r.inputs)
@@ -1599,7 +1714,8 @@ public:
         bool compatible=false;
         for(const auto& [id,r]:d_.recipes) {
             (void)id;
-            if(r.site==site && r.tech_id==tech && !r.needs_retrofit)compatible=true;
+            if(r.site==site && r.tech_id==tech && !r.needs_retrofit &&
+               !r.requires_same_stage_nonstorable_energy && d_.permits(c_,r,f.region))compatible=true;
         }
         require(compatible,"no compatible commissioned recipe for adoption");
         for(const auto& [month,targets]:d_.pending_adoptions)
@@ -1820,7 +1936,7 @@ public:
         for(const auto& good:recipe.outputs)
             valid_output|=spec->output_allowed(good.good);
         require(valid_output,"recipe output incompatible with physical building");
-        require(building_recipe_materials_match(*spec,recipe),
+        require(method_matches(it->second,recipe)&&building_recipe_materials_match(*spec,recipe),
                 "recipe has incompatible materials or coproducts");
         if(!recipe.tech_id.empty())
             require(domain_.technologies.contains(recipe.tech_id),
@@ -1872,8 +1988,7 @@ public:
         v.technology_ready=r.tech_id.empty() ||
             (domain_.active_site_tech.contains(r.site) &&
              domain_.active_site_tech.at(r.site)==r.tech_id);
-        if(!v.technology_ready || r.needs_retrofit ||
-           r.requires_same_stage_nonstorable_energy || f.capacity<=f.damaged)
+        if(!domain_.operable(core_,r,f.owner,f.region)||f.capacity<=f.damaged)
             return v;
         Quantity consumed=0;
         for(const auto& run:domain_.actual_production_runs) {
@@ -1896,7 +2011,8 @@ public:
         const Quantity available=consumed>=f.capacity-f.damaged?
             0:f.capacity-f.damaged-consumed;
         v.equipment_batches=available/r.capacity_per_batch;
-        v.labor_batches=core_.phase_d_workforce(f.owner)/r.workers_per_batch;
+        v.labor_batches=std::min(core_.phase_d_workforce(f.owner)/r.workers_per_batch,
+                                 domain_.qualified_crews(core_,r,f.owner));
         v.input_batches=v.equipment_batches;
         for(const auto& input:recipe_input_totals(r))
             v.input_batches=std::min(v.input_batches,
@@ -1917,9 +2033,9 @@ public:
         if(facility_it==core_.facilities().end())return v;
         const auto& f=facility_it->second;
         if(f.owner!=source.owner || f.region!=source.region ||
-           f.capacity<=f.damaged || source.monthly_capacity<=source.produced_this_month)
+           f.capacity<=f.damaged || domain_.resource_flow_limit(core_,source)<=source.produced_this_month)
             return v;
-        v.available_flow=source.monthly_capacity-source.produced_this_month;
+        v.available_flow=domain_.resource_flow_limit(core_,source)-source.produced_this_month;
         v.available_biomass=source.renewable?source.standing_biomass:v.available_flow;
         Quantity used=0;
         for(const auto& run:domain_.actual_production_runs) {
