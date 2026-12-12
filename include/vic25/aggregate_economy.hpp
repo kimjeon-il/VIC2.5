@@ -4,6 +4,7 @@
 #include "vic25/phase_c_p1.hpp"
 #include <set>
 #include <array>
+#include <vector>
 #include <algorithm>
 #include <string>
 #include <numeric>
@@ -113,7 +114,8 @@ struct Fiscal {
     Q expenses()const{return civil+army+welfare+procurement+construction_paid+interest+subsidies;}
 };
 struct Nation {
-    std::array<Region,2> states{};
+    // Keep the regional books out of every legacy World stack frame.
+    std::vector<Region> states=std::vector<Region>(regions.size());
     std::array<Firm,companies> firms{};
     std::array<Quote,goods> market{};
     Route inland{180},sea{460};
@@ -126,7 +128,7 @@ struct Nation {
     int priority{railway},location{},focus{mill};
     bool defaulted{},blockaded{},mechanized{},prospecting{};
     Q money()const {
-        Q n=pool+liquidity+foreign;
+        Q n=phaseb::add_checked(phaseb::add_checked(pool,liquidity),foreign);
         for(const auto& f:firms)n=phaseb::add_checked(n,f.cash);
         for(const auto& r:states)for(const auto& p:r.pop)n=phaseb::add_checked(n,p.cash);
         return n;
@@ -169,30 +171,38 @@ struct Rules {
 };
 inline void Nation::validate(const phaseb::World& b,Q balance)const {
     check(balance==money()&&balance>=0&&balance<=1'000'000'000'000LL,"aggregate funding mismatch");
-    check(b.population()==population_at_start+births-deaths&&b.population()<=100'000'000,
+    check(population_at_start>0&&births>=0&&deaths>=0&&deaths<=1'000'000'000&&births<=1'000'000'000&&
+          phaseb::add_checked(population_at_start,births)-deaths==b.population()&&b.population()<=100'000'000,
           "aggregate population drift");
-    check(liquidity>=0&&pool>=0&&foreign>=0&&domestic>=0&&external>=0&&
+    check(savings>=0&&liquidity>=0&&pool>=0&&foreign>=0&&domestic>=0&&external>=0&&
           domestic<=1'000'000'000LL&&external<=1'000'000'000LL&&duty>=0&&duty<=50&&military>=0&&military<=4&&
           subsidy>=0&&subsidy<=500&&focus>=0&&focus<construction&&
           (priority==-1||(priority>=0&&priority<=shipping&&!(priority>=subsistence&&priority<railway)))&&
           location>=0&&location<2&&rate>=0&&rate<=5000&&coupon>=0&&coupon<=5000,
           "invalid national policy or credit");
+    check(states.size()==regions.size()&&days>=0&&days<=100'000'000&&study>=0&&study<=7&&
+          innovation>=0&&innovation<=10'000'000&&crisis>=0&&crisis<=90,"invalid economic calendar");
     std::set<phaseb::Id> ids;
     for(int k=0;k<2;++k){
         const auto& r=states[k];
+        for(const auto& site:r.sites)check(site.levels>=0&&site.levels<=1000,"invalid building count");
+        for(auto cap:{r.timber,r.iron,r.petroleum,r.fishing})check(cap>=0&&cap<=1000,"invalid potential");
         check(r.used()<=r.arable&&r.arable>=0&&r.arable<=1000&&r.rail>=0&&r.rail<=1000&&
               r.ports>=0&&r.ports<=1000&&r.ships>=0&&r.ships<=1000&&r.roads>=0&&r.roads<=1000&&
               r.collection>=0&&r.collection<=100&&r.access>=0&&r.access<=100,"invalid aggregate state");
         for(int i=0;i<groups;++i){
             const auto& p=r.pop[i];
             const auto& s=b.slice(p.id);
-            check(ids.insert(p.id).second&&b.demographic(s.key.demographic).region==regions[k]&&
+            check(b.grouped(p.id)&&p.birth_credit>=0&&p.birth_credit<1'000'000&&
+                  p.death_credit>=0&&p.death_credit<1'000'000&&p.education_credit>=0&&p.education_credit<1'000'000&&
+                  ids.insert(p.id).second&&b.demographic(s.key.demographic).region==regions[k]&&
                   b.economic(s.key.economic).profession==professions[i]&&p.cash>=0&&p.standard>=1&&p.standard<=60,
                   "invalid POP binding");
         }
         for(int i=0;i<=subsistence;++i){
             const auto& s=r.sites[i];
-            check(s.owner>=0&&s.owner<companies&&s.levels>=0&&s.levels<=1000&&
+            check(s.owner>=0&&s.owner<companies&&s.margin>=-1'000'000'000&&s.margin<=1'000'000'000&&
+                  s.loss_days>=0&&s.loss_days<=days&&s.produced>=0&&s.produced<=1'000'000&&
                   s.wage>=1&&s.wage<=1000&&s.efficiency>=0&&s.efficiency<=100&&r.remaining(i)>=0,
                   "invalid aggregate building");
         }
@@ -203,6 +213,15 @@ inline void Nation::validate(const phaseb::World& b,Q balance)const {
         }
     }
     check(ids.size()==b.slices().size(),"unbound aggregate POP");
+    for(int g=0;g<goods;++g){
+        const auto& q=market[g];const auto& a=states[0].market[g];const auto& z=states[1].market[g];
+        check(q.buy==phaseb::add_checked(a.buy,z.buy)&&q.sell==phaseb::add_checked(a.sell,z.sell)&&
+              q.taken==phaseb::add_checked(a.taken,z.taken)&&q.sold==phaseb::add_checked(a.sold,z.sold)&&
+              q.exports>=0&&q.imports>=0&&q.imports==z.imports&&q.exports==z.exports&&
+              phaseb::add_checked(q.taken,q.exports)==phaseb::add_checked(q.sold,q.imports)&&
+              (g!=power||(!q.imports&&!q.exports&&a.taken==a.sold&&z.taken==z.sold)),
+              "national and local orders disagree");
+    }
     for(const auto& f:firms)
         check(f.cash>=0&&f.debt>=0&&f.debt<=1'000'000'000LL&&f.parent>=-1&&f.parent<companies&&
               f.public_pct>=0&&f.parent_pct>=0&&f.worker_pct>=0&&f.parent_pct+f.public_pct+f.worker_pct<=100&&

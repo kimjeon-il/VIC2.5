@@ -51,11 +51,21 @@ static void check_aggregate(){
                      <<" output "<<n.value_added<<" private "<<n.completed<<" public "<<n.public_done
                      <<" firms "<<n.founded<<" failures "<<n.failed<<" tech "<<n.study
                      <<" unemployment "<<n.jobless(c.people(),0)+n.jobless(c.people(),1)
-                     <<" imports "<<n.sea.used<<" freight "<<n.inland.used<<" pool "<<n.pool
+                     <<" trade "<<n.sea.used<<" freight "<<n.inland.used<<" pool "<<n.pool
                      <<" income "<<n.flow.receipts()<<" costs "<<n.flow.expenses()<<'\n';
         }
     }
     const auto& end=economy_of(world);
+    {
+        ag::Nation test;
+        test.public_work={0,ag::mill,ag::state,0};
+        test.firms[ag::state].active=true;
+        ag::Q grant=5000;
+        ag::finish(test,test.public_work,true,ag::work_required,grant);
+        check(test.firms[ag::state].cash==4000&&grant==1000&&
+              test.flow.construction_paid==4000&&test.states[0].sites[ag::mill].levels==1,
+              "public plant needs funded operating capital");
+    }
     check(end.firms[ag::industrial].generation&&end.debt()==world.engine().base().core().core().country_fiscal("A").total_debt(),
           "national debt mismatch");
     auto fixture=ag::start();

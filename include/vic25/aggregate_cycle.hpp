@@ -58,7 +58,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                (i<=plantation&&n.public_work.region==k&&n.public_work.site>=0&&n.public_work.site<=plantation&&
                 r.remaining(i)<2))continue;
             const auto& q=r.market[recipes[i].product];
-            if(!q.buy||q.sell>q.buy*2)continue;
+            if(!q.buy||q.sell>=q.buy+q.exports)continue;
             if(s.levels&&s.margin<0)continue;
             const auto score=pct(returns(r,i,s.advanced),r.access)+
                 (i==n.focus?n.subsidy:0)-s.loss_days*5;
@@ -70,7 +70,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
         }
     }
 }
-inline void finish(Nation& n,Project& p,bool government,Q work) {
+inline void finish(Nation& n,Project& p,bool government,Q work,Q& treasury) {
     if(p.site<0||work<=0)return;
     p.progress+=work;
     if(p.progress<work_required)return;
@@ -83,12 +83,31 @@ inline void finish(Nation& n,Project& p,bool government,Q work) {
     else {
         auto& s=r.sites[p.site];
         auto& f=n.firms[p.firm];
+        if(government&&p.site<construction&&!s.levels){
+            // A newly commissioned state factory needs funded working
+            // capital just as a private entrant does.
+            const Q equity=std::max<Q>(0,4000-f.cash);
+            if(treasury<equity){p.progress=work_required-1;return;}
+            treasury-=equity;
+            f.cash+=equity;
+            n.flow.construction_paid+=equity;
+        }
         if(!f.active){
             if(n.pool<4000){p.progress=work_required-1;return;}
             const auto generation=f.generation+1;
             n.pool-=4000;f={};f.cash=4000;f.generation=generation;f.active=true;++n.founded;
         }
-        if(!s.levels){s.owner=p.firm;s.loss_days=0;s.efficiency=100;}
+        // Investors also supply working capital when expanding a going
+        // concern. These reserves leave the pool before they can fund wages.
+        if(!government&&f.active&&s.levels&&n.pool>0&&f.cash<f.cost*10){
+            const Q equity=std::min({n.pool,f.cost*10-f.cash,s.wage*labor_per_level*8});
+            n.pool-=equity;f.cash+=equity;
+            const auto previous=std::max<Q>(1,f.cash-equity);
+            f.public_pct=f.public_pct*previous/f.cash;
+            f.parent_pct=f.parent_pct*previous/f.cash;
+            f.worker_pct=f.worker_pct*previous/f.cash;
+        }
+        if(!s.levels){s.owner=p.firm;s.loss_days=0;s.margin=0;s.efficiency=100;}
         else if(government&&s.owner!=state){
             // A state-financed expansion buys a stake, not the entire company.
             auto& owner=n.firms[s.owner];
@@ -275,7 +294,7 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     const Q escrow=cost(r,book.civil);treasury-=escrow;
     book.public_ratio=ratio(escrow,requested);
     const Q inactive=b.slice(r.pop[dependents].id).count;
-    if (law.welfare==1||law.welfare==2){
+    if(law.welfare==1||law.welfare==2){
         const auto target=law.welfare==1?inactive/4:n.jobless(b,k);
         auto& p=r.pop[law.welfare==1?dependents:seekers];
         const auto amount=pay(std::min(target,r.relief)*(law.welfare==1?4:6),out.welfare);
@@ -291,10 +310,14 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     }
     const auto current=n.jobs(b,k,construction);
     const Q desired=current*44;
-    const auto private_pct=n.investment.site<0?0:n.public_work.site<0?100:law.private_share;
+    const Q private_pct=n.investment.site<0?0:n.public_work.site<0?100:law.private_share;
     const Q seed=n.investment.site>=0&&!n.firms[n.investment.firm].active?4000:0;
+    // No crew is hired for a completed plant waiting only for its equity.
+    const bool pending_capital=n.public_work.site>=0&&n.public_work.site<construction&&
+        !n.states[n.public_work.region].sites[n.public_work.site].levels&&
+        treasury+n.firms[state].cash<4000;
     book.private_budget=std::min(std::max<Q>(0,n.pool-seed),pct(desired,private_pct));
-    book.public_budget=n.public_work.site<0?0:std::min(treasury,pct(desired,100-private_pct));
+    book.public_budget=n.public_work.site<0||pending_capital?0:std::min(treasury,pct(desired,100-private_pct));
     const auto funds=book.private_budget+book.public_budget;
     n.pool-=book.private_budget;treasury-=book.public_budget;
     book.builders=funds/44;
@@ -356,6 +379,10 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         };
         book.next_cost[i]=taxed_cost(basket(p.standard+1));
         p.needs=taxed_cost(needs);
+        // Draw on liquid accumulated savings to smooth an income shock.
+        // No deposit can be both spent by a POP and lent out today.
+        const Q draw=std::min({n.savings,n.liquidity,std::max<Q>(0,p.needs-p.cash)});
+        n.savings-=draw;n.liquidity-=draw;p.cash+=draw;
         const auto available=std::min(p.cash,p.needs);
         if(available<p.needs)for(auto& item:needs)item=item*available/p.needs;
         order(r,needs,p.cash);
@@ -497,7 +524,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         p.cash-=p.spent+tax;n.flow.consumption+=tax;
         const auto count=b.slice(p.id).count;
         const auto saving=std::max<Q>(0,p.cash-count*50)/(i==owners?8:30);
-        p.cash-=saving;n.savings+=saving;n.liquidity+=saving/2;n.pool+=saving-saving/2;
+        p.cash-=saving;n.savings+=saving;n.liquidity+=saving;
         if(n.days%7==6){
             if(policy::deficit(p.spent+tax,p.needs)||p.cash<count*3)p.standard=std::max<Q>(1,p.standard-1);
             else if(policy::can_upgrade(p.income,book.next_cost[i])&&p.cash>=count*10)p.standard=std::min<Q>(60,p.standard+1);
@@ -558,7 +585,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
         if(f.retained<=0||f.profit<=0||n.days%7!=6)continue;
         const Q surplus=std::min(std::max<Q>(0,f.cash-6*f.cost-f.debt),f.retained);
         f.retained-=surplus;
-        const Q reinvest=i==state?0:pct(surplus,i==estates?10:30);
+        const Q reinvest=i==state?0:pct(surplus,i==estates?10:i==commerce?20:30);
         f.dividend=surplus-reinvest;
         f.cash-=surplus;n.pool+=reinvest;
         const Q public_part=pct(f.dividend,f.public_pct);
@@ -580,7 +607,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
     }
 }
 inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
-    const Q before=n.money()+opening;
+    const Q before=phaseb::add_checked(n.money(),opening);
     n.flow={};n.capacity=0;n.private_paid=0;n.share=law.private_share;
     n.mechanized=law.mechanized;n.prospecting=law.discovery;
     choose(n,law,b);
@@ -614,8 +641,8 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     const auto works_cost=n.private_paid+n.flow.construction_paid;
     if(works_cost>0){
         const auto private_work=n.capacity*n.private_paid/works_cost;
-        finish(n,n.investment,false,private_work);
-        finish(n,n.public_work,true,n.capacity-private_work);
+        finish(n,n.investment,false,private_work,treasury);
+        finish(n,n.public_work,true,n.capacity-private_work,treasury);
     }
     n.value_added+=n.transport_income+n.flow.civil+n.flow.army;
     companies_close(n,b,law,treasury);

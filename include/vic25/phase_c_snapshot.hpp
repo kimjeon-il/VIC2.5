@@ -312,7 +312,9 @@ void fields(Archive& a,T& x) {
         V(dividends);V(civil);V(army);V(welfare);V(procurement);V(construction_paid);
         V(interest);V(subsidies);V(raised);V(redeemed);V(unfunded);
     } else if constexpr(std::is_same_v<X,aggregate::Nation>){
-        V(states);V(firms);V(market);V(inland);V(sea);V(investment);
+        // Two fixed regions on disk, even though the live storage is heap-backed.
+        for(auto& state:x.states)a(state);
+        V(firms);V(market);V(inland);V(sea);V(investment);
         V(public_work);V(flow);V(pool);V(liquidity);V(foreign);V(domestic);
         V(external);V(rate);V(coupon);V(due);V(limit);V(crisis);
         V(days);V(defaults);V(failed);V(founded);V(completed);V(public_done);

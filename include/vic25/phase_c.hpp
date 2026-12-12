@@ -5701,6 +5701,11 @@ public:
             ensure(has_country_treasury("A")&&markets_.empty()&&facilities_.empty()&&
                    !demography_enabled_&&sovereign_bonds_.empty(),"mixed economic authorities");
             aggregate_->validate(people_,cash("SECTOR"));
+            const auto liability=account(country_treasury("A"),"national_debt");
+            const auto asset=account("SECTOR","national_credit");
+            ensure((money_.has_account(liability)?money_.balance(liability):0)==-aggregate_->debt()&&
+                   (money_.has_account(asset)?money_.balance(asset):0)==aggregate_->debt(),
+                   "aggregate sovereign credit drift");
         }
         for(const auto& [key,id]:typed_entities_) {
             ensure(id.kind==key.first && id.id!=0 &&
