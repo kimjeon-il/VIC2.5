@@ -354,19 +354,38 @@ inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
     n.domestic-=n.flow.redeemed-ext_paid;
     if(!n.debt()||(!n.crisis&&treasury>n.due+anticipated))n.defaulted=false;
 }
-inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law){
+using Funding=std::array<Q,companies>;
+inline Q production_cost(const Region& r,const phaseb::World& b,int i,Q jobs){
+    return payroll(r,b,i)+cost(r,input_orders(i,r.sites[i].advanced,jobs));
+}
+// A multi-plant employer draws on its credit once. Share a shortfall
+// across actual crews so the last region isn't always shut out.
+inline Funding production_funding(Nation& n,const phaseb::World& b){
+    Funding need{};
+    for(int k=0;k<2;++k){
+        const auto& r=n.states[k];
+        for(int i=0;i<construction;++i)
+            need[r.sites[i].owner]+=production_cost(r,b,i,n.jobs(b,k,i));
+    }
+    for(int i=0;i<companies;++i){
+        auto& f=n.firms[i];
+        if(!f.active||need[i]<=f.cash||f.limit<=f.debt)continue;
+        const Q loan=std::min({need[i]-f.cash,n.liquidity,f.limit-f.debt});
+        n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
+    }
+    return need;
+}
+inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law,Funding& need){
     auto& r=n.states[k];
     for(int i=0;i<construction;++i){
         auto& s=r.sites[i];auto& f=n.firms[s.owner];
         Q employed=n.jobs(b,k,i);
-        const Q bill=payroll(r,b,i);
         const auto& rec=recipes[i];
-        const Q required=bill+cost(r,input_orders(i,s.advanced,employed));
-        if(f.active&&required>f.cash&&f.limit>f.debt){
-            const Q loan=std::min({required*2-f.cash,n.liquidity,f.limit-f.debt});
-            n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
-        }
-        const auto payroll=fund_staff(r,b,i,f.cash);
+        const Q required=production_cost(r,b,i,employed);
+        auto& remaining=need[s.owner];
+        const Q budget=remaining>f.cash?phaseb::mul_checked(f.cash,required)/remaining:required;
+        remaining-=required;
+        const auto payroll=fund_staff(r,b,i,budget);
         const auto funded=n.jobs(b,k,i);
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
         wages(r,b,i,payroll,law,n.flow);
@@ -375,7 +394,7 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         auto& inputs=book.inputs[i];
         inputs=input_orders(i,s.advanced,funded);
         const Q target=cost(r,inputs);
-        order(r,inputs,f.cash);
+        order(r,inputs,budget-payroll);
         const Q escrow=cost(r,inputs);
         f.cash-=escrow;
         if(escrow<target)s.efficiency=policy::throughput(s.efficiency,ratio(escrow,target));
@@ -842,6 +861,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         f.limit=std::min<Q>(120'000,(6*f.limit+f.revenue*(n.crisis?2:10))/7);
         f.cost=f.revenue=f.dividend=f.interest=0;
     }
+    auto need=production_funding(n,b);
     std::array<Book,2> books{};
     for(int k=0;k<2;++k){
         auto& r=n.states[k];
@@ -849,7 +869,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
             const auto previous=m;
             m={};m.price=previous.price;m.fill=previous.fill;
         }
-        produce(n,b,books[k],k,law);
+        produce(n,b,books[k],k,law,need);
         services(n,b,books[k],k,law,treasury);
     }
     if(law.welfare==1)pensions(n,b,treasury);

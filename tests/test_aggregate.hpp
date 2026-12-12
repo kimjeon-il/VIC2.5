@@ -20,7 +20,8 @@ static void check_factory_staffing(const daily::World& opening){
         ag::labor(n,people,1,law);
         check(people.population()==4934&&n.money()==before,"factory change moved population or created cash");
         ag::Book book;
-        ag::produce(n,people,book,1,law);
+        auto funding=ag::production_funding(n,people);
+        ag::produce(n,people,book,1,law,funding);
         ag::Q payroll=0;
         for(int i=ag::mill;i<=ag::bakery;++i){
             const auto& s=r.sites[i];

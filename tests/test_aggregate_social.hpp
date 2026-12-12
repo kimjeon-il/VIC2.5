@@ -107,6 +107,29 @@ inline void vacancies(){
               f.n.money()+f.n.flow.wages_tax==funded,"mixed payroll lost wages or taxed twice");
 }
 
+inline void shared_employer(){
+    Fixture f;
+    f.n.days=1;
+    auto& firm=f.n.firms[ag::estates];
+    firm.active=true;firm.cash=0;firm.limit=0;
+    for(int k=0;k<2;++k){
+        auto& field=f.n.states[k].sites[ag::farm];
+        field.levels=1;
+        f.n.states[k].arable=1;
+        f.seed(k,ag::farm,ag::job_capacity(ag::farm,field),false);
+        ag::labor(f.n,f.b,k,f.law);
+    }
+    firm.cash=ag::payroll(f.n.states[0],f.b,ag::farm);
+    const auto cash=f.n.money();
+    auto funding=ag::production_funding(f.n,f.b);
+    for(int k=0;k<2;++k){
+        ag::Book book;
+        ag::produce(f.n,f.b,book,k,f.law,funding);
+    }
+    ag::check(f.n.jobs(f.b,0,ag::farm)>0&&f.n.jobs(f.b,1,ag::farm)>0&&cash==f.n.money(),
+              "first region exhausted the employer's payroll or introduced cash");
+}
+
 inline void household_demand(){
     auto demand=[](bool split){
         Fixture f;
@@ -234,6 +257,7 @@ inline void migration(){
 
 static void check_aggregate_society(){
     society_test::vacancies();
+    society_test::shared_employer();
     society_test::household_demand();
     society_test::subsistence_jobs();
     society_test::identities();
