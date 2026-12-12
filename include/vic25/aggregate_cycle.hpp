@@ -480,6 +480,12 @@ inline void upkeep(Nation& n,std::array<Book,2>& books,Q& treasury,const Rules& 
         treasury-=cost(r,basket);
     }
 }
+// Use yesterday's fill and today's price as relative weights. Round once,
+// then give the remainder to the other good so a small POP cannot buy twice.
+inline Q preferred_units(Q units,const Quote& a,const Quote& b){
+    const Q wa=(100+a.fill)*b.price,wb=(100+b.fill)*a.price;
+    return (units*wa+(wa+wb)/2)/(wa+wb);
+}
 inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law) {
     auto& r=n.states[k];
     // The dependants' share is a transfer within the regional population.
@@ -499,23 +505,29 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             p.cash-=land;n.flow.land+=land;
         }
         const auto basket=[&](Q standard){
-        Basket items{};
-        const Q staple=(count*(42+standard)+99)/100;
-        const auto cheap=[&](Good a,Good alternative){
-            return r.market[a].price*(100+r.market[alternative].fill)<
-                   r.market[alternative].price*(100+r.market[a].fill)?a:alternative;
-        };
-        const auto basic=cheap(grain,fish);
-        items[basic]+=staple*2/3;
-        items[cheap(basic,standard>15?meat:food)]+=staple-staple*2/3;
-        const auto discretionary=count*(standard+std::max<Q>(0,standard-15)*5);
-        items[food]+=discretionary/130;
-        items[meat]+=discretionary/170;
-        items[standard<12?cheap(fiber,clothes):clothes]+=(discretionary+count*5)/145;
-        items[cheap(wood,oil)]+=count/8;
-        if(standard>=8)items[power]+=count*std::min<Q>(16,standard)/170;
-        items[tools]+=discretionary/300;
-        return items;
+            Basket items{};
+            const auto split=[&](Q units,Good a,Good b){
+                const Q first=preferred_units(units,r.market[a],r.market[b]);
+                items[a]+=first;items[b]+=units-first;
+            };
+            const Q staple=(count*(42+standard)+99)/100;
+            const auto& g=r.market[grain];
+            const auto& f=r.market[fish];
+            const auto& basic=g.price*(100+f.fill)<f.price*(100+g.fill)?g:f;
+            const auto extra=standard>15?meat:food;
+            const Q variety=preferred_units(staple-staple*2/3,r.market[extra],basic);
+            items[extra]+=variety;
+            split(staple-variety,grain,fish);
+            const auto discretionary=count*(standard+std::max<Q>(0,standard-15)*5);
+            items[food]+=discretionary/130;
+            items[meat]+=discretionary/170;
+            const Q clothing=(discretionary+count*5)/145;
+            if(standard<12)split(clothing,fiber,clothes);
+            else items[clothes]+=clothing;
+            split(count/8,wood,oil);
+            if(standard>=8)items[power]+=count*std::min<Q>(16,standard)/170;
+            items[tools]+=discretionary/300;
+            return items;
         };
         needs=basket(p.standard);
         const auto taxed_cost=[&](const Basket& items){

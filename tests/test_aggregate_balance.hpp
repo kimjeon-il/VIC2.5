@@ -48,6 +48,17 @@ inline void check_recovery(const daily::World& fixture){
     const auto granted=ag::shipping_slots(orders,margin,200);
     check(granted[1]==50&&granted[2]==50&&granted[3]==100,"proportional shipping");
     {
+        ag::Quote a,basic;
+        a.price=basic.price=10;
+        check(ag::preferred_units(100,a,basic)==50,"substitutes at equal cost");
+        a.price=11;
+        check(ag::preferred_units(100,a,basic)==48,"a small price change shifted the whole basket");
+        a.price=10;a.fill=0;
+        check(ag::preferred_units(100,a,basic)==33,"substitution ignored unavailable goods");
+        for(Q units:{1,3,101}){
+            const auto first=ag::preferred_units(units,a,basic);
+            check(first>=0&&first<=units,"invalid small basket");
+        }
         auto n=base;
         auto b=pop;
         for(auto& r:n.states){
@@ -59,7 +70,7 @@ inline void check_recovery(const daily::World& fixture){
         ag::day(n,b,law,c.cash("A"));
         for(int k=0;k<2;++k){
             const auto& r=n.states[k];
-            check(!r.market[ag::fish].buy&&r.market[ag::grain].buy,
+            check(r.market[ag::fish].buy>0&&r.market[ag::grain].buy>r.market[ag::fish].buy,
                   "households ignored the previous fill rate at equal prices");
             for(int i=0;i<ag::construction;++i){
                 const auto& q=r.market[ag::recipes[i].product];
