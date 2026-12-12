@@ -203,6 +203,102 @@ static void check_cabinet() {
               office_name("JAP",G::monarchy,1895,f).title=="외무대신"&&
               office_name("A",G::council_republic,1895,f).short_title=="외교위원","office title rules");
     }
+    {
+        // Dated legislative fixtures still use the real sponsor, chamber,
+        // promulgation, next-day law and organizational review.
+        p0::DailyGame game(economy::start(),economy::policies());
+        const auto& world=game.world();
+        const auto enact=[&](std::string choice,bool appoint=false) {
+            phasegh::World::Plan plan;
+            plan[9].push_back([choice,appoint,today=world.day_index()](phasegh::Stage& s) {
+                auto& state=s.phase_c();
+                if(appoint)state.appoint_minister("A","HEAD","welfare","A-C12",today);
+                P2Bill bill;
+                bill.id="law:"+choice;bill.country="A";bill.proposer="HEAD";
+                bill.legal_basis="valley:charter";bill.effective_day=today+1;
+                bill.proposed_base={"statute:"+choice,"A","welfare","national",choice,"valley:charter"};
+                state.p2_submit_bill(bill,today);
+                state.p2_approve_bill(bill.id,{});
+                state.p2_promulgate_bill(bill.id,"HEAD",today);
+            });
+            game.advance_day(plan);
+            game.advance_day();
+        };
+        check(!core(world).ministry("A","welfare").can_organize&&
+              core(world).ministry("A","welfare").owner=="interior"&&
+              core(world).executable_daily_pension("A",5,2)==5,"research required before split only");
+        for(int n=0;n<62;++n)game.advance_day();
+        check(core(world).ministry("A","welfare").can_organize,"funded public study never effective");
+        phasegh::World::Plan setup;
+        setup[9].push_back([today=world.day_index()](phasegh::Stage& s) {
+            s.phase_c().order_department("A","HEAD","welfare",true,today);
+        });
+        game.advance_day(setup);
+        game.advance_day();
+        check(core(world).ministry("A","welfare").holder=="A-C5","social minister missing");
+        enact("poor_laws",true);
+        check(!core(world).ministry("A","welfare").enabled&&
+              core(world).ministry("A","welfare").pending.empty()&&
+              core(world).ministry("A","welfare").holder.empty()&&
+              core(world).career("A-C5")->days.at("welfare")==2,"repeal left appointment or erased tenure");
+        check(!core(world).ministry("A","welfare").law_ok&&
+              core(world).ministry("A","welfare").owner=="interior"&&
+              !core(world).executable_daily_pension("A",5,2),"poor laws retained old age benefits");
+        enact("no_social_security");
+        const auto office=core(world).ministry("A","welfare");
+        check(!office.has_work&&office.owner.empty()&&!office.served&&
+              !core(world).p1_institution_capacity("PENSION").legal_slots,
+              "repeal kept welfare services");
+    }
+    {
+        phasegh::World engine(24000);
+        auto& geo=engine.seed_geography();
+        for(int n=1;n<=2;++n) {
+            const std::string region=n==1?"R":"S";
+            geo.seed_province(n,region,"A");
+            geo.seed_unit(10+n,"A",region);
+            geo.seed_assignment(n,10+n);
+        }
+        auto& d=geo.seed_core();
+        auto& c=d.seed_core();
+        c.seed_actor("A",1'000);
+        c.seed_actor("CLINIC",200);
+        c.seed_government("A","H","H",5,3);
+        c.seed_p1_constitution("A",{G::monarchy,P1PowerDistribution::autocracy,
+                                  P1LegislatureKind::none,"charter"});
+        c.p1_mark_player_country("A",true);
+        c.p1_set_incorporation("R",true);c.p1_set_incorporation("S",true);
+        c.p2_seed_base({"HOSP","A","health_system","national","public_health_insurance","charter"});
+        auto& pop=c.seed_population();
+        const auto residents=add_worker(engine,50'000);
+        const auto other=pop.household_profile({"S","mixed","shared",1});
+        const auto job=pop.economic_profile({"S","worker","wage","employee",pop.default_education()});
+        const auto demo=pop.demographic_profile({"S",23700,phaseb::Sex::female,"culture","faith",
+                         "citizen","free",pop.default_health(),phaseb::Service::civilian});
+        pop.seed_population(demo,job,other,50'000,2);
+        pop.hire(residents,5'000,"CLINIC","worker",31,{});
+        c.seed_public_institution("CARE","CLINIC","R","medicine",50'000,10);
+        c.seed_stock("CLINIC","R","medicine",25'000);
+        c.seed_p1_institution("A","CARE",P1InstitutionKind::healthcare,0);
+        seed_campaign_cabinet(c,"A",residents);
+        c.seed_character_trait("A-C1","physician");
+        c.seed_character_trait("A-C1","administrator");
+        d.seed_administrative_studies();
+        d.seed_knowledge("CLINIC","public_health",phased::KnowledgeLevel::usable);
+        constexpr auto key="state_mortality_mult";
+        constexpr auto kind=P1InstitutionKind::healthcare;
+        check(!c.ministry("A","health").can_organize&&c.ministry("A","health").owner=="interior"&&
+              c.regional_effect_ppm("A",kind,key,"R")==-30'000&&
+              !c.regional_effect_ppm("A",kind,key,"S")&&
+              c.institutional_effect_ppm("A",kind,key)==-15'000,
+              "private study, medicine or regional coverage leaked");
+        const auto before=c.p1_bureaucracy("A").institution_cost;
+        d.seed_knowledge("A","public_health",phased::KnowledgeLevel::usable);
+        c.seed_department("A","health");
+        check(c.ministry("A","health").holder=="A-C4"&&
+              c.regional_effect_ppm("A",kind,key,"R")==-30'000&&
+              c.p1_bureaucracy("A").institution_cost==before+1,"administration loss or dual holders");
+    }
     auto w=opening(G::presidential_republic,true,true,true);
     const auto& c=core(w);
     const auto m=c.ministry("A","education");
@@ -240,6 +336,16 @@ static void check_cabinet() {
           core(w).institutional_effect_ppm("A",P1InstitutionKind::education,"state_education_access_add")==125'000&&
           daily::SnapshotCodec::encode(w)==daily::SnapshotCodec::encode(resumed),
           "appointment lost on reload or trait altered seat capacity");
+    {
+        auto trained=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(w));
+        for(int day=1;day<365;++day)trained.advance_day();
+        const auto* record=core(trained).career("A-C11");
+        check(record&&record->days.at("education")==365&&record->traits.contains("educator")&&
+              record->traits.contains("administrator")&&
+              core(trained).institutional_effect_ppm("A",P1InstitutionKind::education,
+                  "state_education_access_add")==150'000,
+              "earned specialty did not follow verified term of office");
+    }
     phasegh::World::Plan exile;
     exile[9].push_back([](phasegh::Stage& s){
         s.phase_c().p1_set_political_exile("A-C11",true);

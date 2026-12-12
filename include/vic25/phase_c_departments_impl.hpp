@@ -64,7 +64,7 @@ inline void IntegratedWorld::seed_character_trait(const std::string& id,const st
 }
 inline void IntegratedWorld::change_trait(const std::string& id,const std::string& trait,bool gain) {
     const auto it=p1_characters_.find(id);
-    if(it==p1_characters_.end()||!has_cabinet(it->second.country)||!p1_character_available(id))return;
+    if(it==p1_characters_.end()||!it->second.active||it->second.politically_exiled||!has_cabinet(it->second.country)||!p1_character_available(id))return;
     if(gain==has_trait(id,trait))return;
     if(gain)careers_[id].traits.insert(trait);
     else careers_.at(id).traits.erase(trait);
@@ -111,6 +111,12 @@ inline void IntegratedWorld::advance_careers(std::int64_t today) {
         if(p1_is_player_country(country)||cabinet_locked(country)||today%30!=0)continue;
         for(const auto& p:portfolios) {
             const OfficeKey key{country,std::string(p.id)};
+            if(independent_.contains(key)&&!service_targets(country,p.service)&&
+               !(appointments_.contains(today+1)&&appointments_.at(today+1).contains(key))&&
+               !(department_orders_.contains(today+1)&&department_orders_.at(today+1).contains(key))) {
+                order_department(country,executive_head(country),key.second,false,today);
+                break;
+            }
             if(department(p).parent.empty()||!permits_department(country,p)||
                !usable_studies_.contains(key)||independent_.contains(key)||
                (department_orders_.contains(today+1)&&department_orders_.at(today+1).contains(key))||
@@ -159,11 +165,13 @@ inline int IntegratedWorld::cabinet_penalty(const std::string& country,
     return std::min(5,available-represented)+std::min(5,conflicts);
 }
 inline int IntegratedWorld::office_bonus(const std::string& country,const Portfolio& p)const {
-    return has_trait(official(country,p),department(p).trait)?100'000:0;
+    const auto* effect=portfolio_impact(p,{});
+    return effect&&has_trait(official(country,p),department(p).trait)?std::abs(effect->delta_ppm):0;
 }
 inline int IntegratedWorld::administrative_adjustment(const std::string& country,
         const Portfolio& p)const {
     const auto id=official(country,p);
-    return (has_trait(id,"corrupt")?100'000:0)-(has_trait(id,"administrator")?100'000:0);
+    return (has_trait(id,"corrupt")?corruption_delta:0)+
+           (has_trait(id,"administrator")?administrator_delta:0);
 }
 } // namespace vic25::phasec

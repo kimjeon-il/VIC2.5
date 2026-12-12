@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <optional>
@@ -80,6 +81,31 @@ inline const DepartmentRule& department(const Portfolio& p) {
     for(const auto& d:departments)if(d.id==p.id)return d;
     throw std::invalid_argument("invalid department");
 }
+// Shared by policy evaluation and candidate previews. A law qualifier
+// restricts the target without deriving new powers from a personal trait.
+struct PortfolioImpact {
+    std::string_view work,law,key,label;
+    int delta_ppm;
+};
+inline constexpr std::array<PortfolioImpact,11> portfolio_impacts{{
+    {"education","","state_education_access_add","교육 접근성",25'000},
+    {"health","","state_mortality_mult","사망률 보정",-10'000},
+    {"interior","","political_movement_radicalism_add","운동 급진성",-10'000},
+    {"police","","state_radicalism_increases_","차별에 따른 급진화",-10'000},
+    {"labor","worker_protections","building_minimum_wage_mult","최저임금 보정",10'000},
+    {"colonies","internal_colonization","state_migration_pull_unincorporated_mult","이주 유인",20'000},
+    {"welfare","old_age_pension","state_welfare_payments_add","연금 집행 한도",50'000},
+    {"welfare","wage_subsidies","building_minimum_wage_mult","최저임금 보정",10'000},
+    {"finance","","office_output","관청 산출",100'000},
+    {"foreign","","diplomatic_capacity","외교 행정력 공급",100'000},
+    {"defence","","commander_cost","지휘 행정비",-100'000}
+}};
+inline constexpr int administrator_delta=-100'000,corruption_delta=100'000;
+inline const PortfolioImpact* portfolio_impact(const Portfolio& p,std::string_view choice) {
+    for(const auto& item:portfolio_impacts)
+        if(item.work==p.id&&(item.law.empty()||item.law==choice))return &item;
+    return nullptr;
+}
 inline std::string trait_label(std::string_view id) {
     for(const auto& d:departments)if(id==d.trait)return std::string(d.trait_name);
     if(id=="administrator")return "능숙한 행정가";
@@ -89,16 +115,22 @@ inline std::string trait_label(std::string_view id) {
 }
 // Subjects and offices are independent of their localized display names.
 inline OfficeName office_name(std::string_view tag,P1GovernancePrinciple regime,
-        int year,const Portfolio& p,bool combined_health=false) {
+        int year,const Portfolio& p) {
     using G=P1GovernancePrinciple;
     const auto& rule=department(p);
     const bool royal=regime==G::monarchy||regime==G::social_monarchy;
-    const std::string subject=combined_health?"보건복지":std::string(rule.subject);
+    const std::string subject(rule.subject);
     if(royal&&tag=="KOR"&&year>=1894&&year<1910) {
-        const std::string stem=p.id=="foreign"?"외":p.id=="finance"?"탁지":
-            p.id=="interior"?"내":p.id=="education"?"학":p.id=="defence"?"군":subject;
-        const std::string name=year==1894?(p.id=="foreign"?"외무":subject)+"아문":stem+"부";
-        return {name,name+"대신",name+"대신"};
+        struct HistoricalName {std::string_view id,early,late;};
+        static constexpr std::array<HistoricalName,5> korean{{
+            {"foreign","외무아문","외부"},{"finance","탁지아문","탁지부"},
+            {"interior","내무아문","내부"},{"education","학무아문","학부"},
+            {"defence","군무아문","군부"}
+        }};
+        for(const auto& historic:korean)if(historic.id==p.id) {
+            const std::string name(year==1894?historic.early:historic.late);
+            return {name,name+"대신",name+"대신"};
+        }
     }
     if(royal&&tag=="JAP"&&year>=1885) {
         const std::string stem=p.id=="foreign"?"외무":p.id=="finance"&&year<2001?"대장":

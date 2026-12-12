@@ -487,16 +487,7 @@ struct DomainState {
     // the calendar boundary gives no government an administrative capability.
     void project_administration(phasec::IntegratedWorld& c)const {
         c.project_public_research([&](const std::string& country,const std::string& tech) {
-            if(!technologies.contains(tech))return false;
-            if(level(country,tech)==KnowledgeLevel::usable)return true;
-            if(!c.has_country_treasury(country))return false;
-            for(const auto& [id,p]:researches) {
-                (void)id;
-                if(p.tech_id==tech&&p.sponsor==c.country_treasury(country)&&p.reviewed&&
-                   p.required_evidence>0&&p.paid_work>=p.required_evidence&&
-                   level(p.holder,tech)==KnowledgeLevel::usable)return true;
-            }
-            return false;
+            return technologies.contains(tech)&&level(country,tech)==KnowledgeLevel::usable;
         });
     }
     [[nodiscard]] bool prerequisites_met(const ResearchProject& p)const {
@@ -1887,6 +1878,17 @@ public:
         }
         p.reviewed=true;
         d_.promotions[d_.opening_month+1].push_back({p.holder,p.tech_id,KnowledgeLevel::usable});
+        // A commissioned administrative result also belongs to the funding
+        // sovereign, effective on exactly the same boundary as the lab.
+        if(std::any_of(phasec::departments.begin(),phasec::departments.end(),
+            [&](const auto& rule){return rule.technology==p.tech_id;})) {
+            for(const auto& [country,government]:c_.governments()) {
+                (void)government;
+                if(c_.has_cabinet(country)&&country!=p.holder&&c_.has_country_treasury(country)&&
+                   c_.country_treasury(country)==p.sponsor)
+                    d_.promotions[d_.opening_month+1].push_back({country,p.tech_id,KnowledgeLevel::usable});
+            }
+        }
         d_.append(c_.month(),"knowledge-review-next-month",project);
     }
     void purchase_license(const std::string& id) {

@@ -250,7 +250,8 @@ inline void IntegratedWorld::p2_sync_constitution(
             p1_lost_confidence_.erase(law.country);
             p1_coalitions_.at(law.country).caretaker=false;
         }
-        refresh_cabinet(law.country,true);
+        // Constitutional relabeling leaves valid ministers and their tenure intact.
+        refresh_cabinet(law.country,false);
     }
     events_.push_back("p2-constitutional-law-effective:"+id);
 }

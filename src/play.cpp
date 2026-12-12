@@ -2148,7 +2148,10 @@ void politics_status(std::ostringstream& out,const daily::World& w,const std::st
         const auto v=c.ministry(tag,std::string(p.id));
         if(!first)out<<',';
         first=false;
+        const auto* history=c.career(v.holder);
+        const auto tenure=history&&history->days.contains(v.id)?history->days.at(v.id):0;
         out<<json_string(v.id)<<R"(:{"law":)"<<json_string(v.law)
+           <<R"(,"tenure":)"<<tenure
            <<R"(,"enabled":)"<<flag(v.enabled)<<R"(,"holder":)"<<json_string(v.holder)
            <<R"(,"pending":)"<<json_string(v.pending)
            <<R"(,"can_replace":)"<<flag(player&&v.can_replace)

@@ -1692,6 +1692,9 @@ public:
         if(const auto link=p1_institutions_.find(institution);
            link!=p1_institutions_.end()&&
            link->second.kind==P1InstitutionKind::healthcare) {
+            if(has_cabinet(link->second.country))
+                ensure(people_.demographic(people_.slice(patient_slice).key.demographic).region==service.region,
+                       "clinic must serve local patients");
             const auto capacity=p1_institution_capacity(institution);
             ensure(service.provided+patients<=capacity.usable_slots,
                    "P1 healthcare level, real payroll or staff capacity exhausted");
@@ -1709,6 +1712,18 @@ public:
     }
     [[nodiscard]] const std::map<std::string,PublicInstitution>&
             public_institutions()const{return public_institutions_;}
+    [[nodiscard]] bool active_service_provider(const std::string& country,
+                                               const std::string& actor)const {
+        if(!has_cabinet(country))return true;
+        bool linked=false;
+        for(const auto& [id,link]:p1_institutions_) {
+            if(link.country!=country||public_institutions_.at(id).operator_id!=actor)continue;
+            const auto* p=service_portfolio(link.kind);
+            if(!p||policy_active(country,*p))return true;
+            linked=true;
+        }
+        return !linked; // unrelated civil commitments keep their own authority
+    }
     [[nodiscard]] People public_services_rendered(const std::string& id) const {
         return public_institutions_.at(id).provided;
     }
@@ -3104,8 +3119,8 @@ public:
     // a completed public commission can supply evidence for its own country.
     template<class Known> void project_public_research(Known known) {
         usable_studies_.clear();
-        for(const auto& [country,cabinet]:cabinets_) {
-            (void)cabinet;
+        for(const auto& [country,government]:governments_) {
+            (void)government;
             for(const auto& d:departments)
                 if(!d.technology.empty()&&known(country,std::string(d.technology)))
                     usable_studies_.emplace(country,std::string(d.id));
@@ -5423,14 +5438,25 @@ public:
         // Snapshot reach before demography mutates any cohort. Never borrow
         // vacant school or clinic slots across a state boundary.
         std::map<std::string,std::pair<std::int64_t,std::int64_t>> local_services;
+        std::map<InstitutionKey,std::map<std::string,People>> supplied;
         for(const auto& [id,link]:p1_institutions_) {
             if(!has_cabinet(link.country)||(link.kind!=P1InstitutionKind::education&&
                 link.kind!=P1InstitutionKind::healthcare))continue;
-            const auto& area=public_institutions_.at(id).region;
-            if(local_services.contains(area))continue;
-            local_services[area]={regional_effect_ppm(link.country,P1InstitutionKind::education,
-                school_key,area),regional_effect_ppm(link.country,P1InstitutionKind::healthcare,
-                mortality_key,area)};
+            auto& n=supplied[{link.country,link.kind}][public_institutions_.at(id).region];
+            n=phaseb::add_checked(n,p1_institution_capacity(id).usable_slots);
+        }
+        for(const auto& [owner,regions]:supplied) {
+            const auto& [country,kind]=owner;
+            const auto targets=service_population(country,kind);
+            const bool school=kind==P1InstitutionKind::education;
+            for(const auto& [area,n]:regions) {
+                if(!n||!targets.contains(area)||!targets.at(area))continue;
+                const auto eligible=targets.at(area);
+                auto& effects=local_services[area];
+                (school?effects.first:effects.second)=service_effect(country,*service_portfolio(kind),
+                    school?school_key:mortality_key,static_cast<int>(
+                        p4_scaled(1'000'000,std::min(n,eligible),eligible)));
+            }
         }
         phaseb::Engine::RateAdjustment adjustment;
         if(!rates.empty()||(demographic_rules_.migration_ppm>0&&

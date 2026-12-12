@@ -285,6 +285,11 @@ class PlayPanel:
         self.confidence_button = ttk.Button(box, text="현 연정 신임 확인 후 하루 진행",
                                             command=lambda: self._send("confirm-cabinet"))
         self.confidence_button.grid(row=2, sticky="w", pady=(0, 8))
+        self.show_department_options = tk.BooleanVar(win, value=False)
+        self.department_filter = ttk.Checkbutton(
+            box, text="미설치 부처와 설립 조건 보기", variable=self.show_department_options,
+            command=self._update_controls)
+        self.department_filter.grid(row=2, sticky="e", pady=(0, 8))
         cols = ("office", "law", "minister", "title", "capacity", "operation", "pending")
         table = self.cabinet_table = ttk.Treeview(box, columns=cols, show="headings",
                                                   height=10, selectmode="browse")
@@ -356,6 +361,10 @@ class PlayPanel:
         table = self.cabinet_table
         for key, m in info["ministries"].items():
             active = m["enabled"]
+            if not active and not self.show_department_options.get():
+                if table.exists(key):
+                    table.delete(key)
+                continue
             law = self._laws.get(m["law"], m["law"]) or ("기본 행정" if active else "—")
             owner = info["ministries"].get(m["owner"], {}).get("name", "")
             assigned = f"{owner} 소관" if owner else "전통 구호" if m["work"] else "업무 없음"
@@ -367,11 +376,15 @@ class PlayPanel:
             if not table.exists(key):
                 table.insert("", "end", iid=key)
             table.item(key, values=row, tags=() if active else ("off",))
+        available = sum(m["can_organize"] and not m["enabled"] for m in info["ministries"].values())
+        self.department_filter.configure(text=f"미설치 부처와 설립 조건 보기  ·  설립 가능 {available}")
         if not table.selection():
             table.selection_set("finance")
         self._cabinet_selection()
 
     def _cabinet_selection(self):
+        if not self.cabinet_table.selection() or not (self.current or {}).get("politics"):
+            return
         key = self.cabinet_table.selection()[0]
         row = self.current["politics"]["ministries"][key]
         names = [x["id"] for x in row["choices"]]
@@ -389,6 +402,10 @@ class PlayPanel:
         self.nominee.configure(state="readonly" if enabled else "disabled")
         choice = next((p for p in row["choices"] if p["id"] == self.nominee.get()), None)
         editable = row["can_organize"] and not (self.busy or self.closing or self.disconnected)
+        if row["parent"]:
+            self.organize_button.pack(side="right")
+        else:
+            self.organize_button.pack_forget()
         self.organize_button.configure(text=("통폐합" if row["enabled"] else "독립 설립") + " 제청 후 하루 진행")
         self.organize_button.state(["!disabled"] if editable else ["disabled"])
         if row["organization"]:
@@ -400,6 +417,8 @@ class PlayPanel:
             message = (f"{row['name']} 독립 조건    {law} {'충족' if row['law_ok'] else '필요'}"
                        f"   ·   {row['study']} {research}\n"
                        + (f"현재 {owner} 담당" if owner else "전통적 구호 유지" if row["work"] else "시행 업무 없음"))
+            if row["work"]:
+                message += f"   ·   대상 {row['eligible']:,}명"
             if editable:
                 message += f"   ·   설립 시 {row['title']} 한 자리 신설"
             elif row["law_ok"] and row["researched"]:
@@ -425,7 +444,9 @@ class PlayPanel:
             message = (f"{row['title']}   {row['holder'] or '공석'}   ·   {row['traits'] or '특성 없음'}"
                        f"   ·   {row['effects']}{duties}\n" + message)
             if row["parent"]:
-                message += f"\n통폐합 시 {info['ministries'][row['parent']]['name']}로 이관하고 현 직책을 폐지합니다."
+                message += f"\n대상 {row['eligible']:,}명   ·   통폐합 시 {info['ministries'][row['parent']]['name']}로 이관하고 현 직책을 폐지합니다."
+        if row["enabled"] and row["tenure"]:
+            message += f"   ·   해당 직책 누적 재임 {row['tenure']:,}일"
         self.forecast.configure(text=message)
 
     def _organize(self):

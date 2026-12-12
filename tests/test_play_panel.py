@@ -778,7 +778,30 @@ def run_industrial_economy(root, panel):
     assert panel.current["economy"]["power"]["total_paid"] > 0
     panel.politics_button.invoke()
     root.update()
+    assert set(panel.cabinet_table.get_children()) == {"interior", "finance", "foreign", "defence"}
+    panel.department_filter.invoke()
+    root.update()
     assert len(panel.cabinet_table.get_children()) == 10
+    panel.cabinet_table.selection_set("welfare")
+    root.update()
+    assert "사회보험" in panel.forecast.cget("text") and "내무부" in panel.forecast.cget("text")
+    assert panel.organize_button.instate(["!disabled"])
+    panel.organize_button.invoke()
+    wait(root, panel)
+    assert panel.current["politics"]["ministries"]["welfare"]["organization"] == "form"
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert "사회부장관" in panel.forecast.cget("text")
+    panel.organize_button.invoke()
+    wait(root, panel)
+    panel.step_button.invoke()
+    wait(root, panel)
+    assert not panel.current["politics"]["ministries"]["welfare"]["enabled"]
+    panel.department_filter.invoke()
+    root.update()
+    assert not panel.cabinet_table.exists("welfare")
+    panel.cabinet_table.selection_set("finance")
+    root.update()
     assert "국가원수 겸 행정수반" in panel.assembly.cget("text")
     assert "재무부장관" in panel.forecast.cget("text") and "예상 정책" in panel.forecast.cget("text")
     choice = panel.nominee.get()

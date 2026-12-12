@@ -120,7 +120,9 @@ inline void IntegratedWorld::refresh_cabinet(const std::string& country,bool ref
         if(!chosen.empty()) {
             cabinet.ministers.emplace(office,chosen);
             taken.insert(chosen);
-            events_.push_back("cabinet-filled:"+country+":"+office+":"+chosen);
+            events_.push_back("cabinet-filled:"+country+":"+office+":"+chosen+":"+
+                office_name(country,p1_constitution(country).governance,
+                            static_cast<int>(month()/12),p).short_title);
         }
     }
 }
@@ -326,30 +328,25 @@ inline std::string IntegratedWorld::describe_effects(const std::string& country,
         if(!text.empty())text+=" · ";
         text+=value;
     };
+    const auto percent=[](int value) {
+        const int size=std::abs(value);
+        auto label=std::string(value<0?"−":"+")+std::to_string(size/10'000);
+        if(size%10'000)label+="."+std::to_string(size%10'000/1000);
+        return label+"%";
+    };
     bool admin=false;
     for(const auto& p:portfolios) {
         if(!policy_active(country,p)||responsible(country,p)!=office.id)continue;
         if(p.service!=P1InstitutionKind::administration)admin=true;
         if(!has_trait(id,department(p).trait))continue;
-        if(p.id=="finance")append("관청 산출 +10%");
-        if(p.id=="foreign")append("외교 행정력 공급 +10%");
-        if(p.id=="defence")append("지휘 행정비 최대 −10%");
-        if(p.id=="education")append("교육 접근성 최대 +2.5%p");
-        if(p.id=="health")append("사망률 보정 최대 −1%p");
-        if(p.id=="police")append("차별에 따른 급진화 최대 −1%p");
-        if(p.id=="interior")append("운동 급진성 최대 −1%p");
-        if(p.id=="labor"&&p2_selected_law(country,"labor_rights")=="worker_protections")
-            append("최저임금 보정 최대 +1%p");
-        if(p.id=="colonies"&&p2_selected_law(country,"colonization")=="internal_colonization")
-            append("이주 유인 최대 +2%p");
-        if(p.id=="welfare") {
-            const auto law=p2_selected_law(country,"welfare");
-            if(law=="old_age_pension")append("연금 집행 한도 최대 +5%p");
-            if(law=="wage_subsidies")append("최저임금 보정 최대 +1%p");
+        const auto law=p2_selected_law(country,std::string(p.domain));
+        if(const auto* effect=portfolio_impact(p,law.value_or(""))) {
+            const bool core=p.service==P1InstitutionKind::administration;
+            append(std::string(effect->label)+" 최대 "+percent(effect->delta_ppm)+(core?"":"p"));
         }
     }
-    if(admin&&has_trait(id,"administrator"))append("담당 행정 비용 −10%");
-    if(admin&&has_trait(id,"corrupt"))append("담당 행정 비용 +10%");
+    if(admin&&has_trait(id,"administrator"))append("담당 행정 비용 "+percent(administrator_delta));
+    if(admin&&has_trait(id,"corrupt"))append("담당 행정 비용 "+percent(corruption_delta));
     return text.empty()?"기본 효과":text;
 }
 inline MinistryView IntegratedWorld::ministry(const std::string& country,
@@ -381,10 +378,14 @@ inline MinistryView IntegratedWorld::ministry(const std::string& country,
     if(v.has_work||v.enabled)v.operation_ppm=service_operation(country,
         p->id=="interior"?P1InstitutionKind::administration:p->service,&v);
     if(!v.enabled)return v;
+    const bool social_and_health=responsible(country,*portfolio("health"))==office&&
+        responsible(country,*portfolio("welfare"))==office;
     for(const auto& work:portfolios) {
-        if(work.id==p->id||responsible(country,work)!=office)continue;
+        if(work.id==p->id||responsible(country,work)!=office||
+           (social_and_health&&work.id=="welfare"))continue;
         if(!v.duties.empty())v.duties+=", ";
-        v.duties+=department(work).subject;
+        v.duties+=social_and_health&&work.id=="health"?"보건복지":
+            work.id=="welfare"?"복지":std::string(department(work).subject);
     }
     if(const auto it=cabinet.ministers.find(office);it!=cabinet.ministers.end()&&
        cabinet_candidate(country,it->second))v.holder=it->second;
@@ -403,7 +404,6 @@ inline MinistryView IntegratedWorld::ministry(const std::string& country,
     const int current=cabinet_penalty(country);
     if(!v.pending.empty())v.can_organize=false;
     for(const auto& [id,profile]:cabinet.candidates) {
-        (void)profile;
         (void)profile;
         if(!occupied.contains(id)&&cabinet_candidate(country,id)) {
             auto choice=rate_candidate(country,*p,id);

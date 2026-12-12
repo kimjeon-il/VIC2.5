@@ -100,8 +100,8 @@ inline daily::World start(bool failed_harvest=false) {
     c.seed_p1_institution("A","OFFICE",phasec::P1InstitutionKind::administration,1);
     c.seed_production_facility("REGISTRY","A",district,1);
     c.p1_register_office({"OFFICE","REGISTRY",phasec::P1OfficeMethod::horizontal,1,1});
-    // Eight of the original 120 sheets go to the commissioned survey.
-    c.seed_stock("A",district,"paper",112);
+    // Twenty-four of the original 120 sheets go to the commissioned surveys.
+    c.seed_stock("A",district,"paper",96);
     c.seed_market(district,"paper",12,10,16,10);
     const auto official=pop.economic_profile(
         {district,"bureaucrat","wage","employee",pop.education_profile(training)});
@@ -183,13 +183,18 @@ inline daily::World start(bool failed_harvest=false) {
     staff("BUILDER",2);
     // The existing survey staff share labor and inputs with construction.
     // This late industrial trial starts with the prerequisites, not the result.
-    c.seed_stock("BUILDER",district,"paper",8);
+    c.seed_stock("BUILDER",district,"paper",24);
     c.seed_production_facility("SURVEY","BUILDER",district,31);
     d.seed_administrative_studies();
-    for(const auto* prerequisite:{"modern_administration","statistics","labor_administration"})
-        d.seed_knowledge("BUILDER",prerequisite,phased::KnowledgeLevel::usable);
-    d.seed_research({"A:social-insurance","BUILDER","A","SURVEY",district,"paper",
-                     "social_insurance",1,8,0,0,1,1});
+    for(const auto* prior:{"modern_administration","statistics","labor_administration"}) {
+        d.seed_knowledge("BUILDER",prior,phased::KnowledgeLevel::usable);
+        d.seed_knowledge("A",prior,phased::KnowledgeLevel::usable);
+    }
+    for(const auto& rule:phasec::departments) {
+        if(rule.technology.empty()||rule.id=="labor")continue;
+        d.seed_research({"A:study:"+std::string(rule.id),"BUILDER","A","SURVEY",district,
+                         "paper",std::string(rule.technology),1,rule.id=="welfare"?8:4,0,0,1,1});
+    }
     c.seed_stock("BUILDER",district,"steel",6);
     phased::ConstructionProject annex;
     annex.id="BAKERY-ANNEX";annex.client="WORKS:groceries";annex.contractor="BUILDER";

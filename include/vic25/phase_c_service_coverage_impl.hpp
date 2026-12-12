@@ -21,8 +21,8 @@ inline std::map<std::string,People> IntegratedWorld::service_population(
         }
         if(welfare=="old_age_pension"&&job.labor_class!="retired")continue;
         if((kind==K::labor||welfare=="wage_subsidies")&&job.labor_class!="employee")continue;
-        if(welfare=="poor_laws"&&people_.employed(id)>0)continue;
-        result[region]=phaseb::add_checked(result[region],row.count);
+        const auto eligible=welfare=="poor_laws"?row.count-people_.employed(id):row.count;
+        if(eligible>0)result[region]=phaseb::add_checked(result[region],eligible);
     }
     return result;
 }
@@ -51,16 +51,10 @@ inline std::int64_t IntegratedWorld::service_effect(const std::string& country,
     const auto row=amounts.find({source,key});
     std::int64_t base=row==amounts.end()?0:row->second;
     const auto id=official(country,p);
-    if(has_trait(id,department(p).trait)) {
-        if(p.id=="education"&&key=="state_education_access_add")base+=25'000;
-        if(p.id=="health"&&key=="state_mortality_mult")base-=10'000;
-        if(p.id=="interior"&&key=="political_movement_radicalism_add")base-=10'000;
-        if(p.id=="police"&&key.starts_with("state_radicalism_increases_"))base-=10'000;
-        if(p.id=="labor"&&key=="building_minimum_wage_mult"&&base)base+=10'000;
-        if(p.id=="colonies"&&key=="state_migration_pull_unincorporated_mult"&&base)base+=20'000;
-        if(p.id=="welfare"&&*law=="old_age_pension"&&key=="state_welfare_payments_add")base+=50'000;
-        if(p.id=="welfare"&&*law=="wage_subsidies"&&key=="building_minimum_wage_mult"&&base)base+=10'000;
-    }
+    if(const auto* effect=portfolio_impact(p,*law);
+       effect&&has_trait(id,department(p).trait)&&
+       (key==effect->key||(p.id=="police"&&key.starts_with(effect->key))))
+        base+=effect->delta_ppm;
     return base>=0?p4_scaled(base,reach,1'000'000):-p4_scaled(-base,reach,1'000'000);
 }
 inline std::int64_t IntegratedWorld::institutional_effect_ppm(

@@ -1500,7 +1500,8 @@ class DailyGame {
             const phasec::IntegratedWorld& c,const PublicBudgetProgram& program) {
         return c.has_country_treasury(program.country)&&
                c.has_actor(program.recipient)&&
-               c.country_treasury(program.country)!=program.recipient;
+               c.country_treasury(program.country)!=program.recipient&&
+               c.active_service_provider(program.country,program.recipient);
     }
 public:
     DailyGame(daily::World world,Policies policies)
@@ -3068,14 +3069,16 @@ public:
                                   gh.phase_c().sovereignty(src.region),{},wage_population.get());
                 });
         }
+        auto budget_spent_today=std::make_shared<std::map<std::string,Money>>();
         // Funded, self-scheduling research is an actual D work order:
         // stage1 cash reservation, stage4 lab work/materials, stage5 pay,
         // stage9 verified result. Every lab shares cumulative DAY capacity
         // with manufacturing and geological extraction.
         for(const auto& research:decisions.researches) {
-            struct DailyResearchWork { Quantity planned{},actual{}; };
+            struct DailyResearchWork { Quantity planned{},actual{}; std::string treasury_country; };
             auto work=std::make_shared<DailyResearchWork>();
-            plan[1].push_back([research,date,dim,work,today=world_.day_index()](phasegh::Stage& gh) {
+            plan[1].push_back([research,date,dim,work,national_day,budget_spent_today,
+                               public_build_floor,today=world_.day_index()](phasegh::Stage& gh) {
                 const auto& ds=gh.phase_d().state();
                 const auto& p=ds.researches.at(research.project);
                 if(p.reviewed||p.verified_work>=p.required_evidence||!ds.prerequisites_met(p))return;
@@ -3092,10 +3095,28 @@ public:
                 if(labor<=0)return;
                 const Quantity material=c.phase_d_material_available(
                                     p.holder,p.region,p.material_good);
-                const Money funds=c.phase_d_cash_available(p.sponsor);
+                Money funds=c.phase_d_cash_available(p.sponsor);
+                const auto country=c.sovereignty(p.region);
+                if(c.has_cabinet(country)&&c.has_country_treasury(country)&&
+                   c.country_treasury(country)==p.sponsor) {
+                    // Public commissions compete for existing headroom.
+                    // They cannot create extra borrowing or outrank debt.
+                    work->treasury_country=country;
+                    const auto spent=(*budget_spent_today)[country];
+                    auto floor=public_build_floor(gh,p.sponsor);
+                    if(auto it=national_day->by_country.find(country);it!=national_day->by_country.end())
+                        floor=std::max(floor,it->second.reserve_cash);
+                    if(funds<=floor)return;
+                    funds-=floor;
+                    const auto due=c.sovereign_service_due(country,today);
+                    if(funds<=due)return;
+                    funds-=due;
+                    if(auto it=national_day->by_country.find(country);it!=national_day->by_country.end())
+                        funds=std::min(funds,it->second.maximum_daily_spending-spent);
+                    if(const auto cap=c.civilian_spending_cap(country))funds=std::min(funds,*cap-spent);
+                }
                 if(funds<=0)return;
                 Quantity budget=research.maximum_daily_work;
-                const auto country=c.sovereignty(p.region);
                 if(c.has_government(country)) {
                     // Terakoya is a genuine national education choice that
                     // affects original lab work, including unclassified labs.
@@ -3155,6 +3176,10 @@ public:
                     static_cast<Quantity>(funds/p.cash_cost_per_work)});
                 if(n<=0)return;
                 gh.phase_d().plan_research(research.project,n);
+                if(!work->treasury_country.empty()) {
+                    auto& reserved=(*budget_spent_today)[work->treasury_country];
+                    reserved=phaseb::add_checked(reserved,times(n,p.cash_cost_per_work));
+                }
                 work->planned=n;
             });
             plan[4].push_back([research,date,dim,work](phasegh::Stage& gh){
@@ -3183,11 +3208,15 @@ public:
                 if(work->actual>0)
                     d.perform_research_daily(research.project,work->actual,date.day,dim);
             });
-            plan[5].push_back([research,work](phasegh::Stage& gh){
+            plan[5].push_back([research,work,budget_spent_today](phasegh::Stage& gh){
                 auto& d=gh.phase_d();
                 if(work->planned>work->actual)
                     d.cancel_unperformed_daily_research(research.project,
                                                        work->planned-work->actual);
+                if(work->planned>work->actual&&!work->treasury_country.empty()) {
+                    const auto cost=d.state().researches.at(research.project).cash_cost_per_work;
+                    (*budget_spent_today)[work->treasury_country]-=times(work->planned-work->actual,cost);
+                }
                 if(work->actual>0)d.pay_research(research.project,work->actual);
             });
             plan[9].push_back([research](phasegh::Stage& gh){
@@ -4400,8 +4429,6 @@ public:
         // Aggregate all policy categories under a single national cash
         // envelope. Real health providers are funded from existing treasury
         // deposits, actual medicines, and staffed operating facilities.
-        auto budget_spent_today=
-            std::make_shared<std::map<std::string,Money>>();
         if(has_budget_plan)
             plan[5].push_back([national_day,date,dim,budget_spent_today,public_build_floor,
                                today=world_.day_index()]
