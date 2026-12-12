@@ -2772,7 +2772,7 @@ static void ordinary_market_law_checks_both_borders() {
     run(true,true);
 }
 
-static void opt_in_market_migration_uses_shared_free_slots() {
+static void opt_in_market_migration_uses_shared_free_slots(People jobless_clerks) {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
     auto& seed=geo.seed_core().seed_core();
@@ -2793,7 +2793,7 @@ static void opt_in_market_migration_uses_shared_free_slots() {
     auto& p=seed.seed_population();
     const auto add=[&](const std::string& region,const std::string& profession,People count) {
         const auto h=p.household_profile({region,profession,"shared",123});
-        const auto e=p.economic_profile({region,profession,"wage","employee",p.default_education()});
+        const auto e=p.economic_profile({region,profession,profession=="dependent"?"inactive":"wage","employee",p.default_education()});
         const auto d=p.demographic_profile({region,23640,phaseb::Sex::male,
             "culture","faith","citizen","free",p.default_health(),phaseb::Service::civilian});
         seed.seed_actor("HH:"+std::to_string(h),17);
@@ -2805,7 +2805,8 @@ static void opt_in_market_migration_uses_shared_free_slots() {
     const auto below=add("SMALL","worker",19'999);
     (void)add("HOME","clerk",19'993);
     (void)add("OTHER","clerk",19'995);
-    (void)add("MID","clerk",19'999);
+    if(jobless_clerks)(void)add("MID","clerk",jobless_clerks);
+    (void)add("MID","dependent",19'999-jobless_clerks);
     auto w=daily::World::adopt(std::move(gh),19);
     auto copy=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(w));
     phasegh::World::Plan ordinary;
@@ -2842,9 +2843,12 @@ static void opt_in_market_migration_uses_shared_free_slots() {
         check(!c.has_actor("HH:"+std::to_string(person.key.household)),
               "arrival created money before a real wage claim");
     }
-    check(arrivals==std::map<std::string,People>{{"MID",4},{"TOP",3}},
+    // MID also starts with one jobseeker. 9,960 unemployed leave two
+    // shared slots, 10,000 leave none even after MID sends a resident.
+    const People room=jobless_clerks==0?4:(jobless_clerks==9'959?2:0);
+    check(arrivals["MID"]==room&&arrivals["TOP"]==3&&arrivals.size()==2,
           "shared receiving slots, legal fallback or separate markets are wrong");
-    check(sent==std::map<Id,People>{{home,1},{other,5},{middle,1}}&&!sent.contains(below),
+    check(sent==std::map<Id,People>{{home,1},{other,1+room},{middle,1}}&&!sent.contains(below),
           "jobs, profession, origin threshold or cascading arrivals were not protected");
     check(c.people().employed(home)==6&&c.people().population()==initial&&c.financial().balanced(),
           "pilot did not conserve original contracts, population or money ledger");
@@ -2971,7 +2975,8 @@ int main(){
         national_heritage_amendments_change_real_pop_wages();
         physical_migration_and_law_block();
         ordinary_market_law_checks_both_borders();
-        opt_in_market_migration_uses_shared_free_slots();
+        for(const auto clerks:{0,9'959,9'999})
+            opt_in_market_migration_uses_shared_free_slots(clerks);
         origin_market_migration_counts_real_unemployment();
         equal_food_market_destinations_use_observed_labor_pressure(false);
         equal_food_market_destinations_use_observed_labor_pressure(true);

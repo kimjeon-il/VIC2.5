@@ -401,6 +401,16 @@ inline void IntegratedWorld::apply_market_job_migration(
         counters.remaining=counters.population>=20'000
             ?phaseb::add_checked(counters.population/200,counters.unemployed/20):0;
     }
+    // Weekly receiving room is shared by every origin. Snapshot unemployment
+    // before moving anyone. No transport-edge capacity is a state infrastructure
+    // score, so use only the reference's base allowance here.
+    for(auto& [region,obs]:observations) {
+        if(obs.open_jobs<=0)continue;
+        const auto residents=outflow.find(region);
+        const People jobless=residents==outflow.end()?0:residents->second.unemployed;
+        const auto room=std::max<People>(0,500-jobless/20);
+        obs.open_jobs=std::min(obs.open_jobs,room);
+    }
     // An arrival can merge into a pre-existing slice. Processing higher
     // coverage first ensures arrivals never move again during this pass.
     std::stable_sort(starting_population.begin(),starting_population.end(),
