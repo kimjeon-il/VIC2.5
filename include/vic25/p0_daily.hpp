@@ -106,6 +106,7 @@ struct HouseholdBasketRule {
     std::string good, labor_class;
     Quantity units_per_person_per_month{};
     int priority{2};
+    bool flexible_heating{}; // explicit fuel-equivalent lots for this scenario
 };
 // Real owner repair decision, with a strict daily labor/material budget.
 // Autonomous credit principal repayment uses the canonical C bank ledger;
@@ -498,6 +499,7 @@ struct Policies {
         for(const auto& rule:household_basket)
             if(rule.good.empty()||rule.units_per_person_per_month<0||
                rule.priority<0||rule.priority>5||
+               (rule.flexible_heating&&rule.good!="coal"&&rule.good!="wood")||
                !unique_needs.insert({rule.good,rule.labor_class}).second)
                 throw std::invalid_argument("P0_INVALID_HOUSEHOLD_BASKET");
         std::set<std::string> seen_firms,seen_projects,seen_countries;
@@ -771,7 +773,7 @@ using HouseholdNeedKey=std::tuple<std::string,Id,std::string>;
 struct HouseholdNeedAmount {
     int priority{};
     Quantity quantity{};
-    Quantity flexible_food{},fabric_allowance{};
+    Quantity flexible_food{},fabric_allowance{},flexible_heat{};
 };
 inline const char* preferred_basic_food(const phasec::IntegratedWorld* markets,
                                        const std::string& region) {
@@ -839,9 +841,18 @@ household_daily_needs(
                    }))continue;
             if(staple_food(rule.good))custom_food=true;
             if(staple_clothing(rule.good))custom_clothing=true;
-            add(rule.good,daily_increment(
-                times(pop.count,rule.units_per_person_per_month),day,days),
-                rule.priority);
+            const auto amount=daily_increment(
+                times(pop.count,rule.units_per_person_per_month),day,days);
+            if(rule.flexible_heating&&markets&&amount>0&&
+               !explicit_goods.contains({slice_id,"coal"})&&
+               !explicit_goods.contains({slice_id,"wood"})&&
+               markets->has_market(demo.region,"coal")&&markets->has_market(demo.region,"wood")) {
+                const std::string fuel=markets->household_purchase_unit_quote(demo.region,"wood")<
+                    markets->household_purchase_unit_quote(demo.region,"coal")?"wood":"coal";
+                add(fuel,amount,rule.priority);
+                auto& flexible=needs[{demo.region,pop.key.household,fuel}].flexible_heat;
+                flexible=phaseb::add_checked(flexible,amount);
+            } else add(rule.good,amount,rule.priority);
         }
         if(adaptive&&markets&&markets->has_market(demo.region,"furniture")&&
            std::none_of(basket.begin(),basket.end(),[&](const auto& rule) {
@@ -2071,7 +2082,7 @@ public:
             for(const auto& b:decisions.sovereign_financing)
                 managed.insert(b.country);
             plan[1].push_back([national_day,managed=std::move(managed),
-                               programs=decisions.public_budget,date,dim,
+                               programs=decisions.public_budget,pensions=decisions.old_age_pensions,date,dim,
                                today=world_.day_index()]
                               (phasegh::Stage& gh) {
                 auto& c=gh.phase_c();
@@ -2101,10 +2112,29 @@ public:
                            valid_public_budget_recipient(c,public_program))
                             real_need=phaseb::add_checked(real_need,
                                 public_program.daily_spending_limit);
+                    for(const auto& pension:pensions) {
+                        if(pension.country!=country||
+                           c.p2_selected_law(country,"welfare")!="old_age_pension")continue;
+                        for(const auto& [id,row]:c.people().slices()) {
+                            (void)id;
+                            const auto& region=c.people().demographic(row.key.demographic).region;
+                            const auto wallet="HH:"+std::to_string(row.key.household);
+                            if(c.people().economic(row.key.economic).labor_class!="retired"||
+                               !c.is_sovereign_region(region,country)||
+                               c.people().household(row.key.household).region!=region||
+                               !c.has_actor(wallet)||wallet==fiscal.treasury)continue;
+                            real_need=phaseb::add_checked(real_need,times(row.count,pension.daily_per_retired_person));
+                        }
+                    }
                     // Opening contractual principal is a funding requirement,
                     // not new gross borrowing headroom (C-E4-4 / E4-5).
-                    const auto debt_service=c.sovereign_service_due(country,today);
-                    if(real_need<=0&&debt_service<=0)continue;
+                    auto committed=c.sovereign_service_due(country,today);
+                    committed=phaseb::add_checked(committed,c.outstanding_worker_wages(fiscal.treasury));
+                    for(const auto& [slice,job]:c.people().jobs())
+                        if(job.employer==fiscal.treasury&&job.count>0&&job.wage_per_month>0)
+                            committed=phaseb::add_checked(committed,daily_increment(
+                                c.live_contract_monthly_payroll(slice),date.day,dim));
+                    if(real_need<=0&&committed<=0)continue;
                     // Preserve the zero envelope for otherwise payable
                     // programs; absence would bypass the shared Stage5 cap.
                     if(const auto cap=c.civilian_spending_cap(country))
@@ -2118,12 +2148,12 @@ public:
                     const Money unsecured_ceiling=std::max<Money>(
                         1,observed_receipts);
                     const Money daily_financing_need=phaseb::add_checked(
-                        real_need,debt_service);
+                        real_need,committed);
                     NationalBudgetEnvelope envelope;
                     envelope.country=country;
                     envelope.reserve_cash=0;
                     envelope.maximum_daily_spending=real_need;
-                    envelope.target_cash=debt_service;
+                    envelope.target_cash=committed;
                     envelope.maximum_daily_new_bonds=
                         std::max<Money>(1,daily_financing_need);
                     envelope.maximum_total_bond_principal=
@@ -3280,7 +3310,7 @@ public:
                         if(n>0)c.consume(wallet,region,product,n);
                         return n;
                     };
-                    const auto exact=need.quantity-need.flexible_food;
+                    const auto exact=need.quantity-need.flexible_food-need.flexible_heat;
                     auto missing=exact-in_kind(good,exact);
                     if(need.fabric_allowance>0&&missing>0&&c.has_actor(wallet)) {
                         const auto affordable=c.has_market(region,good)?
@@ -3303,9 +3333,10 @@ public:
                     } else {
                         missing-=buy(good,missing);
                     }
-                    auto remaining=need.flexible_food;
+                    auto remaining=need.flexible_food+need.flexible_heat;
                     if(remaining>0) {
-                        const std::string alt=other_basic_food(good);
+                        const std::string alt=need.flexible_heat?
+                            (good=="coal"?"wood":"coal"):other_basic_food(good);
                         remaining-=in_kind(good,remaining);
                         remaining-=in_kind(alt,remaining);
                         if(c.has_actor(wallet)&&c.has_market(region,good)&&
@@ -3338,12 +3369,14 @@ public:
                         // follows the same single-order route as an exact need.
                         const bool can_mix_food=need.flexible_food>0&&
                             c.has_market(region,other_basic_food(good));
+                        const auto paid=opening-(c.has_actor(wallet)?c.cash(wallet):0);
+                        std::optional<Money> cost;
+                        if(from_stock==need.quantity||
+                           (!can_mix_food&&!need.fabric_allowance&&!need.flexible_heat))
+                            cost=c.household_cash_quote(wallet,region,good,need.quantity-from_stock);
+                        else if(adaptive&&!missing)cost=paid; // a fully settled mixed order
                         observe_need(region,household,good,need.quantity,
-                            need.quantity-missing,opening-(c.has_actor(wallet)?c.cash(wallet):0),
-                            from_stock,(from_stock==need.quantity||
-                                (!can_mix_food&&!need.fabric_allowance))?
-                                c.household_cash_quote(wallet,region,good,need.quantity-from_stock):
-                                std::nullopt);
+                            need.quantity-missing,paid,from_stock,cost);
                     }
                     if(staple_food(good)) {
                         observe_staple(region,need.quantity,need.quantity-missing);

@@ -13,9 +13,12 @@ inline p0::Policies policies() {
     p.adaptive_households=true;
     p.daily_food_units_per_person=0;
     p.monthly_clothing_units_per_person=0;
-    p.household_basket={{"groceries","",4,0},{"clothes","",2,1},{"coal","",1,2}};
+    p.household_basket={{"groceries","",4,0},{"clothes","",2,1},{"coal","",1,2,true}};
     p.sovereign_financing.push_back({"A","SAVINGS",3650,500,3650,3650,100'000,90});
     p.public_budget.push_back({"A","CIVIL",35,0});
+    p.old_age_pensions.push_back({"A",5});
+    for(const auto* good:outputs)
+        p.registered_dividend_reserves.emplace(std::string("WORKS:")+good,20'000);
     p.gate_local_input_procurement_by_production=true;
     return p;
 }
@@ -46,6 +49,8 @@ inline daily::World start(bool failed_harvest=false) {
     };
     statute("economic_system","interventionism");
     statute("taxation","proportional_taxation");
+    statute("bureaucracy","appointed_bureaucrats");
+    statute("welfare","old_age_pension");
     c.seed_country_income_tax("A",100'000);
     d.seed_standard_industries();
     auto& pop=c.seed_population();
@@ -61,10 +66,31 @@ inline daily::World start(bool failed_harvest=false) {
         const auto resident=pop.seed_population(demo,employee,home,n,serial++);
         c.seed_actor("HH:"+std::to_string(home),n*40);
         if(owner=="SEEKERS")return;
-        c.seed_actor(owner,n*4200);
+        c.seed_actor(owner,failed_harvest&&owner=="WORKS:groceries"?0:n*4200);
+        if(owner.starts_with("WORKS:"))
+            c.seed_shares("company:"+owner,"HH:"+std::to_string(home),100);
         pop.hire(resident,n,owner,"worker",310,{});
     };
     staff("SEEKERS",4);
+    // The office must employ a real official, pay wages and consume paper.
+    c.seed_public_institution("OFFICE","A",district,"paper",1,1);
+    c.seed_p1_institution("A","OFFICE",phasec::P1InstitutionKind::administration,1);
+    c.seed_production_facility("REGISTRY","A",district,1);
+    c.p1_register_office({"OFFICE","REGISTRY",phasec::P1OfficeMethod::horizontal,1,1});
+    c.seed_stock("A",district,"paper",120);
+    c.seed_market(district,"paper",12,10,16,10);
+    const auto official=pop.economic_profile(
+        {district,"bureaucrat","wage","employee",pop.education_profile(training)});
+    const auto household=pop.household_profile({district,"staff","shared",1});
+    c.seed_actor("HH:"+std::to_string(household),40);
+    pop.hire(pop.seed_population(demo,official,household,1,serial++),1,"A","bureaucrat",310,{});
+    const auto retired=pop.economic_profile(
+        {district,"worker","inactive","retired",pop.default_education()});
+    const auto elder=pop.demographic_profile({district,23160,phaseb::Sex::female,
+        "valley","local","citizen","free",pop.default_health(),phaseb::Service::civilian});
+    const auto elders=pop.household_profile({district,"retired","shared",2});
+    c.seed_actor("HH:"+std::to_string(elders),100);
+    pop.seed_population(elder,retired,elders,2,serial++);
     struct Source {std::string good,type;int workers;bool renewable;};
     for(const auto& src:std::array<Source,7>{{
         {"grain","wheat_farms",16,true},{"fabric","cotton_plantations",9,true},
@@ -100,7 +126,8 @@ inline daily::World start(bool failed_harvest=false) {
         const auto firm="WORKS:"+line.good;
         staff(firm,line.workers);
         c.seed_market(district,line.good,line.price,line.price-2,line.price+3,line.target);
-        c.seed_stock(firm,district,line.good,line.target/2);
+        if(!(failed_harvest&&line.good=="groceries"))
+            c.seed_stock(firm,district,line.good,line.target/2);
         geo.seed_building_in_province(line.good,firm,1,line.workers*4,
             "vic3_115.urban."+line.type);
         std::map<std::string,Quantity> stock;
@@ -117,6 +144,18 @@ inline daily::World start(bool failed_harvest=false) {
         for(const auto& [good,units]:stock)
             if(!(failed_harvest&&good=="grain"))c.seed_stock(firm,district,good,units);
     }
+    // A blueprint alone creates no facility. The client competes for labor,
+    // keeps a cash reserve and pays for verified work before commissioning.
+    staff("BUILDER",2);
+    c.seed_stock("BUILDER",district,"steel",6);
+    phased::ConstructionProject annex;
+    annex.id="BAKERY-ANNEX";annex.client="WORKS:groceries";annex.contractor="BUILDER";
+    annex.region=district;annex.material_good="steel";annex.target_site="annex";
+    annex.work_required=6;annex.material_per_work=1;annex.workers_per_work=2;
+    annex.target_capacity=31;annex.cash_price_per_work=55;
+    geo.seed_building_construction_in_province(annex,1,"vic3_115.urban.food_industries");
+    for(const auto& m:phased::industry_methods())
+        if(m.key=="bakery"||m.key=="leavened")d.seed_building_recipe(m.recipe("annex"));
     staff("WORKS:furniture",8);
     geo.seed_building_in_province("furniture","WORKS:furniture",1,124,
          "vic3_115.urban.furniture_manufacturies");

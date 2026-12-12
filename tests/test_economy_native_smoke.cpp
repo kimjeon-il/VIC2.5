@@ -1408,6 +1408,13 @@ static void industrial_year() {
           welfare(game)>welfare(scarce),"missing harvest must reach household fulfillment");
     for(const auto* site:economy::outputs)
         check(production(game,site)>0,"opening industry did not run");
+    const auto before=core(scarce).people().labor();
+    for(int i=14;i<35;++i)scarce.advance_day();
+    const auto after=core(scarce).people().labor();
+    check(core(scarce).firm_bankrupt("WORKS:groceries")&&
+          core(scarce).outstanding_worker_wages("WORKS:groceries")>0&&
+          after.unemployed>before.unemployed&&before.population==after.population&&
+          core(scarce).financial().balanced(),"insolvency erased claims or workers");
     phasegh::World::Plan reform;
     reform[9].push_back([](phasegh::Stage& s) {
         s.phase_c().propose_tax_law("A","PREMIER",{},150'000);
@@ -1421,6 +1428,9 @@ static void industrial_year() {
           "tax change, funded public expense or maturity failed");
     check(!game.world().engine().base().core().state().active_site_tech.empty(),
           "no qualified firm adopted its more profitable technique");
+    check(core(game).stock("A",economy::district,"paper")<120&&
+          core(game).p1_bureaucracy("A").office_output>0,"staffed administration not operating");
+    check(core(game).facilities().contains("annex"),"profitable expansion not commissioned");
     for(int day=92;day<359;++day)game.advance_day();
     p0::DailyGame resumed(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),p);
     for(int day=359;day<366;++day){game.advance_day();resumed.advance_day();}
