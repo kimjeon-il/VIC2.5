@@ -201,7 +201,7 @@ static void check_aggregate(){
     check(borrower.defaulted&&borrower.crisis&&borrower.due>0&&borrower.flow.unfunded>0,
           "unserviceable national debt");
     check(automated_days>0,"factories never automated");
-    check(end.defaults==0&&end.value_added>0&&end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
+    check(!first.stopped&&end.defaults==0&&end.value_added>0&&end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
           end.mechanized&&end.prospecting&&end.states[0].survey>=100,"missing national activity");
     balance_test::Annual late;
     first.report("campaign",1,end,world.engine().base().core().core().cash("A"));

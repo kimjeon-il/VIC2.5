@@ -47,6 +47,28 @@ inline void check_recovery(const daily::World& fixture){
     margin[1]=margin[2]=1;margin[3]=2;
     const auto granted=ag::shipping_slots(orders,margin,200);
     check(granted[1]==50&&granted[2]==50&&granted[3]==100,"proportional shipping");
+    {
+        auto n=base;
+        auto b=pop;
+        for(auto& r:n.states){
+            for(auto& q:r.market)q.price=10;
+            r.market[ag::grain].fill=100;
+            r.market[ag::fish].fill=0;
+        }
+        ag::Rules law;law.civil_wage=32;law.minimum_wage=15;
+        ag::day(n,b,law,c.cash("A"));
+        for(int k=0;k<2;++k){
+            const auto& r=n.states[k];
+            check(!r.market[ag::fish].buy&&r.market[ag::grain].buy,
+                  "households ignored the previous fill rate at equal prices");
+            for(int i=0;i<ag::construction;++i){
+                const auto& q=r.market[ag::recipes[i].product];
+                const auto& h=n.recent().plants[k][i];
+                check(h.orders==h.sold+q.buy-q.taken+q.imports,
+                      "tomorrow's price affected today's reachable demand");
+            }
+        }
+    }
     for(int site:{ag::textile,ag::trade}){
         auto n=base;
         auto b=pop;
@@ -71,8 +93,18 @@ inline void check_recovery(const daily::World& fixture){
             for(auto& record:n.history)record.plants[1][site].orders=300;
         }
         s.idle_days=14;
+        if(site==ag::textile){
+            auto loss=n;
+            loss.focus=site;loss.subsidy=500;
+            loss.states[1].market[ag::clothes].price=10;
+            ag::choose(loss,law,b);
+            check(!loss.acquisitions,"loss coverage counted as profit");
+        }
+        if(site==ag::trade){n.pool=ag::policy::capital_seed;n.savings=0;}
         const auto before=n.money();
-        auto short_funds=n;short_funds.pool=short_funds.savings=0;
+        auto short_funds=n;
+        short_funds.pool=site==ag::trade?ag::policy::capital_seed-1:0;
+        short_funds.savings=0;
         ag::choose(short_funds,law,b);
         check(!short_funds.acquisitions,"unfunded takeover");
         ag::choose(n,law,b);
@@ -114,6 +146,26 @@ inline void check_recovery(const daily::World& fixture){
         ag::companies_close(n,b,{},treasury);
         ag::households_close(n,b,0);
         check(firm.dividend==10'000&&p.standard==13&&!p.week_income,"distribution missed weekly review");
+    }
+    {
+        auto n=base;
+        auto b=pop;
+        n.days=6;n.flow={};n.pool=120'000;
+        n.firms={};
+        auto& parent=n.firms[ag::industrial];
+        auto& child=n.firms[ag::consumer];
+        parent.active=child.active=true;
+        child.parent=ag::industrial;child.parent_pct=15;
+        child.revenue=child.cash=10'000;
+        const Q before=n.money();
+        Q treasury=0;
+        ag::companies_close(n,b,{},treasury);
+        check(parent.cash==1'500&&parent.retained==1'500&&!parent.revenue&&!parent.profit,
+              "parent distribution retained as sales or unavailable for dividends");
+        n.days+=7;child.revenue=0;
+        ag::companies_close(n,b,{},treasury);
+        check(parent.dividend==1'500&&!parent.cash&&!parent.retained&&n.money()==before,
+              "parent distribution was trapped or double counted");
     }
     {
         auto maintenance=[&](Q raised,bool cut){
@@ -223,6 +275,7 @@ inline void project(const daily::World& world,Annual first){
             ag::population_close(n,b,rules);
             n.validate(b,total-treasury);
         }
+        check(!a.stopped,"economic projection stopped producing");
         if(y<=10||y%5==0)a.report("economy",y,n,treasury);
         if(y==5||y==10||y==30){
             for(int j=0;j<ag::companies;++j){

@@ -135,7 +135,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 // Orders are local and the quote already includes transport.
                 // Applying inland access again would block a local restart.
                 gain=additional*expected-operating;
-                if(i==n.focus)gain+=n.subsidy;
+                // Support can cover a loss but cannot make it profitable.
             }
             // Compare incremental earnings per funded unit. Reopening needs
             // working capital but does not buy another building level.
@@ -157,7 +157,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                     if(owner<0)owner=s.owner; // new generation in a vacant slot
                 }
             }else if(!s.levels&&!n.firms[entrant].active&&capital>=12'000)owner=entrant;
-            if(!n.firms[owner].active&&capital<12'000)continue;
+            if(!idle&&!n.firms[owner].active&&capital<12'000)continue;
             best=score;selected={k,i,owner,0};seed=idle?working:0;
         }
     }
@@ -578,7 +578,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         activity.made=s.produced;
         activity.orders=activity.sold+q.buy-q.taken+q.imports;
         const auto& other=n.states[1-k].market[good];
-        if(good!=power&&other.price>q.price+n.inland.freight){
+        if(good!=power&&other.price>=q.price+n.inland.freight){
             // Include unmet orders reachable through still-free capacity.
             // Filled inter-state sales are already in activity.sold.
             activity.orders+=std::min(other.buy-other.taken+other.imports,
@@ -633,6 +633,13 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     for(int g=0;g<goods;++g){
         auto& q=r.market[g];
         check(q.buy==allocation.buyers[g]&&q.sell==allocation.sellers[g],"unsettled market quantity");
+    }
+}
+// Record both regions' orders against the same day's prices before
+// publishing quotes for tomorrow.
+inline void reprice(const Nation& n,Region& r){
+    for(int g=0;g<goods;++g){
+        auto& q=r.market[g];
         const Q own=price(base[g],q.buy+q.exports,q.sell+q.imports);
         const Q linked=g==power?0:pct(r.access,policy::market_weight);
         const Q gap=q.buy>q.sell&&g!=power?std::min<Q>(base[g]/2,n.inland.freight):0;
@@ -769,7 +776,10 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     std::array<Book,2> books{};
     for(int k=0;k<2;++k){
         auto& r=n.states[k];
-        for(auto& m:r.market){const Q previous=m.price;m={};m.price=previous;}
+        for(auto& m:r.market){
+            const auto previous=m;
+            m={};m.price=previous.price;m.fill=previous.fill;
+        }
         produce(n,b,books[k],k,law);
         services(n,b,books[k],k,law,treasury);
     }
@@ -778,6 +788,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     for(int k=0;k<2;++k)consume(n,b,books[k],k,law);
     clear(n,law,b);
     for(int k=0;k<2;++k)settle(n,b,books[k],k,law,treasury,today);
+    for(auto& r:n.states)reprice(n,r);
     const auto works_cost=n.private_paid+n.flow.construction_paid;
     if(works_cost>0){
         const auto private_work=n.capacity*n.private_paid/works_cost;

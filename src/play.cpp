@@ -920,7 +920,7 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
        <<R"(,"unemployed":)"<<n.jobless(b,0)+n.jobless(b,1)
        <<R"(,"administration":)"<<c.p1_bureaucracy("A").office_output
        <<R"(,"defaulted":)"<<(n.defaulted?"true":"false")
-       <<R"(,"gold_reference":)"<<(n.days?ag::policy::gold_reference(n.average_added()):0)
+       <<R"(,"gold_reference":)"<<(n.observations?ag::policy::gold_reference(n.average_added()):0)
        <<R"(,"average_added":)"<<n.average_added()
        <<R"(,"acquisitions":)"<<n.acquisitions<<R"(,"foreign":)"<<n.foreign
        <<R"(,"partner_index":)"<<n.partner_index
