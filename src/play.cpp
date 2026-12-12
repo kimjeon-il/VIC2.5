@@ -878,6 +878,7 @@ void economy_status(std::ostringstream& out,const daily::World& w) {
     const auto& c=d.core();
     const auto& ds=d.state();
     const auto pending=c.pending_country_tax("A");
+    const auto& annex=ds.constructions.at("BAKERY-ANNEX");
     phaseb::People unemployed=0,employed=0,observed=0,improved=0;
     std::int64_t welfare=0;
     for(const auto& [id,slice]:c.people().slices()) {
@@ -900,15 +901,21 @@ void economy_status(std::ostringstream& out,const daily::World& w) {
        <<R"(,"arrears":)"<<c.country_fiscal("A").unpaid_coupons
        <<R"(,"bond":)"<<c.sovereign_bond_principal("A")
        <<R"(,"public_paid":)"<<c.cash("CIVIL")
+       <<R"(,"office_output":)"<<c.p1_bureaucracy("A").office_output
+       <<R"(,"paper":)"<<c.stock("A",economy::district,"paper")
+       <<R"(,"annex_paid":)"<<annex.paid_work
+       <<R"(,"annex_total":)"<<annex.work_required
+       <<R"(,"annex_open":)"<<(annex.commissioned?"true":"false")
        <<R"(,"law":)"<<json_string(c.p2_selected_law("A","economic_system").value_or(""))
        <<R"(,"lines":{)";
     std::map<std::string,Quantity> lots;
     std::map<std::string,std::string> latest;
     for(const auto& run:ds.actual_production_runs) {
         const auto& recipe=ds.recipes.at(run.recipe);
-        lots[recipe.site]=phaseb::add_checked(lots[recipe.site],run.batches);
+        const auto& product=recipe.outputs.front().good;
+        lots[product]=phaseb::add_checked(lots[product],run.batches);
         const auto* m=phased::production_method(recipe);
-        latest[recipe.site]=m?m->key:recipe.id;
+        latest[product]=m?m->key:recipe.id;
     }
     bool first=true;
     for(const auto* site:economy::outputs) {
@@ -2249,6 +2256,11 @@ p0::Policies history_policies(const daily::World& world,const history_play::Scen
         result.registered_dividend_reserves.emplace(history_start::food_seller(id),reserve);
     for(const auto& [id,market]:works.job_markets)
         result.job_migration_markets.emplace(world.engine().base().province(id).region,market);
+    // Historic job-market starts observe local living conditions. Preserve
+    // an older checkpoint which predates the extension and has no samples.
+    result.adaptive_households=!works.job_markets.empty()&&
+        (world.engine().commit_id()==0||
+         !world.engine().base().core().core().living_conditions().empty());
     if(works.freight) {
         const auto& f=*works.freight;
         const auto& geo=world.engine().base();

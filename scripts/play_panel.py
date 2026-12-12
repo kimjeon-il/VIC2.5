@@ -169,6 +169,10 @@ class PlayPanel:
         actions.grid(row=5, sticky="ew")
         self.step_button = ttk.Button(actions, text="하루 진행", command=self.step)
         self.step_button.grid(row=0, column=0, padx=(0, 12))
+        self.week_button = ttk.Button(actions, text="7일 진행", command=lambda: self._send("step 7"))
+        self.month_button = ttk.Button(actions, text="30일 진행", command=lambda: self._send("step 30"))
+        self.week_button.grid(row=0, column=1)
+        self.month_button.grid(row=0, column=2)
         self.ore_pact_button = ttk.Button(actions, text="광석 면제 협정 제안", command=self.propose_ore_pact)
         self.ore_pact_button.grid(row=3, column=0, sticky="w", padx=(0, 8), pady=(4, 0))
         self.tariff_label = ttk.Label(actions, text="수입 관세율(%):")
@@ -266,6 +270,12 @@ class PlayPanel:
         legislature = self._legislature(self.current)
         campaign = self._campaign(self.current)
         economy = self._economy(self.current)
+        for button in (self.week_button, self.month_button):
+            button.state(["!disabled"] if ready and economy else ["disabled"])
+            if economy:
+                button.grid()
+            else:
+                button.grid_remove()
         direct_actions = not (economy or history or factory or legislature or campaign or self._expansion(self.current)
                               or self._staples(self.current))
         can_campaign_act = self._campaign_can_act(self.current)
@@ -784,7 +794,8 @@ class PlayPanel:
         elif economy:
             data = status["economy"]
             budget += (f"\n국채 원금 {data['bond']} · 미지급 이자 {data['arrears']}"
-                       f"\n오늘 상환 예정 {data['due']} · 공공 지출 누계 {data['public_paid']}")
+                       f"\n오늘 상환 예정 {data['due']} · 공공사업 지급 {data['public_paid']}")
+            budget += f"\n행정력 {data['office_output']} · 관청 종이 재고 {data['paper']}"
             rate = status["income_tax_ppm"]
             pending = status["pending_income_tax_ppm"]
             self.tax.set(self._percent(rate if pending is None else pending))
@@ -805,6 +816,8 @@ class PlayPanel:
                 f"{names[good]} · {methods.get(row['method'], row['method'])} · "
                 f"{row['batches']}회 · 재고 {row['stock']} · 단가 {row['price']}"
                 for good, row in data["lines"].items())
+            annex = "준공" if data["annex_open"] else f"대금 지급 {data['annex_paid']}/{data['annex_total']}회"
+            market += f"\n제빵공장 증설 · {annex}"
             living = data["living_bp"]
             score = "첫 주 집계 중" if living is None else f"{living / 100:.2f} (기준 100)"
             diplomacy = (f"취업 {data['employed']}명 · 실업 {data['unemployed']}명\n"

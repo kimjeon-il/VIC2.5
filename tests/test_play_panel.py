@@ -766,6 +766,13 @@ def run_industrial_economy(root, panel):
     assert "2000-02-01" in panel.policy.get(), panel.notice.get()
     assert "국채 원금 3650" in panel.budget.get()
     assert "철강" in panel.market.get() and panel.tax_button.instate(["disabled"])
+    panel.week_button.invoke()
+    wait(root, panel)
+    assert panel.current["date"] == "2000-01-09"
+    assert "첫 주 집계 중" not in panel.diplomacy.get()
+    panel.month_button.invoke()
+    wait(root, panel)
+    assert panel.current["date"] == "2000-02-08" and panel.current["income_tax_ppm"] == 150000
 
 
 def run_household_staples(root, panel, save):

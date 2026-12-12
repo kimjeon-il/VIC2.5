@@ -2,6 +2,10 @@
 
 > Branch: work/p0-strategic-gameplay-loop. Based on work/daily-full-b-h-conversion at d0c0331d32c13e9cad92ed897df8b2eef839574f. Status: bounded C++ implementation; not full release acceptance.
 
+## 산업·가계·재정 캠페인
+
+국가 패널에서 **A 산업·가계·재정**을 선택하거나 `vic25_play --panel-stdio`에서 `new ECONOMY-A`로 시작한다. [플레이 방법과 계산 기준](time/INDUSTRIAL_ECONOMY.md)에 생산방식, 생활수준과 재정의 연결 및 검증 범위를 정리했다.
+
 ## 실행 경로
 
 `p0::DailyGame::advance_day()` 는 `daily::World::advance_day(month_close_plan,native_day_plan)` 에 Phase G/H의 실제 `Stage` 명령을 전달합니다. C/D/E/G/H의 전원장 원자성 및 일별 POP 동태를 재사용하며 **P0 계산을 월말에 밀어두지 않습니다**.
