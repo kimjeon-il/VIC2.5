@@ -664,9 +664,11 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
     std::set<Id> candidates;
     // Aggregate occupational groups are already the political observation
     // unit. Read the last funded basket, with no second consumption ledger.
-    std::map<Id,int> aggregate_gap;
+    std::map<Id,int> aggregate_gap,standard_change;
     if(aggregate_)for(const auto& region:aggregate_->states)for(const auto& pop:region.pop){
+        if(!pop.id)continue;
         candidates.insert(pop.id);
+        standard_change[pop.id]=static_cast<int>(pop.standard-pop.previous_standard);
         aggregate_gap[pop.id]=static_cast<int>(100-aggregate::ratio(pop.spent,pop.needs))*10'000;
     }
     for(const auto& [id,att]:p3_attitudes_) {
@@ -744,6 +746,8 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
         // memory evolves gradually, not a fixed trait of religion/culture.
         std::int64_t pressure=static_cast<std::int64_t>(
             unemployment)/400+std::max<std::int64_t>(scarcity,deprivation)/250;
+        const auto change=standard_change.contains(id)?standard_change.at(id):0;
+        if(change<0)pressure=std::max<std::int64_t>(pressure,-change*4'000);
         // An actual source-qualified discriminatory law/POP identity
         // increases *existing observed* hardship-driven radicalisation.
         // A missing culture/religion source is Unsupported rather than
@@ -775,7 +779,7 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
             std::clamp<std::int64_t>(
                 static_cast<std::int64_t>(attitude.radical_ppm)+
                 pressure-relief,0,1'000'000));
-        const auto loyalty_delta=pressure>0?
+        const auto loyalty_delta=change>0&&pressure==0?change*4'000:pressure>0?
             -static_cast<std::int64_t>(pressure/2):
             static_cast<std::int64_t>(employed>0?500:100);
         attitude.loyal_ppm=static_cast<std::int32_t>(

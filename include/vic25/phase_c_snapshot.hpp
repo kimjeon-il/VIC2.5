@@ -288,6 +288,9 @@ void fields(Archive& a,T& x) {
         V(id);V(cash);V(standard);V(income);V(spent);V(needs);
         V(birth_credit);V(death_credit);V(education_credit);
         if(a.aggregate_version>=3){V(week_income);V(week_spent);V(week_needs);V(week_next);}
+        if(a.aggregate_version>=4){
+            V(site);V(role);V(assimilate_credit);V(convert_credit);V(practice);V(previous_standard);V(pay);
+        }
     } else if constexpr(std::is_same_v<X,aggregate::Building>){
         V(owner);V(levels);V(wage);V(revenue);V(cost);
         if(a.aggregate_version>=2){V(margin);}
@@ -295,7 +298,15 @@ void fields(Archive& a,T& x) {
         V(produced);V(efficiency);V(advanced);
         if(a.aggregate_version>=3){V(idle_days);}
     } else if constexpr(std::is_same_v<X,aggregate::Region>){
-        V(pop);V(sites);V(market);V(arable);V(timber);V(iron);
+        if(a.aggregate_version>=4){
+            V(pop);V(births);V(deaths);V(incoming);V(outgoing);V(assimilated);V(converted);
+        }else for(int i=0;i<aggregate::groups;++i){
+            a(x.pop.at(i));
+            if constexpr(!std::is_const_v<T>){
+                x.pop[i].site=i;x.pop[i].previous_standard=x.pop[i].standard;
+            }
+        }
+        V(sites);V(market);V(arable);V(timber);V(iron);
         V(petroleum);V(fishing);V(survey);V(rail);V(roads);V(ports);
         V(ships);V(access);V(collection);V(civil);V(education);V(health);
         V(relief);V(vacant);V(attraction);
@@ -341,7 +352,7 @@ void fields(Archive& a,T& x) {
 
 struct BinaryWriter {
     std::ostream& os;
-    int aggregate_version{3};
+    int aggregate_version{4};
     template<class T>void operator()(const T& x){
         if constexpr(std::is_same_v<T,std::string>){
             (*this)(static_cast<std::uint64_t>(x.size()));
@@ -380,7 +391,7 @@ struct BinaryWriter {
 
 struct BinaryReader {
     std::istream& is;
-    int aggregate_version{3};
+    int aggregate_version{4};
     template<class T>void operator()(T& x){
         if constexpr(std::is_same_v<T,std::string>){
             std::uint64_t count{};(*this)(count);
@@ -613,7 +624,7 @@ struct SnapshotCodec {
             ar(w.completed_liquidations_);
         }
         if(w.aggregate_) {
-            ar(std::string("VIC25_PHASEC_AGGREGATE_3"));
+            ar(std::string("VIC25_PHASEC_AGGREGATE_4"));
             ar(*w.aggregate_);
         }
         if(!w.cabinets_.empty()) {
@@ -832,10 +843,10 @@ struct SnapshotCodec {
             std::string extension;
             ar(extension);
             if((extension=="VIC25_PHASEC_AGGREGATE_1"||extension=="VIC25_PHASEC_AGGREGATE_2"||
-                extension=="VIC25_PHASEC_AGGREGATE_3")&&!w.aggregate_){
+                extension=="VIC25_PHASEC_AGGREGATE_3"||extension=="VIC25_PHASEC_AGGREGATE_4")&&!w.aggregate_){
                 ar.aggregate_version=extension.back()-'0';
                 ar(w.aggregate_.emplace());
-                ar.aggregate_version=3;
+                ar.aggregate_version=4;
             } else if(extension=="VIC25_PHASEC_LIVING_1"&&!seen_living) {
                 seen_living=true;
                 ar(w.living_);

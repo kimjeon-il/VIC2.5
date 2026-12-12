@@ -879,7 +879,129 @@ daily::World open_economy(const std::optional<fs::path>& resume,bool detailed) {
             throw std::invalid_argument("missing industrial market or site");
     return w;
 }
-void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
+std::string day_label(std::int64_t day);
+
+const phasec::P2Bill* society_bill(const phasec::IntegratedWorld& c,const std::string& domain){
+    const phasec::P2Bill* latest=nullptr;
+    for(const auto& [id,bill]:c.p2_bills()){
+        if(id.starts_with("A:society:")&&bill.country=="A"&&bill.proposed_base.domain==domain&&
+           (!latest||bill.introduced_day>latest->introduced_day))latest=&bill;
+    }
+    return latest;
+}
+std::string society_restriction(const phasec::IntegratedWorld& c,const phased::DomainState& state,
+                                 const phasec::SocialStatute& law,std::int64_t today){
+    const std::string choice=law.choice;
+    if(c.p2_selected_law("A",law.domain)==choice)return "current";
+    if(law.study&&state.level("A",law.study)!=phased::KnowledgeLevel::usable)return law.study;
+    const auto slavery=c.p2_selected_law("A","slavery").value_or("");
+    if((choice=="multicultural"&&slavery!="slavery_banned")||
+       (choice=="cultural_exclusion"&&slavery!="slavery_banned"&&
+        slavery!="debt_slavery"&&slavery!="colonial_slavery"))return "slavery";
+    if(choice=="subjecthood"){
+        const auto system=c.p2_selected_law("A","governance_principles").value_or("");
+        if(system!="monarchy"&&system!="theocracy"&&system!="chiefdom"&&system!="colonial_administration")
+            return "government";
+    }
+    const auto& conflicts=phasec::politics::catalogue().disallowed;
+    for(const auto& [id,other]:c.p2_laws()){
+        if(other.country!="A"||!c.p2_is_active_base(id)||other.domain==law.domain)continue;
+        const auto active=phasec::politics::bare_law(other.base_choice);
+        if((conflicts.contains(active)&&conflicts.at(active).contains(choice))||
+           (conflicts.contains(choice)&&conflicts.at(choice).contains(active)))return active;
+    }
+    for(const auto& [id,bill]:c.p2_bills()){
+        if(bill.country!="A"||bill.proposed_base.domain!=law.domain||
+           bill.status!=phasec::P2BillStatus::rejected||
+           phasec::politics::bare_law(bill.proposed_base.base_choice)!=choice)continue;
+        const auto process=c.p2_enactments().find(id);
+        if(process!=c.p2_enactments().end()&&process->second.last_review_day+730>today)
+            return "retry:"+day_label(process->second.last_review_day+730);
+    }
+    return {};
+}
+void society_law_status(std::ostringstream& out,const phasec::IntegratedWorld& c,const daily::World& w){
+    using phasec::P2BillStatus;
+    out<<R"(,"social_laws":{)";
+    bool comma=false;
+    for(const std::string domain:{"citizenship","church_and_state","migration"}){
+        if(comma)out<<',';
+        comma=true;
+        out<<json_string(domain)<<R"(:{"current":)"<<json_string(c.p2_selected_law("A",domain).value_or(""))
+           <<R"(,"options":{)";
+        bool first=true;
+        for(const auto& law:phasec::social_statutes)if(domain==law.domain){
+            if(!first)out<<',';
+            first=false;
+            out<<json_string(law.choice)<<':'<<json_string(society_restriction(
+                c,w.engine().base().core().state(),law,w.day_index()));
+        }
+        out<<'}';
+        const auto* bill=society_bill(c,domain);
+        if(bill){
+            const auto& review=c.p2_enactments().at(bill->id);
+            const auto phase=bill->status==P2BillStatus::submitted?(review.ready?"ready":"submitted"):
+                bill->status==P2BillStatus::approved?"approved":
+                bill->status==P2BillStatus::promulgated?"promulgated":
+                bill->status==P2BillStatus::effective?"effective":"rejected";
+            out<<R"(,"phase":)"<<json_string(phase)
+               <<R"(,"proposal":)"<<json_string(phasec::politics::bare_law(bill->proposed_base.base_choice))
+               <<R"(,"stage":)"<<int(review.phase)<<R"(,"setbacks":)"<<review.setbacks
+               <<R"(,"next_review":)"<<(review.next_review_day<0?"null":json_string(day_label(review.next_review_day)))
+               <<R"(,"effective_date":)"<<(bill->effective_day<0?"null":json_string(day_label(bill->effective_day)));
+        }else out<<R"(,"phase":"available")";
+        out<<'}';
+    }
+    out<<'}';
+}
+void write_society(std::ostringstream& out,const phasec::IntegratedWorld& c,const aggregate::Nation& n){
+    namespace ag=aggregate;
+    const auto& b=c.people();
+    out<<R"(,"society":[)";
+    bool comma=false;
+    for(int k=0;k<2;++k){
+        const auto& r=n.states[k];
+        const auto education=ag::ratio(r.education,std::max<ag::Q>(1,r.persons(b,ag::dependents)/2));
+        const auto health=ag::ratio(r.health,n.population(b,k));
+        for(const auto& p:r.pop)if(p.id){
+            const int i=p.site;
+            const auto& row=b.slice(p.id);
+            const auto& dem=b.demographic(row.key.demographic);
+            const auto& ed=b.education(b.economic(row.key.economic).education);
+            const auto rights=c.p2_social_rights("A",p.id);
+            const auto opinion=c.p3_attitudes().find(p.id);
+            const auto radical=opinion==c.p3_attitudes().end()?0:opinion->second.radical_ppm;
+            const auto loyal=opinion==c.p3_attitudes().end()?0:opinion->second.loyal_ppm;
+            const std::array jobs{"농민","농민","농민","노동자","노동자","노동자","노동자",
+                "노동자","노동자","노동자","노동자","기술자","노동자","사무원","관료",
+                "공공 교육직","의료직","병사","자급농","구직자","자본가","부양인구"};
+            auto profession=ag::factory(i)&&p.role?(p.role==1?"기계공":"기술자"):
+                i==ag::owners&&p.role?"귀족":jobs[i];
+            const char* layer=i==ag::owners?"상층":i==ag::dependents?"부양":
+                (i<=ag::plantation||i==ag::generator||p.role==2||(i>=ag::trade&&i<=ag::hospital))?"중층":"하층";
+            if(comma)out<<',';
+            comma=true;
+            out<<R"({"region":)"<<json_string(ag::regions[k])<<R"(,"site":)"<<json_string(ag::names[i])
+               <<R"(,"profession":)"<<json_string(profession)<<R"(,"stratum":)"<<json_string(layer)
+               <<R"(,"culture":)"<<json_string(dem.culture=="valley"?"내륙":dem.culture=="coastal"?"해안":dem.culture)
+               <<R"(,"religion":)"<<json_string(dem.religion=="local"?"강 신앙":dem.religion=="tide"?"바다 신앙":
+                   dem.religion=="atheist"?"무신론":dem.religion)
+               <<R"(,"people":)"<<row.count<<R"(,"employed":)"<<b.employed(p.id)
+               <<R"(,"unemployed":)"<<b.unemployed_in_slice(p.id)<<R"(,"dependents":)"<<(i==ag::dependents?row.count:0)
+               <<R"(,"income":)"<<p.income<<R"(,"standard":)"<<p.standard<<R"(,"literacy":)"<<int(ed.literacy)
+               <<R"(,"skill":)"<<int(ed.occupational_skill)<<R"(,"score":)"<<rights.score
+               <<R"(,"homeland":)"<<rights.homeland<<R"(,"voting":)"<<c.p2_citizenship_vote_allowed("A",p.id)
+               <<R"(,"government":)"<<rights.government<<R"(,"wage_pct":)"<<rights.wage_ppm/10000
+               <<R"(,"radical":)"<<radical/10000.0<<R"(,"loyal":)"<<loyal/10000.0
+               <<R"(,"education":)"<<education<<R"(,"health":)"<<health
+               <<R"(,"births":)"<<r.births<<R"(,"deaths":)"<<r.deaths
+               <<R"(,"incoming":)"<<r.incoming<<R"(,"outgoing":)"<<r.outgoing
+               <<R"(,"assimilated":)"<<r.assimilated<<R"(,"converted":)"<<r.converted<<'}';
+        }
+    }
+    out<<']';
+}
+void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c,const daily::World& w) {
     namespace ag=aggregate;
     const auto& n=c.national_economy().value();
     const auto& b=c.people();
@@ -943,6 +1065,8 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
        <<R"(,"welfare":)"<<x.welfare<<R"(,"procurement":)"<<x.procurement<<R"(,"construction_paid":)"<<x.construction_paid
        <<R"(,"interest":)"<<x.interest<<R"(,"subsidies":)"<<x.subsidies<<R"(,"raised":)"<<x.raised
        <<R"(,"redeemed":)"<<x.redeemed<<R"(,"unfunded":)"<<x.unfunded<<'}';
+    write_society(out,c,n);
+    society_law_status(out,c,w);
     out<<R"(,"trend":[)";
     for(ag::Q d=n.observations;d>0;--d){
         const auto& h=n.recent(d-1);
@@ -1014,19 +1138,27 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c) {
         quotes(r.market);
         out<<R"(,"groups":{)";
         for(int i=0;i<ag::groups;++i){
-            const auto& p=r.pop[i];
-            const auto& row=b.slice(p.id);
-            const auto& dem=b.demographic(row.key.demographic);
-            const auto& ed=b.education(b.economic(row.key.economic).education);
+            ag::Q count=0,wealth=0,cash=0,income=0,spent=0,needs=0,literacy=0,skill=0,radical=0;
+            std::string culture,religion;
+            for(const auto& p:r.pop)if(p.id&&p.site==i){
+                const auto& row=b.slice(p.id);
+                const auto& dem=b.demographic(row.key.demographic);
+                const auto& ed=b.education(b.economic(row.key.economic).education);
+                if(!count){culture=dem.culture;religion=dem.religion;}
+                if(culture!=dem.culture)culture="mixed";
+                if(religion!=dem.religion)religion="mixed";
+                count+=row.count;wealth+=row.count*p.standard;cash+=p.cash;income+=p.income;spent+=p.spent;needs+=p.needs;
+                literacy+=ed.literacy*row.count;skill+=ed.occupational_skill*row.count;
+                if(c.p3_attitudes().contains(p.id))radical+=c.p3_attitudes().at(p.id).radical_ppm*row.count;
+            }
+            const auto divisor=std::max<ag::Q>(1,count);
             if(i)out<<',';
-            out<<json_string(ag::names[i])<<R"(:{"count":)"<<row.count<<R"(,"jobs":)"<<b.employed(p.id)
-               <<R"(,"culture":)"<<json_string(dem.culture)<<R"(,"religion":)"<<json_string(dem.religion)
+            out<<json_string(ag::names[i])<<R"(:{"count":)"<<count<<R"(,"jobs":)"<<n.jobs(b,k,i)
+               <<R"(,"culture":)"<<json_string(culture)<<R"(,"religion":)"<<json_string(religion)
                <<R"(,"occupation":)"<<json_string(ag::professions[i])
-               <<R"(,"radical_ppm":)"<<(c.p3_attitudes().contains(p.id)?c.p3_attitudes().at(p.id).radical_ppm:0)
-               <<R"(,"literacy":)"<<static_cast<int>(ed.literacy)
-               <<R"(,"skill":)"<<static_cast<int>(ed.occupational_skill)
-       <<R"(,"standard":)"<<p.standard<<R"(,"cash":)"<<p.cash<<R"(,"income":)"<<p.income
-       <<R"(,"spent":)"<<p.spent<<R"(,"needs":)"<<p.needs;
+               <<R"(,"radical_ppm":)"<<radical/divisor<<R"(,"literacy":)"<<literacy/divisor
+               <<R"(,"skill":)"<<skill/divisor<<R"(,"standard":)"<<wealth/divisor
+               <<R"(,"cash":)"<<cash<<R"(,"income":)"<<income<<R"(,"spent":)"<<spent<<R"(,"needs":)"<<needs;
             if(i<=ag::subsistence){
                 const auto& s=r.sites[i];
                 out<<R"(,"owner":)"<<json_string(ag::firm_names[s.owner])
@@ -2368,7 +2500,7 @@ std::string panel_status(const p0::DailyGame& game,const std::string& tag) {
     fiscal_status(out,fiscal,engine.commerce());
     politics_status(out,world,tag);
     if(national_world(world)){
-        national_status(out,core);
+        national_status(out,core,world);
         return out.str();
     }
     if(economy_world(world)) {
@@ -2890,7 +3022,36 @@ void run_panel() {
                       command!="minister"&&command!="confirm-cabinet"&&command!="form-ministry"&&command!="merge-ministry"){
                 phasegh::World::Plan order;
                 const auto actor=session->game.world().engine().base().core().core().executive_head("A");
-                if(command=="consumption-tax"){
+                if(command=="society-introduce"||command=="society-approve"||command=="society-promulgate"){
+                    const auto& w=session->game.world();
+                    const auto& core=w.engine().base().core().core();
+                    const auto [group,name]=panel_token(arg);
+                    const std::string domain(group);
+                    if(!core.p1_authority("A").direct_executive||core.p1_authority("A").legislature_exists)
+                        throw std::invalid_argument("this government requires parliamentary procedure");
+                    const auto today=w.day_index();
+                    if(command=="society-introduce"){
+                        const auto* statute=phasec::social_statute(group,name);
+                        if(!statute)throw std::invalid_argument("unknown social law");
+                        const auto blocked=society_restriction(core,w.engine().base().core().state(),*statute,today);
+                        if(!blocked.empty())throw std::invalid_argument("unavailable social law: "+blocked);
+                        order[9].push_back([domain,choice=std::string(name),actor,today](phasegh::Stage& s){
+                            phasec::P2Bill bill;
+                            bill.id="A:society:"+domain+":"+std::to_string(today);
+                            bill.country="A";bill.proposer=actor;bill.legal_basis="valley:charter";
+                            bill.proposed_base={bill.id+":law","A",domain,"national","law_"+choice,"valley:charter"};
+                            s.phase_c().p2_submit_bill(std::move(bill),today);
+                        });
+                    }else{
+                        const auto* bill=society_bill(core,domain);
+                        if(!bill||!name.empty())throw std::invalid_argument("expected a pending social bill domain");
+                        order[9].push_back([id=bill->id,approve=command=="society-approve",today](phasegh::Stage& s){
+                            auto& c=s.phase_c();
+                            if(approve)c.p2_approve_bill(id,{});
+                            else c.p2_promulgate_bill(id,c.state_head("A"),today);
+                        });
+                    }
+                }else if(command=="consumption-tax"){
                     const auto [action,key]=panel_token(arg);
                     if(action!="add"&&action!="remove")throw std::invalid_argument("invalid consumption tax order");
                     const auto today=session->game.world().day_index();

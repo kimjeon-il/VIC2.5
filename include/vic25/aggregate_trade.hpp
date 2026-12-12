@@ -126,6 +126,9 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     n.foreign=opening+incoming-paid;
     auto& carrier=n.firms[z.sites[trade].owner];
     if(carrier.active&&!z.sites[trade].idle_days){carrier.cash+=n.transport_income;carrier.revenue+=n.transport_income;}
-    else n.states[1].pop[trade].cash+=n.transport_income;
+    else if(n.transport_income){
+        // Road haulage still settles when the seaborne centre closes.
+        for(auto& p:z.pop)if(p.id){p.cash+=n.transport_income;p.income+=n.transport_income;break;}
+    }
 }
 } // namespace vic25::aggregate

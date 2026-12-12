@@ -7,13 +7,13 @@ inline std::map<std::string,People> IntegratedWorld::service_population(
     if(aggregate_&&country=="A") {
         for(int k=0;k<2;++k){
             const auto& r=aggregate_->states[k];
-            const auto inactive=people_.slice(r.pop[aggregate::dependents].id).count;
+            const auto inactive=r.persons(people_,aggregate::dependents);
             auto n=aggregate_->population(people_,k);
             if(kind==K::welfare){
                 const auto law=p2_selected_law(country,"welfare");
                 n=law=="old_age_pension"?inactive/4:law=="poor_laws"?aggregate_->jobless(people_,k):
                    law=="wage_subsidies"?n-inactive-aggregate_->jobless(people_,k)-
-                        people_.slice(r.pop[aggregate::owners].id).count:0;
+                        r.persons(people_,aggregate::owners):0;
             } else if(kind==K::education)n=inactive/2;
             else if(kind==K::labor)n-=inactive;
             else if(kind==K::colonies)n=0;

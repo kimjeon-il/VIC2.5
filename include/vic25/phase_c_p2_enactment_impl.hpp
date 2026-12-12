@@ -2,6 +2,36 @@
 // Three-step law progress; C/P3 political support is the source of probability,
 // while existing P2/P4 chambers retain the final legal vote and law effects.
 namespace vic25::phasec {
+// General options in the two-state campaign. Special national variants
+// keep their own scenario prerequisites. Direction is used only for ministers
+// with an authored reform/traditional outlook and no explicit preference.
+struct SocialStatute {
+    const char* domain;
+    const char* choice;
+    int direction;
+    const char* study{};
+};
+inline constexpr SocialStatute social_statutes[]{
+    {"citizenship","ethnostate",-3,"nationalism"},
+    {"citizenship","subjecthood",-1},
+    {"citizenship","national_supremacy",-2},
+    {"citizenship","racial_segregation",0},
+    {"citizenship","cultural_exclusion",1},
+    {"citizenship","multicultural",2,"human_rights"},
+    {"church_and_state","state_religion",-1},
+    {"church_and_state","freedom_of_conscience",0,"rationalism"},
+    {"church_and_state","total_separation",1,"empiricism"},
+    {"church_and_state","state_atheism",2,"empiricism"},
+    {"migration","closed_borders",-1},
+    {"migration","migration_controls",0},
+    {"migration","no_migration_controls",1}
+};
+inline const SocialStatute* social_statute(std::string_view domain,std::string_view choice){
+    for(const auto& statute:social_statutes)
+        if(domain==statute.domain&&choice==statute.choice)return &statute;
+    return nullptr;
+}
+
 inline std::int64_t IntegratedWorld::p2_active_national_enactment_points(
         const std::string& country,const char* id,const char* key)const {
     if(!p2_active_amendments_.contains(id))return 0;
@@ -115,6 +145,58 @@ inline void IntegratedWorld::p2_review_due(std::int64_t today) {
                 movement_activism=std::max<std::int64_t>(
                     movement_activism,view.activism_ppm);
             } else opposition+=view.support_ppm;
+        }
+        // Where the aggregate scenario has no organised campaign on either
+        // side, use the sitting cabinet and affected population. Never count
+        // this proxy on top of organised P3 support or opposition.
+        if(aggregate_&&bill.country=="A"&&!support&&!opposition&&has_cabinet(bill.country)){
+            const auto current=p2_selected_law(bill.country,law_domain).value_or("");
+            const auto choice=politics::bare_law(desired);
+            if(const auto* target=social_statute(law_domain,choice)){
+                const auto* prior=social_statute(law_domain,current);
+                const int shift=target->direction-(prior?prior->direction:0);
+                std::int64_t backers=0,critics=0,weight=0;
+                for(const auto& [office,person]:cabinets_.at(bill.country).ministers){
+                    if(!cabinet_candidate(bill.country,person))continue;
+                    const auto& profile=p1_characters_.at(person);
+                    const auto preference=profile.law_preferences.find(law_domain);
+                    const int stance=preference!=profile.law_preferences.end()?
+                        (politics::bare_law(preference->second)==choice?1:-1):
+                        profile.ideology=="reform"?shift:profile.ideology=="traditional"?-shift:0;
+                    const int votes=office=="interior"||(law_domain=="migration"&&office=="foreign")?2:1;
+                    weight+=votes;
+                    if(stance>0)backers+=votes;
+                    if(stance<0)critics+=votes;
+                }
+                if(weight){
+                    support+=600'000*backers/weight;
+                    opposition+=300'000*critics/weight;
+                }
+                // Migration controls affect the border only. Vacancies and
+                // unemployed residents exert opposing pressure on entry.
+                if(law_domain=="migration"){
+                    const auto& nation=*aggregate_;
+                    const auto vacancies=nation.states[0].vacant+nation.states[1].vacant;
+                    const auto unemployed=nation.jobless(people_,0)+nation.jobless(people_,1);
+                    if(vacancies+unemployed>0){
+                        support+=250'000*(shift>0?vacancies:unemployed)/(vacancies+unemployed);
+                        opposition+=150'000*(shift>0?unemployed:vacancies)/(vacancies+unemployed);
+                    }
+                }else{
+                    std::int64_t affected=0,observed=0;
+                    for(const auto& [pop,row]:people_.slices()){
+                        const auto view=p2_acceptance(bill.country,pop);
+                        if(!view)continue;
+                        observed+=row.count;
+                        if(view->score<80)affected+=row.count;
+                    }
+                    if(observed&&shift){
+                        const auto pressure=250'000*affected/observed;
+                        if(shift>0)support+=pressure;
+                        else opposition+=pressure;
+                    }
+                }
+            }
         }
         e.last_review_day=today;
         if(legit<25&&movement_activism<250'000) {

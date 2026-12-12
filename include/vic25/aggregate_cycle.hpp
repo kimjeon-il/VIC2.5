@@ -1,26 +1,18 @@
 #pragma once
 #include "vic25/aggregate_trade.hpp"
+#include "vic25/aggregate_social.hpp"
 namespace vic25::aggregate {
 
 // A day is cleared against yesterday's posted prices. Only funded orders
 // enter the book. Short delivery affects the next production run. Nothing
 // in this scratch book is an inventory, receivable or persistent contract.
 struct Book {
-    std::array<Basket,groups> needs{};
-    std::array<Q,groups> next_cost{};
+    std::vector<Basket> needs;
+    std::vector<Q> next_cost,received;
     std::array<Basket,construction> inputs{};
     Basket civil{},works{},upkeep{};
     Q public_ratio{},builders{},staff{},military{},private_budget{},public_budget{};
 };
-inline void move(phaseb::World& b,Cohort& from,Cohort& to,Q count) {
-    if(count<=0)return;
-    const auto size=b.slice(from.id).count;
-    b.group_move(from.id,to.id,count);
-    for(auto field:{&Cohort::cash,&Cohort::week_income,&Cohort::week_needs,&Cohort::week_spent,&Cohort::week_next}){
-        const Q share=phaseb::mul_checked(from.*field,count)/size;
-        from.*field-=share;to.*field+=share;
-    }
-}
 inline Q cost(const Region& r,const Basket& order){
     Q total=0;
     for(int i=0;i<goods;++i)total+=order[i]*r.market[i].price;
@@ -217,18 +209,11 @@ inline void finish(Nation& n,Project& p,bool government,Q work,Q& treasury) {
 }
 inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
     auto& r=n.states[k];
-    auto& idle=r.pop[seekers];
-    auto& children=r.pop[dependents];
-    const Q actual=n.population(b,k)-b.slice(children.id).count-b.slice(r.pop[owners].id).count;
-    const Q delta=pct(n.population(b,k),law.participation)-actual;
-    if(delta>0)move(b,children,idle,std::min(delta,b.slice(children.id).count-1));
-    else move(b,idle,children,std::min(-delta,b.slice(idle.id).count-1));
     r.sites[subsistence].levels=r.arable-r.used();
     r.vacant=0;
     std::array<Q,subsistence+1> desired{};
     for(int i=0;i<=subsistence;++i) {
         auto& s=r.sites[i];
-        auto& p=r.pop[i];
         auto& f=n.firms[s.owner];
         const bool commercial=i<construction;
         if(commercial&&s.levels&&!s.idle_days&&n.days%7==0){
@@ -259,38 +244,59 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
                 }else wanted=std::min(wanted,employed+step);
             }
         }
-        if(i>=mill&&i!=subsistence){
-            const auto& ed=b.education(b.economic(b.slice(p.id).key.economic).education);
-            wanted=std::min(wanted,pct(job_capacity(i,s),std::min<Q>(100,ed.literacy+ed.occupational_skill)));
-        }
         desired[i]=wanted;
-        const auto* job=b.job(p.id);
-        if(job&&job->wage_per_month!=s.wage*30)b.release(p.id,job->count);
-        else if(job&&job->count>wanted)b.release(p.id,job->count-wanted);
-        // Peasants on unused land can take offers before returning to subsistence.
-        if(i==subsistence&&b.employed(p.id)&&b.slice(idle.id).count<jobs_per_level(construction))
-            b.release(p.id,b.employed(p.id));
-        const auto keep=std::max<Q>(1,i==subsistence?b.employed(p.id):wanted);
-        move(b,p,idle,b.slice(p.id).count-keep);
     }
-    for(int i=0;i<=subsistence;++i){
-        auto& p=r.pop[i];
-        const auto& s=r.sites[i];
-        move(b,idle,p,std::min(desired[i]-b.slice(p.id).count,b.slice(idle.id).count-1));
-        const Q target=std::min(desired[i],b.slice(p.id).count);
-        if(target>b.employed(p.id))b.hire(p.id,target-b.employed(p.id),
-            std::string(regions[k])+":"+names[i],professions[i],s.wage*30,{});
-        if(i!=subsistence)r.vacant+=desired[i]-target;
+    // One vacancy plan for the building, shared across all communities.
+    std::array<std::array<Q,3>,subsistence+1> vacancies{};
+    for(int i=0;i<=subsistence;++i)for(int g=0;g<grade_count(i);++g)
+        vacancies[i][g]=job_target(i,r.sites[i].advanced,g,desired[i]);
+    const bool peasants=r.persons(b,seekers)<jobs_per_level(construction);
+    const auto initial=r.pop.size();
+    for(std::size_t j=0;j<initial;++j){
+        auto& p=r.pop[j];
+        if(!p.id||p.site>subsistence)continue;
+        const int i=p.site;
+        auto& free=vacancies[i][p.role];
+        const auto size=b.slice(p.id).count;
+        const auto d=identity(b,p.id);
+        const Q target=admitted(law,b,k,p,i,p.role)&&!(i==subsistence&&peasants)?
+            std::min(free,size):0;
+        free-=target;
+        p.pay=pay_rate(r.sites[i],i,p.role,law.social(k,d));
+        const auto job=b.job(p.id);
+        if(job&&job->wage_per_month!=p.pay*30)b.release(p.id,job->count);
+        if(b.employed(p.id)>target)b.release(p.id,b.employed(p.id)-target);
+        if(b.employed(p.id)<target)b.hire(p.id,target-b.employed(p.id),
+            std::string(regions[k])+":"+names[i],occupation(i,p.role),p.pay*30,{});
+        const auto spare=size-std::max(target,law.protected_people(p.id));
+        if(spare>0)relocate(n,b,law,k,j,k,seekers,0,spare,d);
+    }
+    // Test a candidate before moving them into a skilled occupation.
+    for(int grade=2;grade>=0;--grade)for(int i=0;i<=subsistence;++i){
+        auto& free=vacancies[i][grade];
+        for(std::size_t j=0;free>0&&j<r.pop.size();++j){
+            const auto p=r.pop[j];
+            if(!p.id||p.site!=seekers||!admitted(law,b,k,p,i,grade))continue;
+            const auto d=identity(b,p.id);
+            const Q take=std::min(free,b.slice(p.id).count-law.protected_people(p.id));
+            if(take<=0)continue;
+            auto dest=relocate(n,b,law,k,j,k,i,grade,take,d);
+            auto& placed=r.pop[dest];
+            placed.pay=pay_rate(r.sites[i],i,grade,law.social(k,d));
+            b.hire(placed.id,take,std::string(regions[k])+":"+names[i],occupation(i,grade),placed.pay*30,{});
+            free-=take;
+        }
+        if(i!=subsistence)r.vacant+=free;
     }
 }
 inline Q collect(Q income,Q ppm,Q collection){
     return pct(phaseb::mul_checked(income,ppm)/1'000'000,collection);
 }
-inline void wages(Region& r,int i,Q pay,const Rules& law,Fiscal& out){
-    auto& p=r.pop[i];
-    Q tax=collect(pay,law.wage_tax,r.collection);
+inline void wages(Region& r,const phaseb::World& b,int i,Q pay,const Rules& law,Fiscal& out){
+    const Q tax=collect(pay,law.wage_tax,r.collection);
     out.wages_tax+=tax;
-    p.income+=pay-tax;p.cash+=pay-tax;
+    distribute(r,i,pay-tax,[&](auto& p){return b.employed(p.id)*p.pay;},
+        [](auto& p,Q amount){p.income+=amount;p.cash+=amount;});
 }
 inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
     const auto outstanding=n.credit();
@@ -330,18 +336,17 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     for(int i=0;i<construction;++i){
         auto& s=r.sites[i];auto& f=n.firms[s.owner];
         Q employed=n.jobs(b,k,i);
-        const Q bill=employed*s.wage;
+        const Q bill=payroll(r,b,i);
         const auto& rec=recipes[i];
         const Q required=bill+cost(r,input_orders(i,s.advanced,employed));
         if(f.active&&required>f.cash&&f.limit>f.debt){
             const Q loan=std::min({required*2-f.cash,n.liquidity,f.limit-f.debt});
             n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
         }
-        const Q funded=std::min(employed,f.cash/s.wage);
-        if(funded<employed)b.release(r.pop[i].id,employed-funded);
-        const auto payroll=funded*s.wage;
+        const auto payroll=fund_staff(r,b,i,f.cash);
+        const auto funded=n.jobs(b,k,i);
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
-        wages(r,i,payroll,law,n.flow);
+        wages(r,b,i,payroll,law,n.flow);
         s.produced=pct(output_at(i,s.advanced,funded),s.efficiency);s.revenue=0;
         r.market[rec.product].sell+=s.produced;
         auto& inputs=book.inputs[i];
@@ -357,11 +362,9 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     r.market[grain].sell+=peasants.produced;
     auto& traders=n.firms[r.sites[trade].owner];
     if(r.sites[trade].idle_days)return;
-    const Q workers=n.jobs(b,k,trade),funded=std::min(workers,traders.cash/r.sites[trade].wage);
-    if(funded<workers)b.release(r.pop[trade].id,workers-funded);
-    const Q salary=funded*r.sites[trade].wage;
+    const auto salary=fund_staff(r,b,trade,traders.cash);
     traders.cash-=salary;traders.cost+=salary;
-    wages(r,trade,salary,law,n.flow);
+    wages(r,b,trade,salary,law,n.flow);
 }
 
 inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law,Q& treasury){
@@ -372,13 +375,12 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
         return actual;
     };
     for(int i=office;i<=barracks;++i){
-        const auto id=r.pop[i].id;
-        Q num=b.employed(id),rate=r.sites[i].wage;
-        const Q paid=std::min(num,treasury/rate);
-        if(num>paid)b.release(id,num-paid);
-        out.unfunded+=(num-paid)*rate;
-        const auto salary=pay(paid*rate,i==barracks?out.army:out.civil);
-        wages(r,i,salary,law,out);
+        const Q total=payroll(r,b,i);
+        const auto funded=fund_staff(r,b,i,treasury);
+        const auto paid=n.jobs(b,k,i);
+        out.unfunded+=total-funded;
+        const auto salary=pay(funded,i==barracks?out.army:out.civil);
+        wages(r,b,i,salary,law,out);
         if(i==barracks)book.military+=paid;
         else book.staff+=paid;
     }
@@ -395,13 +397,11 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     const Q escrow=cost(r,book.civil);treasury-=escrow;
     book.public_ratio=ratio(escrow,requested);
     if(law.welfare==2){
-        auto& p=r.pop[seekers];
         const auto amount=pay(std::min(n.jobless(b,k),r.relief)*6,out.welfare);
-        p.cash+=amount;p.income+=amount;
+        income(r,b,seekers,amount);
     } else if(law.welfare==3){
         Q cap=r.relief;
-        for(int i=0;i<=subsistence;++i){
-            auto& p=r.pop[i];
+        for(auto& p:r.pop)if(p.id&&p.site<=subsistence){
             const auto count=std::min(cap,b.employed(p.id));
             const Q amount=pay(std::max<Q>(0,count*25-p.income),out.welfare);
             p.cash+=amount;p.income+=amount;cap-=count;
@@ -434,8 +434,8 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     // Leave its funds available instead of spending wages for zero work.
     if(!cost(r,book.works))book.builders=book.private_budget=book.public_budget=0;
     n.pool-=book.private_budget;treasury-=book.public_budget;
-    if(book.builders<current)b.release(r.pop[construction].id,current-book.builders);
-    wages(r,construction,book.builders*30,law,out);
+    if(book.builders<current)release_workers(r,b,construction,current-book.builders);
+    wages(r,b,construction,book.builders*30,law,out);
 }
 // Pay a common rate after both regions have funded payroll and procurement.
 // Neither a new loan nor the order of the states can increase a pension.
@@ -443,15 +443,14 @@ inline void pensions(Nation& n,const phaseb::World& b,Q& treasury){
     std::array<Q,2> eligible{};
     for(int k=0;k<2;++k){
         const auto& r=n.states[k];
-        eligible[k]=std::min(b.slice(r.pop[dependents].id).count/4,r.relief);
+        eligible[k]=std::min(r.persons(b,dependents)/4,r.relief);
     }
     const Q total=eligible[0]+eligible[1];
     if(!total)return;
     const Q rate=std::min<Q>(4,std::max<Q>(0,treasury-n.flow.raised)/total);
     for(int k=0;k<2;++k){
         const Q payment=eligible[k]*rate;
-        auto& p=n.states[k].pop[dependents];
-        p.cash+=payment;p.income+=payment;
+        income(n.states[k],b,dependents,payment);
         treasury-=payment;n.flow.welfare+=payment;
     }
     n.flow.unfunded+=total*(4-rate);
@@ -489,18 +488,27 @@ inline Q preferred_units(Q units,const Quote& a,const Quote& b){
     const Q wa=policy::demand_weight(a.fill)*b.price,wb=policy::demand_weight(b.fill)*a.price;
     return (units*wa+(wa+wb)/2)/(wa+wb);
 }
+inline void support_dependents(Region& r,const phaseb::World& b,Book& book,Q population){
+    const auto share=ratio(r.persons(b,dependents),population);
+    Q total=0;
+    book.received.resize(r.pop.size());
+    for(std::size_t j=0;j<r.pop.size();++j){
+        auto& p=r.pop[j];
+        if(!p.id||p.site==dependents)continue;
+        const auto amount=pct(std::max<Q>(0,p.income-book.received[j]),share);
+        p.cash-=amount;p.income-=amount;total+=amount;
+        book.received[j]=p.income;
+    }
+    income(r,b,dependents,total);
+}
 inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law) {
     auto& r=n.states[k];
-    // The dependants' share is a transfer within the regional population.
-    auto& children=r.pop[dependents];
-    const auto share=ratio(b.slice(children.id).count,n.population(b,k));
-    for(int i=0;i<groups;++i){
-        auto& p=r.pop[i];auto& needs=book.needs[i];
+    support_dependents(r,b,book,n.population(b,k));
+    book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
+    for(std::size_t j=0;j<r.pop.size();++j){
+        auto& p=r.pop[j];if(!p.id)continue;
+        const int i=p.site;auto& needs=book.needs[j];
         const auto count=b.slice(p.id).count;
-        if(i!=dependents){
-            const Q maintenance=pct(p.income,share);
-            p.cash-=maintenance;children.cash+=maintenance;children.income+=maintenance;p.income-=maintenance;
-        }
         const auto poll=law.capitation&&i!=dependents?std::min(p.cash,pct(count*law.capitation/1000,r.collection)):0;
         p.cash-=poll;n.flow.poll+=poll;
         if(law.land_tax&&(i<=plantation||i==subsistence)){
@@ -538,7 +546,7 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             for(int g=0;g<goods;++g)if(law.taxable[g])taxable+=items[g]*r.market[g].price;
             return cost(r,items)+collect(taxable,law.goods_tax,r.collection);
         };
-        book.next_cost[i]=taxed_cost(basket(p.standard+1));
+        book.next_cost[j]=taxed_cost(basket(p.standard+1));
         p.needs=taxed_cost(needs);
         // Draw on liquid accumulated savings to smooth an income shock.
         // No deposit can be both spent by a POP and lent out today.
@@ -608,8 +616,7 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     }
     auto& farm_site=r.sites[subsistence];
     farm_site.revenue=allocation.sold(r,grain,farm_site.produced);
-    auto& peasants=r.pop[subsistence];
-    peasants.income+=farm_site.revenue;peasants.cash+=farm_site.revenue;
+    income(r,b,subsistence,farm_site.revenue);
     n.value_added+=farm_site.revenue;
     today.output+=farm_site.produced*base[grain];
     const auto procurement=allocation.delivered(r,book.civil,ignored);
@@ -637,8 +644,8 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         n.capacity+=work;
         // Credit the two queues once, after every state's material fills.
     }
-    for(int i=0;i<groups;++i) {
-        auto& p=r.pop[i];Q taxable=0;
+    for(std::size_t i=0;i<r.pop.size();++i) {
+        auto& p=r.pop[i];if(!p.id)continue;Q taxable=0;
         p.spent=allocation.delivered(r,book.needs[i],taxable,&law,&today.consumption);
         const auto tax=collect(taxable,law.goods_tax,r.collection);
         p.cash-=p.spent+tax;n.flow.consumption+=tax;
@@ -666,14 +673,15 @@ inline void reprice(const Nation& n,Region& r){
 inline void households_close(Nation& n,const phaseb::World& b,int k){
     auto& r=n.states[k];
     Q standard=0;
-    for(int i=0;i<groups;++i){
-        auto& p=r.pop[i];
+    for(auto& p:r.pop)if(p.id){
+        const int i=p.site;
         const Q count=b.slice(p.id).count;
         p.week_income+=p.income; // includes today's net distribution
         const Q reserve=std::max(count*50,p.needs*4);
         const Q saving=std::max<Q>(0,p.cash-reserve)/(i==owners?8:30);
         const Q equity=pct(saving,policy::equity_share(n.pool,n.liquidity,n.savings,n.investment.site>=0));
         p.cash-=saving;n.savings+=saving-equity;n.liquidity+=saving-equity;n.pool+=equity;
+        p.previous_standard=p.standard;
         if(n.days%7==6){
             const Q power_available=p.week_income+p.cash/2;
             if(policy::deficit(power_available,p.week_needs)&&p.cash<count*15)
@@ -719,8 +727,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
             for(auto& child:n.firms)if(child.parent==i){child.parent=-1;child.parent_pct=0;}
             for(auto& r:n.states)for(int j=0;j<=trade;++j)if(r.sites[j].owner==i&&j!=construction) {
                 if(r.sites[j].levels&&!r.sites[j].idle_days)r.sites[j].idle_days=1;
-                auto id=r.pop[j].id;
-                if(b.employed(id))b.release(id,b.employed(id));
+                release_workers(r,b,j,b.population());
             }
             if(n.investment.firm==i)n.investment={};
             continue;
@@ -751,7 +758,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
             const auto distribute=[&](int group,Q total) {
                 const auto amount=total*(k+1)/2-total*k/2;
                 const auto tax=collect(amount,law.dividend_tax,r.collection);
-                r.pop[group].cash+=amount-tax;r.pop[group].income+=amount-tax;out.dividend_tax+=tax;
+                income(r,b,group,amount-tax);out.dividend_tax+=tax;
             };
             distribute(i==estates?farm:mill,workers);
             distribute(owners,private_part-workers);
@@ -776,8 +783,8 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         auto& r=n.states[k];
         labor(n,b,k,law);
         for(auto& p:r.pop)p.income=0;
-        for(int i=office;i<=barracks;++i)anticipated+=n.jobs(b,k,i)*(r.sites[i].wage+9);
-        if(law.welfare>1)anticipated+=b.slice(r.pop[dependents].id).count;
+        for(int i=office;i<=barracks;++i)anticipated+=payroll(r,b,i)+n.jobs(b,k,i)*9;
+        if(law.welfare>1)anticipated+=r.persons(b,dependents);
         if(n.public_work.site>=0)anticipated+=pct(n.jobs(b,k,construction)*44,100-law.private_share);
     }
     finance(n,treasury,law,anticipated);
@@ -814,7 +821,10 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     }
     n.value_added+=n.transport_income+n.flow.civil+n.flow.army;
     companies_close(n,b,law,treasury);
-    for(int k=0;k<2;++k)households_close(n,b,k);
+    for(int k=0;k<2;++k){
+        support_dependents(n.states[k],b,books[k],n.population(b,k));
+        households_close(n,b,k);
+    }
     treasury+=n.flow.receipts();
     today.added=n.value_added;
     today.investment+=n.private_paid;
@@ -831,34 +841,137 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
           treasury>=0&&before==n.money()+treasury,"aggregate cash conservation");
     ++n.days;
 }
+// Keep fractional people on the originating population. At this campaign's
+// scale even one compulsory conversion per tiny cell would erase minorities.
 inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
     for(int k=0;k<2;++k){
-        auto& r=n.states[k];auto& young=r.pop[dependents];
-        for(int i=0;i<groups;++i){
-            auto& p=r.pop[i];
+        auto& r=n.states[k];
+        std::map<phaseb::Demographic,Q> births;
+        Q estates_cash=0;
+        for(auto& p:r.pop)if(p.id){
             const auto count=b.slice(p.id).count;
-            const Q births=count*policy::births(p.standard);
-            young.birth_credit+=births;
+            const auto d=identity(b,p.id);
+            p.birth_credit+=count*policy::births(p.standard);
+            births[d]+=p.birth_credit/1'000'000;p.birth_credit%=1'000'000;
             p.death_credit+=count*policy::mortality(p.standard)*std::max<Q>(0,1'000'000+law.health[k])/1'000'000;
-            const auto lost=std::min(p.death_credit/1'000'000,std::max<Q>(0,count-(i==office?12:1)));
+            const auto lost=std::min({p.death_credit/1'000'000,count-law.protected_people(p.id),
+                                      n.population(b,k)-1});
             p.death_credit%=1'000'000;
-            if(lost){
+            if(lost>0){
                 b.death(p.id,lost,std::min(lost,b.employed(p.id)),"aggregate mortality");
-                n.deaths+=lost;
+                n.deaths+=lost;r.deaths+=lost;
+                if(count==lost){estates_cash+=p.cash;p={};continue;}
             }
-            p.education_credit+=std::max<Q>(0,law.education[k]);
-            if(p.education_credit>=1'000'000){p.education_credit%=1'000'000;b.group_train(p.id);}
+            auto ed=qualifications(b,p.id);
+            if(p.site==dependents&&r.education){
+                p.education_credit+=std::max<Q>(0,law.education[k]);
+                if(p.education_credit>=1'000'000){
+                    p.education_credit%=1'000'000;if(ed.literacy<100)++ed.literacy;
+                }
+            }
+            if(b.employed(p.id)){
+                p.practice+=1'000'000*b.employed(p.id)/b.slice(p.id).count;
+                if(p.practice>=6'000'000){
+                    p.practice%=6'000'000;if(ed.occupational_skill<100)++ed.occupational_skill;
+                }
+            }
+            if(ed!=qualifications(b,p.id))b.group_education(p.id,ed);
         }
-        if(const auto born=young.birth_credit/1'000'000){
-            b.group_birth(young.id,born);n.births+=born;young.birth_credit%=1'000'000;
+        for(const auto& [d,count]:births)if(count>0){
+            auto pos=destination(r,b,dependents,0,d);
+            auto& young=r.pop[pos];
+            if(young.id)b.group_birth(young.id,count);
+            else young.id=b.group_newborn(b.demographic_profile(d),economy_for(b,k,dependents,0,{}),
+                b.household_profile({regions[k],names[dependents],"aggregate",1}),count);
+            n.births+=count;r.births+=count;
+        }
+        if(estates_cash)for(auto& p:r.pop)if(p.id){p.cash+=estates_cash;break;}
+        // Review the existing cells once. Newly moved residents cannot
+        // undergo two identity changes in one month.
+        std::vector<std::pair<std::size_t,Q>> review;
+        for(std::size_t j=0;j<r.pop.size();++j)if(r.pop[j].id)
+            review.emplace_back(j,b.slice(r.pop[j].id).count);
+        for(auto [j,original]:review){
+            auto& p=r.pop[j];
+            const auto d=identity(b,p.id);
+            const auto rights=law.social(k,d);
+            if(!rights.known)continue;
+            const auto available=std::max<Q>(0,original-law.protected_people(p.id));
+            auto transitions=[&](bool eligible,Q& credit,Q multiplier,Q cap){
+                if(!eligible)return Q{0};
+                credit+=available*std::clamp<Q>(multiplier,0,5'000'000)/500;
+                const Q moved=std::min(cap,credit/1'000'000);
+                credit%=1'000'000;
+                return moved;
+            };
+            const Q assimilated=transitions(rights.assimilate&&!rights.homeland&&d.culture!=law.primary,
+                p.assimilate_credit,rights.assimilation_ppm+law.assimilation[k],available);
+            const Q converted=transitions(rights.convert&&d.religion!=law.faith,
+                p.convert_credit,rights.conversion_ppm+law.conversion[k],available-assimilated);
+            const int site=p.site,grade=p.role;
+            if(assimilated){
+                auto target=d;target.culture=law.primary;
+                relocate(n,b,law,k,j,k,site,grade,assimilated,target);
+                r.assimilated+=assimilated;
+            }
+            if(converted){
+                auto target=d;target.religion=law.faith;
+                relocate(n,b,law,k,j,k,site,grade,converted,target);
+                r.converted+=converted;
+            }
+        }
+        // Slowly enter or leave the workforce. Migration itself is never
+        // an instruction to replace a departed worker with a dependant.
+        const Q pop=n.population(b,k);
+        const Q gap=pct(pop,law.participation)-(pop-r.persons(b,dependents)-r.persons(b,owners));
+        Q remaining=std::min(std::abs(gap),std::max<Q>(1,pop/300));
+        for(std::size_t j=0;remaining&&j<r.pop.size();++j){
+            const auto p=r.pop[j];
+            if(!p.id||p.site!=(gap>0?dependents:seekers))continue;
+            const auto count=std::min(remaining,b.slice(p.id).count-law.protected_people(p.id));
+            if(count>0){
+                relocate(n,b,law,k,j,k,gap>0?seekers:dependents,0,count,identity(b,p.id));
+                remaining-=count;
+            }
         }
     }
     const int from=n.states[0].attraction<n.states[1].attraction?0:1;
     auto& src=n.states[from];auto& dst=n.states[1-from];
-    if(law.migration[from]&&dst.attraction>src.attraction&&!n.inland.cut){
-        const auto moving=std::min({b.slice(src.pop[seekers].id).count-1,
-                                    (dst.attraction-src.attraction)/2,n.inland.capacity/20});
-        move(b,src.pop[seekers],dst.pop[seekers],moving);n.migrated+=moving;
+    if(!law.migration[from]||n.inland.cut||dst.attraction<=src.attraction)return;
+    const Q population=n.population(b,from);
+    Q remaining=std::min({std::max<Q>(1,population/200),(dst.attraction-src.attraction)/2,
+                          n.inland.capacity/20});
+    for(int pass=0;pass<3&&remaining>0;++pass)for(std::size_t j=0;j<src.pop.size()&&remaining>0;++j){
+        auto p=src.pop[j];
+        if(!p.id||p.site>seekers)continue;
+        if(pass==0?p.site!=seekers:pass==1?p.site!=subsistence:p.site>=subsistence)continue;
+        if(pass&&dst.vacant==0)continue;
+        const auto d=identity(b,p.id);
+        if((law.restricted_peasants&&p.site==subsistence)||(law.serfdom&&d.legal_status=="serf"))continue;
+        const auto arrival=law.social(1-from,d);
+        if(arrival.known&&arrival.score<30&&arrival.score<law.social(from,d).score+10)continue;
+        bool community=false;
+        for(const auto& q:dst.pop)if(q.id&&identity(b,q.id).culture==d.culture){community=true;break;}
+        Q movers=std::min({remaining,b.slice(p.id).count-law.protected_people(p.id),
+                          pass?dst.vacant:remaining});
+        if(!community&&!arrival.homeland)movers/=2;
+        if(movers<=0)continue;
+        const auto dependants=src.persons(b,dependents);
+        Q family=std::min(movers,movers*dependants/std::max<Q>(1,population-dependants));
+        movers=std::min(movers,remaining-(remaining>1?std::min(family,remaining/2):0));
+        relocate(n,b,law,from,j,1-from,seekers,0,movers,d);
+        remaining-=movers;
+        family=std::min(family,remaining);
+        for(std::size_t x=0;family&&x<src.pop.size();++x){
+            auto& q=src.pop[x];
+            if(!q.id||q.site!=dependents||identity(b,q.id)!=d)continue;
+            const auto moved=std::min(family,b.slice(q.id).count-law.protected_people(q.id));
+            if(moved>0){
+                relocate(n,b,law,from,x,1-from,dependents,0,moved,d);
+                movers+=moved;family-=moved;remaining-=moved;
+            }
+        }
+        n.migrated+=movers;src.outgoing+=movers;dst.incoming+=movers;
     }
 }
 } // namespace vic25::aggregate

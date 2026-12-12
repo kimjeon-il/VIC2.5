@@ -26,7 +26,7 @@ static void check_factory_staffing(const daily::World& opening){
             const auto staff=ag::jobs_per_level(i,s.advanced);
             const auto& recipe=ag::recipes.at(i);
             check(s.advanced==(mechanized&&electricity)&&staff<32&&
-                  n.jobs(people,1,i)==staff*s.levels&&s.cost==s.wage*staff*s.levels,
+                  n.jobs(people,1,i)==staff*s.levels&&s.cost==ag::payroll(r,people,i),
                   "factory method did not change hiring and payroll together");
             check(s.produced>=s.levels*recipe.volume&&
                   book.inputs[i][recipe.input]==s.levels*recipe.need&&
@@ -123,6 +123,9 @@ static void check_aggregate(){
     fixture.advance_day();
     const auto& b=fixture.engine().base().core().core().people();
     balance_test::check_recovery(fixture);
+    ag::Opening legacy;legacy.diverse=false;
+    auto old=ag::start(legacy);
+    balance_test::check_history(economy_of(old),old.engine().base().core().core().people(),true);
     balance_test::check_tax_choice();
     {
         auto pensions=economy_of(fixture);

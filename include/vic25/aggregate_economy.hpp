@@ -3,6 +3,8 @@
 #include "vic25/economic_policy.hpp"
 #include "vic25/phase_c_p1.hpp"
 #include <set>
+#include <functional>
+#include "vic25/phase_c_politics_identity.hpp"
 #include <array>
 #include <vector>
 #include <algorithm>
@@ -67,6 +69,9 @@ struct Cohort {
     phaseb::Id id{};
     Q cash{},standard{12},income{},spent{},needs{},birth_credit{},death_credit{},education_credit{};
     Q week_income{},week_spent{},week_needs{},week_next{};
+    int site{},role{}; // workplace and occupational grade, never headcounts
+    Q assimilate_credit{},convert_credit{},practice{},previous_standard{12};
+    Q pay{};
 };
 struct Building {
     int owner{};
@@ -78,7 +83,15 @@ inline Q job_capacity(int i,const Building& s){
     return s.levels*jobs_per_level(i,s.advanced);
 }
 struct Region {
-    std::array<Cohort,groups> pop{};
+    // The original slots remain addressable in old snapshots. An empty
+    // slot has no population. Additional combinations are created on demand.
+    std::vector<Cohort> pop=std::vector<Cohort>(groups);
+    Q births{},deaths{},incoming{},outgoing{},assimilated{},converted{};
+    Q persons(const phaseb::World& b,int site)const{
+        Q total=0;
+        for(const auto& p:pop)if(p.id&&p.site==site)total+=b.slice(p.id).count;
+        return total;
+    }
     std::array<Building,subsistence+1> sites{};
     std::array<Quote,goods> market{};
     Q arable{},timber{},iron{},petroleum{},fishing{},survey{},rail{},roads{1},ports{},ships{};
@@ -178,13 +191,17 @@ struct Nation {
     }
     Q population(const phaseb::World& b,int r)const{
         Q n=0;
-        for(const auto& p:states[r].pop)n+=b.slice(p.id).count;
+        for(const auto& p:states[r].pop)if(p.id)n+=b.slice(p.id).count;
         return n;
     }
-    Q jobs(const phaseb::World& b,int r,int i)const{return b.employed(states[r].pop[i].id);}
+    Q jobs(const phaseb::World& b,int r,int i)const{
+        Q count=0;
+        for(const auto& p:states[r].pop)if(p.id&&p.site==i)count+=b.employed(p.id);
+        return count;
+    }
     Q jobless(const phaseb::World& b,int r)const {
         Q n=0;
-        for(int i=0;i<=seekers;++i)n+=b.unemployed_in_slice(states[r].pop[i].id);
+        for(const auto& p:states[r].pop)if(p.id&&p.site<=seekers)n+=b.unemployed_in_slice(p.id);
         return n;
     }
     Q concentration(int firm,int good)const {
@@ -197,7 +214,29 @@ struct Nation {
     }
     void validate(const phaseb::World& b,Q balance)const;
 };
+inline std::string occupation(int i,int role){
+    if(factory(i))return role==2?"engineer":role==1?"machinist":"laborer";
+    if(i==logging||i==well||i==mine||i==construction||i==fishery)return "laborer";
+    if(i==ranch||i==plantation)return "farmer";
+    if(i==trade)return "clerk";
+    if(i==owners&&role==1)return "aristocrat";
+    return professions[i];
+}
 struct Rules {
+    using Identity=std::tuple<int,std::string,std::string>;
+    std::map<Identity,phasec::P2SocialRights> rights;
+    std::map<phaseb::Id,Q> anchors;
+    std::function<void(phaseb::Id,phaseb::Id,Q,Q,Q)> transfer_opinion;
+    std::array<Q,2> assimilation{},conversion{};
+    std::string primary{"valley"},faith{"local"};
+    bool restricted_peasants{};
+    phasec::P2SocialRights social(int k,const phaseb::Demographic& d)const{
+        if(auto it=rights.find({k,d.culture,d.religion});it!=rights.end())return it->second;
+        return {};
+    }
+    Q protected_people(phaseb::Id id)const{
+        const auto it=anchors.find(id);return it==anchors.end()?0:it->second;
+    }
     Q wage_tax{},dividend_tax{},goods_tax{},civil_wage{},waste{},office_bonus{},construction_bonus{};
     Q participation{45},private_share{50},welfare{},minimum_wage{},trade_rate{};
     std::array<Q,2> education{},health{},welfare_effect{};
@@ -240,21 +279,27 @@ inline void Nation::validate(const phaseb::World& b,Q balance)const {
         check(r.used()<=r.arable&&r.arable>=0&&r.arable<=1000&&r.rail>=0&&r.rail<=1000&&
               r.ports>=0&&r.ports<=1000&&r.ships>=0&&r.ships<=1000&&r.roads>=0&&r.roads<=1000&&
               r.collection>=0&&r.collection<=100&&r.access>=0&&r.access<=100,"invalid aggregate state");
-        for(int i=0;i<groups;++i){
-            const auto& p=r.pop[i];
+        check(r.pop.size()>=groups&&r.pop.size()<=100000&&r.births>=0&&r.deaths>=0&&
+              r.incoming>=0&&r.outgoing>=0&&r.assimilated>=0&&r.converted>=0,"invalid social statistics");
+        for(const auto& p:r.pop){
+            if(!p.id){check(!p.cash,"cash in empty POP");continue;}
+            const int i=p.site;
+            check(i>=0&&i<groups&&p.role>=0&&p.role<=2&&p.pay>=0&&p.pay<100000&&
+                  p.assimilate_credit>=0&&p.convert_credit>=0&&p.practice>=0,"invalid job or social carry");
             const auto& s=b.slice(p.id);
             for(auto v:{p.week_income,p.week_spent,p.week_needs,p.week_next})
                 check(v>=0&&v<=100'000'000'000'000LL,"invalid weekly budget");
             check(b.grouped(p.id)&&p.birth_credit>=0&&p.birth_credit<1'000'000&&
                   p.death_credit>=0&&p.death_credit<1'000'000&&p.education_credit>=0&&p.education_credit<1'000'000&&
                   ids.insert(p.id).second&&b.demographic(s.key.demographic).region==regions[k]&&
-                  b.economic(s.key.economic).profession==professions[i]&&p.cash>=0&&p.standard>=1&&p.standard<=60,
+                  (b.economic(s.key.economic).profession==professions[i]||
+                   b.economic(s.key.economic).profession==occupation(i,p.role))&&p.cash>=0&&p.standard>=1&&p.standard<=60,
                   "invalid POP binding");
         }
         for(int i=0;i<=subsistence;++i){
             const auto& s=r.sites[i];
             check(s.idle_days>=0&&s.idle_days<=days&&(!s.idle_days||
-                 (s.levels>0&&i<=trade&&i!=construction&&!b.employed(r.pop[i].id))),"invalid idle business");
+                 (s.levels>0&&i<=trade&&i!=construction&&!jobs(b,k,i))),"invalid idle business");
             check(s.owner>=0&&s.owner<companies&&s.margin>=-1'000'000'000&&s.margin<=1'000'000'000&&
                   s.loss_days>=0&&s.loss_days<=days&&s.produced>=0&&s.produced<=1'000'000&&
                   s.wage>=1&&s.wage<=1000&&s.efficiency>=0&&s.efficiency<=100&&r.remaining(i)>=0,

@@ -25,6 +25,20 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     rules.welfare=welfare=="old_age_pension"?1:welfare=="poor_laws"?2:welfare=="wage_subsidies"?3:0;
     rules.participation=law("rights_of_women")=="womens_suffrage"?51:
         law("rights_of_women")=="no_womens_rights"?39:law("rights_of_women")=="women_in_the_workplace"?49:45;
+    const auto children=law("childrens_rights");
+    if(children=="child_labor_allowed")rules.participation+=2;
+    if(children=="compulsory_primary_school")rules.participation-=2;
+    rules.faith=law("church_and_state")=="state_atheism"?"atheist":"local";
+    rules.anchors=c.resident_anchors();
+    rules.restricted_peasants=rules.serfdom;
+    for(const auto& [id,row]:c.people().slices()){
+        const auto& d=c.people().demographic(row.key.demographic);
+        for(int k=0;k<2;++k){
+            aggregate::Rules::Identity key{k,d.culture,d.religion};
+            if(!rules.rights.contains(key))
+                rules.rights.emplace(key,c.p2_social_rights("A",id,aggregate::regions[k]));
+        }
+    }
     rules.minimum_wage=law("labor_rights")=="worker_protections"?29:15;
     rules.trade_rate=law("trade_policy")=="free_trade"?0:n.duty;
     rules.closed=law("trade_policy")=="isolationism"||law("trade_policy")=="sakoku";
@@ -40,8 +54,14 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
         rules.education[k]=c.regional_effect_ppm("A",K::education,"state_education_access_add",region);
         rules.health[k]=c.regional_effect_ppm("A",K::healthcare,"state_mortality_mult",region);
         rules.welfare_effect[k]=c.regional_effect_ppm("A",K::welfare,"state_welfare_payments_add",region);
-        if(population_only)rules.migration[k]=c.p2_migration_permitted(
-            n.states[k].pop[aggregate::seekers].id,aggregate::regions[1-k]);
+        if(population_only){
+            rules.assimilation[k]=c.regional_effect_ppm("A",K::education,"state_assimilation_mult",region);
+            rules.conversion[k]=c.regional_effect_ppm("A",K::education,"state_conversion_mult",region);
+            for(const auto& p:n.states[k].pop)if(p.id&&p.site<=aggregate::seekers){
+                if(c.p2_migration_permitted(p.id,aggregate::regions[1-k]))rules.migration[k]=true;
+                else if(p.site==aggregate::subsistence)rules.restricted_peasants=true;
+            }
+        }
     }
     return rules;
 }
@@ -53,6 +73,28 @@ inline void Stage::national_cycle(bool population_only) {
     require(phase_==(population_only?10:8)&&c.aggregate_,"invalid national cycle");
     auto& n=*c.aggregate_;
     auto rules=domestic_rules(c,n,phase_d().state(),population_only);
+    rules.transfer_opinion=[&](phaseb::Id from,phaseb::Id to,aggregate::Q count,aggregate::Q before,aggregate::Q prior){
+        auto& opinions=c.p3_attitudes_;
+        if(auto it=opinions.find(from);it!=opinions.end()){
+            auto old=it->second;
+            auto& next=opinions[to];
+            if(!prior)next=old;
+            else{
+                const auto blend=[&](int a,int b){return static_cast<int>((prior*a+count*b)/(prior+count));};
+                next.radical_ppm=blend(next.radical_ppm,old.radical_ppm);
+                next.loyal_ppm=blend(next.loyal_ppm,old.loyal_ppm);
+                next.engagement_ppm=blend(next.engagement_ppm,old.engagement_ppm);
+            }
+            next.slice=to;
+            if(count==before)opinions.erase(it);
+        }
+        for(auto it=c.membership_.lower_bound({from,{}});it!=c.membership_.end()&&it->first.first==from;){
+            const auto share=it->second*count/before;
+            if(share)c.membership_[{to,it->first.second}]+=share;
+            it->second-=share;
+            if(!it->second)it=c.membership_.erase(it);else ++it;
+        }
+    };
     if(population_only){aggregate::population_close(n,c.people_,rules);return;}
     for(const auto& [id,war]:diplomacy_.wars){
         (void)id;

@@ -9,6 +9,7 @@ struct Opening {
     Q cash{260000},funds{180000},bank{150000},foreign{900000};
     bool blockade{},disconnected{},scarcity{},failure{};
     int rail{};
+    bool diverse{true};
     phasec::WageTaxLevel taxes{phasec::WageTaxLevel::low};
     std::string economic_system{"interventionism"},taxation{"proportional_taxation"},
                 land{"tenant_farmers"},welfare{"old_age_pension"};
@@ -46,6 +47,20 @@ inline daily::World start(const Opening& opening={}) {
     statute("land_reform",opening.land);
     statute("trade_policy","protectionism");
     statute("migration","no_migration_controls");
+    if(opening.diverse){
+        statute("slavery","slavery_banned");
+        statute("citizenship","cultural_exclusion");
+        statute("church_and_state","freedom_of_conscience");
+        c.p2_seed_culture({"valley",{"river"},{"inland"},{"valley_tongue"},{"central"},{"valley_custom"},{"VALLEY"}});
+        c.p2_seed_culture({"coastal",{"coast"},{"maritime"},{"coast_tongue"},{"central"},{"port_custom"},{"PORT"}});
+        c.p2_seed_religion({"local",{"river_faith"},{"inland"}});
+        c.p2_seed_religion({"tide",{"tide_faith"},{"maritime"}});
+        c.p2_seed_religion({"atheist",{},{}});
+        c.p2_seed_national_identity({"A",{"valley"},{"local"}});
+        d.seed_technology({"rationalism",{},false});
+        d.seed_technology({"empiricism",{"rationalism"},false});
+        for(auto tech:{"rationalism","empiricism"})d.seed_knowledge("A",tech,phased::KnowledgeLevel::usable);
+    }
     c.seed_country_wage_tax_level("A",opening.taxes);
     d.seed_administrative_studies();
     d.seed_technology({"mechanization",{"statistics"},false});
@@ -95,9 +110,33 @@ inline daily::World start(const Opening& opening={}) {
             const auto profile=b.economic_profile({regions[k],professions[i],i>=owners?"inactive":"wage",
                 i>=owners?"inactive":"employee",b.education_profile(ed)});
             auto& p=r.pop[i];
+            p.site=i;
             p.id=b.seed_population(id,profile,home,count);
             p.cash=count*(i==owners?230:60);
             if(i==owners)p.standard=28;
+        }
+    }
+    if(opening.diverse){
+        Rules initial;
+        for(int k=0;k<2;++k){
+            auto& r=n.states[k];
+            for(int i=0;i<groups;++i) {
+                auto& p=r.pop[i];
+                auto eco=b.economic(b.slice(p.id).key.economic);
+                if(eco.profession!=occupation(i,0)){
+                    eco.profession=occupation(i,0);
+                    p.id=b.transfer(p.id,b.slice(p.id).count,b.slice(p.id).key.demographic,
+                        b.economic_profile(eco),b.slice(p.id).key.household,phaseb::EventKind::occupation,0,
+                        "opening occupation");
+                }
+                if(i==owners)p.previous_standard=p.standard;
+                if(i!=farm&&i!=seekers&&i!=dependents&&i!=textile&&i!=owners&&i!=fishery)continue;
+                auto d=identity(b,p.id);
+                const auto part=b.slice(p.id).count*(k?32:12)/100;
+                if(!part)continue;
+                d.culture="coastal";d.religion="tide";
+                relocate(n,b,initial,k,i,k,i,i==owners?1:0,part,d);
+            }
         }
     }
     n.population_at_start=b.population();

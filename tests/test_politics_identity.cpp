@@ -163,6 +163,15 @@ static void acceptance_and_five_tier_rights() {
           "fully accepted primary culture wage rights incorrect");
     const auto no_data=c.p2_acceptance("A",99999);
     check(!no_data.has_value(),"unknown POP acceptance falsely inferred");
+    const auto unknown=c.p2_social_rights("A",99999);
+    check(!unknown.known&&unknown.score==-1&&unknown.wage_ppm==1'000'000&&
+          !unknown.assimilate&&!unknown.convert,"unsupported identity gained rights penalties");
+    const auto local=c.p2_social_rights("A",s.primary);
+    const auto other=c.p2_social_rights("A",s.foreign);
+    check(local.known&&local.score==100&&local.homeland&&!local.assimilate&&!local.convert&&
+          local.wage_ppm==1'350'000&&local.government&&local.military&&
+          other.known&&!other.government&&!other.military&&!other.assimilate&&other.convert&&
+          other.wage_ppm==400'000,"active faith and citizenship effects on aggregate wages");
     const auto existing=s.gh.base().core().core().people().population();
     auto w=daily::World::adopt(std::move(s.gh),42);
     phasegh::World::Plan contract;
@@ -232,7 +241,7 @@ static void exact_church_laws_change_real_religious_acceptance() {
     enum class Scope { national, foreign, custom, local };
     const auto run=[](const std::string& church,Scores points,
                       Scope scope=Scope::national,bool empty_references=false,
-                      bool dated=false) {
+                      bool dated=false,bool atheist_target=false) {
         phasegh::World gh{24000};
         auto& geo=gh.seed_geography();
         geo.seed_province(1,"SOURCE","A");geo.seed_unit(1,"A","ORIGIN");
@@ -276,6 +285,7 @@ static void exact_church_laws_change_real_religious_acceptance() {
                             {"language-family"},{},{}});
         c.p2_seed_culture({"independent",{"other-heritage"},{},{"independent-language"},
                             {},{},{}});
+        if(atheist_target)c.p2_seed_religion({"atheist",{},{}});
         c.p2_seed_religion({"REF-1",{"shared-trait"},{"family-1"}});
         c.p2_seed_religion({"REF-2",{"different-trait"},{"family-2"}});
         // Direct trait via REF-1, family via REF-2. Count only one branch.
@@ -386,6 +396,24 @@ static void exact_church_laws_change_real_religious_acceptance() {
                   "unrelated religion bypassed lawful explicit border/property rollback");
         } else {
             check_scores(points);
+            const auto& live=view(world);
+            const auto local=live.p2_social_rights("B",slices[0],"TARGET");
+            const auto other=live.p2_social_rights("B",slices[3],"TARGET");
+            const auto unknown=live.p2_social_rights("B",slices[4],"TARGET");
+            const bool active=scope==Scope::national&&!empty_references;
+            const bool strict=church=="state_religion"||church=="caesaropapism";
+            const bool limited=church=="millet_system"||church=="people_of_the_book";
+            const bool conscience=church=="freedom_of_conscience";
+            const int wage_shift=!active?0:strict?100'000:conscience?50'000:0;
+            const auto base_wage=[](int score){return 600'000+score/20*100'000;};
+            check(local.known&&other.known&&unknown.known&&
+                  local.wage_ppm==base_wage(points[0])+wage_shift&&
+                  other.wage_ppm==base_wage(points[3])-wage_shift&&
+                  unknown.wage_ppm==700'000&&!unknown.convert&&
+                  local.convert==atheist_target&&
+                  other.convert==(active&&(strict||limited||conscience||atheist_target))&&
+                  other.conversion_ppm==(limited?500'000:church=="state_atheism"?1'250'000:1'000'000),
+                  "destination wages or conversion terms leaked across faith, scope or jurisdiction");
             const auto opening=view(world).people().events().size();
             world.advance_day();
             arrival_counts(points,opening);
@@ -399,6 +427,7 @@ static void exact_church_laws_change_real_religious_acceptance() {
     run("freedom_of_conscience",{55,50,40,35,35});
     run("total_separation",{50,50,50,50,35});
     run("state_atheism",{50,35,30,25,35});
+    run("state_atheism",{25,25,25,25,35},Scope::national,false,false,true);
     run("state_religion",{10,10,10,10,35},Scope::national,true);
     run("freedom_of_conscience",{35,35,35,35,35},Scope::foreign);
     run("freedom_of_conscience",{35,35,35,35,35},Scope::custom);
@@ -1808,7 +1837,7 @@ static void no_colonial_affairs_adds_only_verified_homeland_acceptance() {
     }
     c.p2_seed_culture({"primary",{"primary-H"},{"primary-HG"},
                         {"primary-L"},{"primary-LG"},{},{}});
-    c.p2_seed_culture({"homeland",{"H"},{"HG"},{"L"},{"LG"},{},{"SOURCE"}});
+    c.p2_seed_culture({"homeland",{"H"},{"HG"},{"L"},{"LG"},{},{"SOURCE","TARGET"}});
     c.p2_seed_culture({"elsewhere",{"H"},{"HG"},{"L"},{"LG"},{},{"OTHER"}});
     c.p2_seed_culture({"unverified-home",{"H"},{"HG"},{"L"},{"LG"},{},{}});
     c.p2_seed_national_identity({"ORIGIN",{"primary"},{}});
@@ -2475,10 +2504,21 @@ static void canonical_citizenship_traits_change_real_pop_rights() {
         {"multicultural",100,{20,60,50},{20,50,30},10,
             {80,90,95,100,100},{true,true,true,true,true}},
         {"official_nationality",50,{10,10,10},{5,10,5},25,
-            {100,100,100,100,100},{true,true,true,true,true}},
+            {60,70,80,90,100},{false,false,true,true,true}},
     };
     for(const auto& source:sources) {
-        const bool official=std::string_view(source.law)=="official_nationality";
+        const std::string_view id_law=source.law;
+        const bool inclusive=id_law=="multicultural";
+        const bool exclusion=id_law=="cultural_exclusion";
+        const bool official=id_law=="official_nationality";
+        for(int i=0;i<5;++i){
+            const auto terms=p2_acceptance_law_effect(id_law,static_cast<P2AcceptanceLevel>(i));
+            check(terms&&terms->can_vote==source.vote[i]&&terms->wage_ppm==source.wage[i]*10'000&&
+                  terms->government==(inclusive||i>=(exclusion?1:2))&&
+                  terms->military==(inclusive||exclusion||i>=1)&&
+                  terms->assimilate==(i>0&&(!official||i!=4)),
+                  "citizenship tier has inconsistent work, voting or assimilation rights");
+        }
         phasegh::World gh(24000);
         auto& geo=gh.seed_geography();
         geo.seed_province(1,"HOME","A");
@@ -2538,9 +2578,21 @@ static void canonical_citizenship_traits_change_real_pop_rights() {
                static_cast<int>(actual->level)!=tier(score))
                 throw std::runtime_error(std::string(source.law)+
                     ": wrong acceptance from verified live POP trait combination");
-            check(rights.has_value()!=official&&
+            check(rights.has_value()&&
                   view(world).p2_citizenship_vote_allowed("A",id)==source.vote[tier(score)],
-                  "citizenship POP tier has wrong votes or invented an undocumented rights tier");
+                  "citizenship POP tier has wrong votes");
+            const auto policy=view(world).p2_social_rights("A",id);
+            const auto adjustment=actual->religion=="STATE"?100'000:
+                                  actual->religion=="UNRELATED"?-100'000:0;
+            const auto factor=inclusive||id_law=="subjecthood"?750'000:
+                              official?1'000'000:tier(score)==1?1'050'000:
+                              tier(score)==2?1'150'000:1'000'000;
+            check(policy.known&&policy.score==score&&
+                  policy.wage_ppm==source.wage[tier(score)]*10'000+adjustment&&
+                  policy.convert==(actual->religion=="UNRELATED")&&
+                  policy.assimilate==(actual->culture!="PRIMARY"&&rights->assimilate)&&
+                  policy.assimilation_ppm==factor,
+                  "aggregate rights omitted or duplicated a national law");
             jobs[2].push_back([id](phasegh::Stage& stage) {
                 stage.phase_c().hire(id,1,"EMPLOYER",100);
             });
@@ -2558,14 +2610,15 @@ static void canonical_citizenship_traits_change_real_pop_rights() {
 
 static void canonical_citizenship_homeland_allows_actual_border_movement() {
     for(const auto* choice:{"subjecthood","official_nationality"}) {
-        const bool official=std::string_view(choice)=="official_nationality";
         phasegh::World gh(24000);
         auto& geo=gh.seed_geography();
         geo.seed_province(1,"TARGET","A");
         geo.seed_province(2,"HOMELAND","B");
         geo.seed_province(3,"ELSEWHERE","B");
+        geo.seed_province(4,"PLAIN","A");
         geo.seed_unit(1,"A","DESTINATION");geo.seed_unit(2,"B","ORIGIN");
         geo.seed_assignment(1,1);geo.seed_assignment(2,2);geo.seed_assignment(3,2);
+        geo.seed_assignment(4,1);
         auto& c=geo.seed_core().seed_core();
         for(const auto* country:{"A","B"}) {
             c.seed_actor(country,100);
@@ -2579,10 +2632,11 @@ static void canonical_citizenship_homeland_allows_actual_border_movement() {
         law(c,"B","migration","no_migration_controls");
         c.p2_seed_culture({"PRIMARY",{"H"},{"HF"},{"L"},{"LF"},{"T"},{}});
         c.p2_seed_culture({"MIGRANT",{"OTHER_H"},{"OTHER_HF"},
-            {"OTHER_L"},{"LF"},{"OTHER_T"},{"HOMELAND"}});
+            {"OTHER_L"},{"LF"},{"OTHER_T"},{"HOMELAND","TARGET"}});
         c.p2_seed_national_identity({"A",{"PRIMARY"},{}});
         auto& pop=c.seed_population();
         const auto destination=pop.household_profile({"TARGET","mixed","shared",100});
+        const auto plain=pop.household_profile({"PLAIN","mixed","shared",100});
         const auto seed=[&](const std::string& region) {
             const auto home=pop.household_profile({region,"mixed","shared",100});
             const auto economy=pop.economic_profile({region,"worker","wage","employee",
@@ -2597,20 +2651,26 @@ static void canonical_citizenship_homeland_allows_actual_border_movement() {
         check(view(world).p2_acceptance("A",homeland)->score==45&&
               view(world).p2_acceptance("A",elsewhere)->score==15&&
               !view(world).p2_acceptance("B",homeland)&&
-              view(world).p2_acceptance_effect("A",homeland).has_value()!=official,
+              view(world).p2_acceptance_effect("A",homeland).has_value(),
               "citizenship homeland bonus not specific to the verified POP origin and evaluating nation");
-        const auto attempt=[&](phaseb::Id id) {
+        const auto inside=view(world).p2_social_rights("A",elsewhere,"TARGET");
+        const auto outside=view(world).p2_social_rights("A",homeland,"PLAIN");
+        check(inside.known&&inside.score==45&&inside.homeland&&!inside.assimilate&&
+              outside.known&&outside.score==15&&!outside.homeland&&
+              !view(world).p2_social_rights("A",homeland,"ELSEWHERE").known,
+              "prospective rights did not use the receiving state's homeland and jurisdiction");
+        const auto attempt=[&](phaseb::Id id,const std::string& region,phaseb::Id household) {
             phasegh::World::Plan movement;
             movement[10].push_back([=](phasegh::Stage& stage) {
                 stage.phase_c().migrate_with_explicit_property_allocation(
-                    id,4,"TARGET",destination,"B","A",20,"",0);
+                    id,4,region,household,"B","A",20,"",0);
             });
             world.advance_day(movement);
         };
         const auto old=daily::SnapshotCodec::encode(world);
-        check(rejects([&]{attempt(elsewhere);})&&daily::SnapshotCodec::encode(world)==old,
-              "non-homeland origin wrongly crossed the controlled border or mutated the checkpoint");
-        attempt(homeland);
+        check(rejects([&]{attempt(homeland,"PLAIN",plain);})&&daily::SnapshotCodec::encode(world)==old,
+              "source homeland bonus leaked across a controlled border");
+        attempt(elsewhere,"TARGET",destination);
         People arrived=0;
         const auto& residents=view(world).people();
         for(const auto& [id,p]:residents.slices()) {

@@ -301,6 +301,39 @@ def main():
         require(peer[1]["status"]["politics"]["read_only"] and not peer[2]["ok"],
                 "foreign cabinet was editable")
 
+        # The aggregate monarchy has direct executive authority. Its population
+        # laws still require the normal P2 review, approval and promulgation.
+        social_save = d / "사회법 심의.sav"
+        social = panel("new ECONOMY-A", "society-introduce citizenship cultural_exclusion",
+                       "society-introduce citizenship multicultural",
+                       "society-introduce church_and_state state_religion",
+                       "society-introduce migration total_separation",
+                       "society-introduce church_and_state total_separation",
+                       "society-approve church_and_state", "society-promulgate church_and_state",
+                       "society-introduce church_and_state state_atheism", f"save {social_save}",
+                       "step 30", f"load ECONOMY-A {social_save}", "step 30", "quit")
+        require(all(not social[i]["ok"] and social[i]["status"] == social[0]["status"]
+                    for i in (1, 2, 3, 4)), "unlawful or duplicate social law accepted")
+        require(social[5]["ok"] and all(not social[i]["ok"] and social[i]["status"] == social[5]["status"]
+                    for i in (6, 7, 8)), "premature social approval or parallel replacement")
+        require(all(social[i]["ok"] for i in range(9, 13)) and social[10]["status"] == social[12]["status"],
+                "social review checkpoint lost pending law or population")
+        report = social[10]["status"]["national"]
+        groups = report["society"]
+        require(sum(p["people"] for p in groups) == report["population"] and
+                sum(p["employed"] for p in groups) == report["employed"] and
+                sum(p["unemployed"] for p in groups) == report["unemployed"] and
+                all(sum(p["people"] for p in groups if p["region"] == area) == item["population"]
+                    for area, item in report["regions"].items()), "social breakdown double counts residents")
+        review = report["social_laws"]["church_and_state"]
+        require(review["phase"] == "submitted" and review["current"] == "freedom_of_conscience" and
+                review["proposal"] == "total_separation" and review["next_review"] and
+                review["options"]["state_religion"] == "public_schools", "social law selection changed early")
+        alternatives = panel("new ECONOMY-A", "society-introduce migration migration_controls",
+                             "society-introduce citizenship national_supremacy", "quit")
+        require(all(item["ok"] for item in alternatives[:3]) and
+                all(alternatives[2]["status"]["national"]["social_laws"][field]["phase"] == "submitted"
+                    for field in ("migration", "citizenship")), "independent social measures blocked")
         duty = panel("new ECONOMY-A", "step 2", "consumption-tax add meat", "step 2",
                      "consumption-tax remove meat", "step 1", "quit")
         require(all(row["ok"] for row in duty[:6]) and

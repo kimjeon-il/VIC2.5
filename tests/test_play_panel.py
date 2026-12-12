@@ -62,10 +62,59 @@ def run(exe):
         assert all(trend.set(item, "관측일수") == "7" and trend.set(item, "실업률").endswith("%")
                    for item in trend.get_children())
         panel.economic_window.destroy()
+        panel.society_button.invoke()
+        root.update()
+        assert all(t.get_children() for t in panel.society_tables.values())
+        society = panel.current["national"]["society"]
+        headcount = panel.society_tables["인구"]
+        assert len(headcount.get_children()) == 3
+        whole = headcount.get_children()[0]
+        assert int(headcount.set(whole, "인구")) == panel.current["national"]["population"]
+        assert int(headcount.set(whole, "출생")) == panel.current["national"]["births"]
+        panel.society_region.set("해안")
+        panel.society_region.event_generate("<<ComboboxSelected>>")
+        root.update()
+        port, = headcount.get_children()
+        assert int(headcount.set(port, "인구")) == sum(r["people"] for r in society if r["region"] == "PORT")
+        assert headcount.set(port, "지역") == "해안"
+        panel.society_tabs.select(5)
+        panel.social_domain.set("정교 관계")
+        panel.social_domain.event_generate("<<ComboboxSelected>>")
+        panel.social_choice.set("국교")
+        panel.social_choice.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert panel.social_action.instate(["disabled"]) and "공립학교" in panel.social_note.cget("text")
+        panel.social_choice.set("완전 분리")
+        panel.social_choice.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert panel.social_command == "society-introduce church_and_state total_separation"
+        panel.social_action.invoke()
+        wait(root, panel)
+        def religion():
+            return panel.current["national"]["social_laws"]["church_and_state"]
+        assert religion()["phase"] == "submitted", panel.notice.get()
+        assert religion()["current"] == "freedom_of_conscience" and religion()["next_review"]
+        assert panel.social_choice.instate(["disabled"]) and panel.social_command.startswith("step ")
+        # Follow the scheduled decisions on this opening seed. No fixed
+        # nominal date can replace the actual three-stage deliberation.
+        for _ in range(15):
+            if religion()["phase"] != "submitted":
+                break
+            due = religion()["next_review"]
+            panel.social_action.invoke()
+            wait(root, panel)
+            assert due < panel.current["date"], panel.notice.get()
+        assert religion()["phase"] == "ready", religion()
+        for phase in ("approved", "promulgated", "effective"):
+            panel.social_action.invoke()
+            wait(root, panel)
+            assert religion()["phase"] == phase, (religion(), panel.notice.get())
+            assert religion()["current"] == ("total_separation" if phase == "effective" else "freedom_of_conscience")
         panel.country.set("A")
         panel.new_button.invoke()
         wait(root, panel)
         opening = panel.current
+        assert not panel.society_window.winfo_exists()
         assert opening["country"] == "A"
         assert opening["date"] in panel.heading.get()
         assert str(opening["treasury"]) in panel.budget.get()

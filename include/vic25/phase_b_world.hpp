@@ -220,6 +220,13 @@ public:
     // These slices describe an entire occupational group, never a birth cohort.
     // Reuse the stable ID so elected characters and fractional rates remain bound.
     bool grouped(Id id)const{return household(slice(id).key.household).pooling_policy=="aggregate";}
+    Id group_newborn(Id d,Id e,Id h,People count){
+        require(household(h).pooling_policy=="aggregate"&&economic(e).profession=="dependent",
+                "newborn group requires dependent status");
+        auto to=add_population(d,e,h,count);
+        log(EventKind::birth,0,to,count,0,"aggregate births");
+        return to;
+    }
     void group_birth(Id id,People count) {
         require(grouped(id)&&count>0&&economic(slice(id).key.economic).livelihood=="inactive",
                 "invalid aggregate birth");
@@ -234,10 +241,18 @@ public:
         const auto& target=demographic(dest.demographic);
         require(grouped(from)&&grouped(to)&&n>0&&n<slice(from).count&&
                 src.culture==target.culture&&src.religion==target.religion&&
+                src.citizenship==target.citizenship&&src.legal_status==target.legal_status&&
                 slice(from).key.partition==dest.partition,"invalid aggregate transfer");
         const auto event=src.region==target.region?EventKind::occupation:EventKind::migration;
         require(transfer(from,n,dest.demographic,dest.economic,dest.household,event,0,
                          "aggregate mobility")==to,"aggregate partition mismatch");
+    }
+    void group_education(Id id,Education education) {
+        require(grouped(id)&&education.literacy<=100&&education.occupational_skill<=100,
+                "invalid aggregate qualification");
+        auto next=economic(slice(id).key.economic);
+        next.education=education_profile(education);
+        rekey_economic(id,next,EventKind::schooling,"group qualification");
     }
     void group_train(Id id) {
         require(grouped(id),"invalid aggregate training");

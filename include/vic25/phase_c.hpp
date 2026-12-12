@@ -345,6 +345,7 @@ public:
 
     [[nodiscard]] const phaseb::World& people() const { return people_; }
     [[nodiscard]] const auto& national_economy()const{return aggregate_;}
+    [[nodiscard]] const auto& resident_anchors()const{return anchor_counts_;}
     void seed_national_economy(aggregate::Nation n) {
         ensure(stage_==-1&&commit_id_==0&&!aggregate_&&has_country_treasury("A"),
                "invalid aggregate opening");
@@ -3390,7 +3391,9 @@ public:
     void p2_seed_religion(P2ReligionTraits);
     void p2_seed_national_identity(P2NationalIdentity);
     [[nodiscard]] std::optional<P2AcceptanceView> p2_acceptance(
-        const std::string& country,Id pop_slice)const;
+        const std::string& country,Id pop_slice,const std::string& region={})const;
+    [[nodiscard]] P2SocialRights p2_social_rights(
+        const std::string& country,Id slice,const std::string& region={})const;
     [[nodiscard]] std::optional<P2AcceptanceLawEffect>
         p2_acceptance_effect(const std::string& country,Id pop_slice)const;
     enum class MigrationRule { scenario, ordinary_market };

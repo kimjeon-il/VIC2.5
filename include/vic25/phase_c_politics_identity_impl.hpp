@@ -30,8 +30,17 @@ inline void IntegratedWorld::p2_seed_national_identity(P2NationalIdentity nation
                "P2 state religion must have sourced trait metadata");
     p2_national_identities_.emplace(nation.country,std::move(nation));
 }
+// The law can temporarily replace a country's authored religious reference.
+// Never synthesize an atheist identity in an older scenario without one.
+inline const std::set<std::string>& p2_religious_references(
+        const P2NationalIdentity& nation,const std::optional<std::string>& law,
+        const std::map<std::string,P2ReligionTraits>& religions) {
+    static const std::set<std::string> atheist{"atheist"};
+    if(law=="state_atheism"&&religions.contains("atheist"))return atheist;
+    return nation.state_religions;
+}
 inline std::optional<P2AcceptanceView> IntegratedWorld::p2_acceptance(
-        const std::string& country,Id slice)const {
+        const std::string& country,Id slice,const std::string& region)const {
     if(!people_.has_slice(slice)||!governments_.contains(country))
         return std::nullopt;
     const auto law=p2_selected_law(country,"citizenship");
@@ -67,15 +76,14 @@ inline std::optional<P2AcceptanceView> IntegratedWorld::p2_acceptance(
     if(national==p2_national_identities_.end())return std::nullopt;
     const auto& pop=people_.demographic(
         people_.slice(slice).key.demographic);
+    // The omitted location keeps the historical current-residence query.
+    // A prospective move must name a real region in the evaluating country.
+    if(!region.empty()&&(!sovereignty_.contains(region)||sovereignty_.at(region)!=country))
+        return std::nullopt;
+    const auto& location=region.empty()?pop.region:region;
     const auto culture=p2_cultures_.find(pop.culture);
     if(culture==p2_cultures_.end())return std::nullopt;
     const auto& evidence=culture->second;
-    const auto source_modifier=[&](const std::string& selected,
-                                    const std::string& key)->std::int64_t {
-        if(auto effect=politics::catalogue().modifier(selected,key))
-            if(!effect->boolean)return effect->value_ppm/1'000'000;
-        return 0;
-    };
     constexpr const char* heritage_exact="country_acceptance_shared_heritage_trait_add";
     constexpr const char* heritage_family="country_acceptance_shared_heritage_trait_group_add";
     constexpr const char* heritage_neither="country_acceptance_no_shared_heritage_trait_add";
@@ -120,7 +128,7 @@ inline std::optional<P2AcceptanceView> IntegratedWorld::p2_acceptance(
         points+=shared(evidence.traditions,primary.traditions)?
               culture_modifier("country_acceptance_shared_tradition_trait_add"):
               culture_modifier("country_acceptance_no_shared_tradition_trait_add");
-        if(evidence.homelands.contains(pop.region))
+        if(evidence.homelands.contains(location))
             points+=culture_modifier("country_acceptance_homeland_add");
         return points;
     };
@@ -137,7 +145,7 @@ inline std::optional<P2AcceptanceView> IntegratedWorld::p2_acceptance(
     // The colonization row is independent of the citizenship homeland
     // points above. Use the same verified POP-region evidence, including
     // when a different country evaluates a migration candidate.
-    if(evidence.homelands.contains(pop.region)&&
+    if(evidence.homelands.contains(location)&&
        p2_selected_law(country,"colonization")==
            std::optional<std::string>("no_colonial_affairs")) {
         score=phaseb::add_checked(score,static_cast<std::int64_t>(std::llround(
@@ -162,12 +170,14 @@ inline std::optional<P2AcceptanceView> IntegratedWorld::p2_acceptance(
              p2_catalog_list_contains(source->possible_country_tags,country));
     }();
     if(religion_law||active_restrictions) {
-        const auto listed=national->second.state_religions.contains(pop.religion);
+        const auto& references=p2_religious_references(
+            national->second,religion_law,p2_religions_);
+        const auto listed=references.contains(pop.religion);
         std::string_view branch;
         if(listed)branch="country_acceptance_state_religion_add";
         else if(const auto it=p2_religions_.find(pop.religion);it!=p2_religions_.end()) {
             bool religious_trait=false,religious_family=false;
-            for(const auto& id:national->second.state_religions) {
+            for(const auto& id:references) {
                 const auto& primary=p2_religions_.at(id);
                 for(const auto& t:it->second.traits)
                     if(primary.traits.contains(t))religious_trait=true;
@@ -224,8 +234,56 @@ inline std::optional<P2AcceptanceView> IntegratedWorld::p2_acceptance(
                      score>=40?P2AcceptanceLevel::open_prejudice:
                      score>=20?P2AcceptanceLevel::cultural_erasure:
                                P2AcceptanceLevel::violent_hostility;
-    return P2AcceptanceView{country,pop.culture,pop.religion,pop.region,
+    return P2AcceptanceView{country,pop.culture,pop.religion,location,
                             static_cast<int>(score),level};
+}
+inline P2SocialRights IntegratedWorld::p2_social_rights(
+        const std::string& country,Id slice,const std::string& region)const {
+    P2SocialRights rights;
+    const auto view=p2_acceptance(country,slice,region);
+    if(!view)return rights;
+    const auto law=p2_selected_law(country,"citizenship");
+    if(!law)return rights;
+    const auto terms=p2_acceptance_law_effect(*law,view->level);
+    if(!terms)return rights;
+    const auto& nation=p2_national_identities_.at(country);
+    const auto& culture=p2_cultures_.at(view->culture);
+    rights.known=true;
+    rights.score=view->score;
+    rights.government=terms->government;
+    rights.military=terms->military;
+    rights.wage_ppm=terms->wage_ppm;
+    rights.homeland=culture.homelands.contains(view->region);
+    rights.assimilate=terms->assimilate&&!rights.homeland&&
+        !nation.primary_cultures.contains(view->culture);
+    const auto ppm=[](std::string_view source,std::string_view key) {
+        return static_cast<int>(std::llround(p2_catalog_raw_modifier(source,key)*1'000'000.0));
+    };
+    rights.assimilation_ppm+=terms->assimilation_bonus_ppm+
+        ppm(p2_catalog_canonical_choice(*law),"state_assimilation_mult");
+
+    const auto church=p2_selected_law(country,"church_and_state");
+    if(!church||!p2_religions_.contains(view->religion))return rights;
+    const auto& references=p2_religious_references(nation,church,p2_religions_);
+    if(references.empty())return rights;
+    const bool listed=references.contains(view->religion);
+    const auto source=p2_catalog_canonical_choice(*church);
+    // Wage modifiers are additive on the unadjusted offer. The caller
+    // applies statutory floors and checks payroll funding exactly once.
+    rights.wage_ppm+=ppm(source,listed?"country_state_religion_wages_mult":
+                                        "country_non_state_religion_wages_mult");
+    constexpr std::array keys{
+        "country_allow_conversion_violent_hostility_bool",
+        "country_allow_conversion_cultural_erasure_bool",
+        "country_allow_conversion_open_prejudice_bool",
+        "country_allow_conversion_second_rate_citizen_bool",
+        "country_allow_conversion_full_acceptance_bool"};
+    rights.convert=!listed&&(*church!="state_atheism"||p2_religions_.contains("atheist"))&&
+        p2_catalog_raw_modifier(source,keys.at(static_cast<unsigned>(view->level)))>0;
+    rights.conversion_ppm+=ppm(source,"state_conversion_mult");
+    if(p1_region_incorporated(view->region)==std::optional<bool>{false})
+        rights.conversion_ppm/=10;
+    return rights;
 }
 inline std::optional<P2AcceptanceLawEffect>
 IntegratedWorld::p2_acceptance_effect(
@@ -290,7 +348,7 @@ inline bool IntegratedWorld::p2_migration_permitted(
                 std::llround(p2_catalog_raw_modifier(
                     p2_catalog_canonical_choice(*law),key)*1'000'000.0)));
             if(threshold<=0)return true;
-            const auto view=p2_acceptance(country,source);
+            const auto view=p2_acceptance(country,source,country==target?destination_region:dem.region);
             return view&&static_cast<std::int64_t>(view->score)*1'000'000>=threshold;
         };
         return permits(home,departure)&&permits(target,arrival);
@@ -299,7 +357,7 @@ inline bool IntegratedWorld::p2_migration_permitted(
     if(arrival==std::optional<std::string>("migration_controls")) {
         // Unresolved culture/faith evidence is NOT treated as automatically
         // accepted. Fail closed for new controlled international migration.
-        const auto view=p2_acceptance(target,source);
+        const auto view=p2_acceptance(target,source,destination_region);
         if(!view||view->score<40)return false;
     }
     return true;

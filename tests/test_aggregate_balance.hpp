@@ -4,9 +4,10 @@
 namespace balance_test {
 namespace ag=vic25::aggregate;
 using Q=ag::Q;
-inline void check_history(const ag::Nation& n,const phaseb::World& b){
+inline void check_history(const ag::Nation& n,const phaseb::World& b,bool legacy=false){
     using namespace phasec::persistence_detail;
-    for(int version:{1,2,3}){
+    for(int version:{1,2,3,4}){
+        if(!legacy&&version<4)continue;
         std::stringstream bytes;
         BinaryWriter out{bytes,version};out(n);
         BinaryReader in{bytes,version};
@@ -14,8 +15,8 @@ inline void check_history(const ag::Nation& n,const phaseb::World& b){
         decoded.validate(b,n.money());
         check(bytes.peek()==std::char_traits<char>::eof()&&decoded.days==n.days&&
               decoded.pool==n.pool&&decoded.debt()==n.debt()&&decoded.savings==n.savings&&
-              decoded.observations==(version==3?n.observations:0),"incompatible economic history");
-        if(version==3)check(decoded.average_added()==n.average_added()&&
+              decoded.observations==(version>=3?n.observations:0),"incompatible economic history");
+        if(version>=3)check(decoded.average_added()==n.average_added()&&
               decoded.recent().consumption==n.recent().consumption,"trend snapshot");
     }
 }

@@ -180,6 +180,9 @@ class PlayPanel:
         self.economic_window = None
         self.national_button = ttk.Button(actions, text="경제 상세·정책", command=self.show_national)
         self.national_button.grid(row=0, column=3, sticky="w")
+        self.society_window = None
+        self.society_button = ttk.Button(actions, text="인구·사회", command=self.show_society)
+        self.society_button.grid(row=0, column=4, padx=(4, 0), sticky="w")
         self.week_button.grid(row=0, column=1)
         self.month_button.grid(row=0, column=2)
         self.ore_pact_button = ttk.Button(actions, text="광석 면제 협정 제안", command=self.propose_ore_pact)
@@ -516,6 +519,219 @@ class PlayPanel:
     def _good_name(self, key):
         return {"ore": "철광석", "steel": "철강", "power": "전력"}.get(key, self.TAX_GOODS.get(key, key))
 
+    _social_domains = {"시민권": "citizenship", "정교 관계": "church_and_state", "이주": "migration"}
+    _social_names = {
+        "subjecthood": "신민제", "ethnostate": "민족국가", "national_supremacy": "국민우월주의",
+        "racial_segregation": "인종 분리", "cultural_exclusion": "문화 배척", "multicultural": "다문화주의",
+        "state_religion": "국교", "freedom_of_conscience": "양심의 자유", "total_separation": "완전 분리",
+        "state_atheism": "국가 무신론", "closed_borders": "국경 폐쇄", "migration_controls": "이주 통제",
+        "no_migration_controls": "이주 자유", "public_schools": "공립학교", "private_schools": "사립학교",
+        "religious_schools": "종교학교", "theocracy": "신정국가", "sakoku": "쇄국",
+    }
+
+    def show_society(self):
+        if self.society_window and self.society_window.winfo_exists():
+            self.society_window.lift()
+            return
+        win = self.society_window = tk.Toplevel(self.root)
+        win.title("국가 A · 인구와 사회")
+        win.geometry("960x570")
+        win.minsize(720, 460)
+        body = ttk.Frame(win, padding=12)
+        body.pack(fill="both", expand=True)
+        line = ttk.Frame(body)
+        line.pack(fill="x")
+        ttk.Label(line, text="통계 범위").pack(side="left")
+        self.society_region = ttk.Combobox(line, width=9, state="readonly",
+                                           values=("전국", *self._regions.values()))
+        self.society_region.current(0)
+        self.society_region.pack(side="left", padx=8)
+        self.society_region.bind("<<ComboboxSelected>>", lambda event: self._refresh_society(True))
+        self.social_step = ttk.Button(line, text="30일 진행", command=lambda: self._send("step 30"))
+        self.social_step.pack(side="right")
+        self.social_day = ttk.Button(line, text="하루 진행", command=lambda: self._send("step 1"))
+        self.social_day.pack(side="right", padx=6)
+        self.society_summary = ttk.Label(body, justify="left")
+        self.society_summary.pack(anchor="w", pady=8)
+        self.society_tables = {}
+        tabs = self.society_tabs = ttk.Notebook(body)
+        tabs.pack(fill="both", expand=True)
+        for caption, fields, hint in (
+            ("인구", "지역 인구 고용 실업 부양인구 출생 사망 전입 전출 동화 개종",
+             "출생부터 개종까지는 개시 후 누계입니다. 전입과 전출은 두 주 사이에서 일어난 이동입니다."),
+            ("계층·직업", "계층 직업 인구 고용 실업 부양인구 소득 생활수준 문해율 숙련도",
+             "소득은 당일 수령액 합계입니다. 생활수준과 문해율, 숙련도는 인구로 가중한 평균입니다."),
+            ("문화·종교", "지역 문화 종교 인구 본토 수용도 시민권상투표 공직자격 임금비율",
+             "시민권상 투표 자격은 현행 선거제와 별개입니다. 수용도 자료가 없는 집단은 —로 표시합니다."),
+            ("교육·보건", "지역 계층 인구 문해율 숙련도 교육보급률 보건보급률 생활수준",
+             "주별 교육·보건 서비스의 적용 범위와 각 계층의 학력 및 생활수준을 비교합니다."),
+            ("사회 불안", "지역 계층 문화 종교 인구 실업 생활수준 급진파 충성파",
+             "급진파 비율이 높은 집단부터 표시합니다. 집단 크기와 실업 인원을 함께 확인하세요."),
+            ("사회법", "분야 시행법 법안 진행상태 다음심의일 시행일",
+             "법률은 전국에 적용됩니다. 내각 구성과 사회 여건이 심의에 영향을 주며 법안은 부결될 수 있습니다."),
+        ):
+            page = ttk.Frame(tabs, padding=8)
+            tabs.add(page, text=caption)
+            ttk.Label(page, text=hint, wraplength=650).pack(anchor="w", pady=(0, 6))
+            if caption == "사회법":
+                self._social_law_controls(page)
+            columns = fields.split()
+            tree = self.society_tables[caption] = ttk.Treeview(
+                page, columns=columns, show="headings", height=5 if caption == "사회법" else 11)
+            for col in columns:
+                size = 143 if caption == "사회법" else 115 if col in ("직업", "문화", "종교", "시민권상투표") else 78
+                tree.heading(col, text=col)
+                tree.column(col, anchor="center", width=size, minwidth=size)
+            vertical = ttk.Scrollbar(page, orient="vertical", command=tree.yview)
+            horizontal = ttk.Scrollbar(page, orient="horizontal", command=tree.xview)
+            tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+            vertical.pack(side="right", fill="y")
+            horizontal.pack(side="bottom", fill="x")
+            tree.pack(fill="both", expand=True)
+        ttk.Label(body, textvariable=self.notice, wraplength=670).pack(anchor="w", pady=(6, 0))
+        self._refresh_society(True)
+
+    def _social_law_controls(self, page):
+        line = ttk.Frame(page)
+        line.pack(fill="x", pady=(2, 4))
+        self.social_domain = ttk.Combobox(line, width=12, values=tuple(self._social_domains), state="readonly")
+        self.social_domain.current(0)
+        self.social_domain.pack(side="left")
+        self.social_choice = ttk.Combobox(line, width=21, state="readonly")
+        self.social_choice.pack(side="left", padx=6)
+        self.social_action = ttk.Button(line, command=lambda: self._send(self.social_command))
+        self.social_action.pack(side="left")
+        for widget in (self.social_domain, self.social_choice):
+            widget.bind("<<ComboboxSelected>>", lambda event: self._social_preview())
+        self.social_note = ttk.Label(page, wraplength=650, justify="left")
+        self.social_note.pack(anchor="w", pady=(0, 8))
+
+    def _social_preview(self):
+        domain = self._social_domains[self.social_domain.get()]
+        law = self.current["national"]["social_laws"][domain]
+        phase = law["phase"]
+        names = self._social_names
+        options = {names[key]: key for key in law["options"] if key != law["current"]}
+        pending = phase in ("submitted", "ready", "approved", "promulgated")
+        self.social_choice.configure(values=tuple(options), state="disabled" if pending else "readonly")
+        if pending:
+            self.social_choice.set(names[law["proposal"]])
+        elif self.social_choice.get() not in options:
+            self.social_choice.set(next((label for label, key in options.items() if not law["options"][key]),
+                                        next(iter(options))))
+        note = {
+            "citizenship": "수용도에 따라 임금과 투표·공직 자격이 달라집니다.",
+            "church_and_state": "국교와 신앙의 관계가 종교별 수용도와 개종에 영향을 줍니다.",
+            "migration": "국경을 넘는 이주 조건입니다. 두 주 사이의 국내 이동은 별도로 처리됩니다.",
+        }[domain]
+        command = None
+        if phase == "submitted":
+            label = "심의일까지 진행"
+            days = (date.fromisoformat(law["next_review"]) - date.fromisoformat(self.current["date"])).days + 1
+            command = f"step {max(1, min(366, days))}"
+            note += f"  심의 {law['stage']}/3단계  ·  난항 {law['setbacks']}/3회"
+        elif phase == "ready":
+            label, command = "승인 후 하루 진행", "society-approve " + domain
+        elif phase == "approved":
+            label, command = "공포 후 하루 진행", "society-promulgate " + domain
+        elif phase == "promulgated":
+            label, command = "시행일 처리", "step 1"
+        else:
+            label = "발의 후 하루 진행"
+            choice = options[self.social_choice.get()]
+            blocked = law["options"][choice]
+            if not blocked:
+                command = f"society-introduce {domain} {choice}"
+            elif blocked.startswith("retry:"):
+                note += "  재발의 가능일 " + blocked.split(":", 1)[1]
+            else:
+                reasons = {"human_rights": "인권 연구 필요", "nationalism": "민족주의 연구 필요",
+                           "rationalism": "합리론 연구 필요", "empiricism": "경험론 연구 필요",
+                           "slavery": "노예제 관련 법률 요건 미충족", "government": "통치체제 요건 미충족"}
+                note += "  " + reasons.get(blocked, names.get(blocked, blocked) + " 법률과 충돌")
+        self.social_command = command
+        self.social_note.configure(text=note)
+        self.social_action.configure(text=label, state="normal" if command else "disabled")
+
+    def _refresh_society(self, ready):
+        for widget in (self.society_region, self.social_domain, self.social_choice):
+            widget.configure(state="readonly" if ready else "disabled")
+        for button in (self.social_action, self.social_day, self.social_step):
+            button.state(["!disabled"] if ready else ["disabled"])
+        if not ready:
+            return
+        n = self.current["national"]
+        tables = self.society_tables
+        for table in tables.values():
+            table.delete(*table.get_children())
+
+        def row(caption, *values):
+            tables[caption].insert("", "end", values=values)
+
+        scope = self.society_region.get()
+        rows = [r for r in n["society"] if scope in ("전국", self._regions[r["region"]]) and r["people"]]
+
+        def grouped(*keys):
+            result = {}
+            for r in rows:
+                result.setdefault(tuple(r[key] for key in keys), []).append(r)
+            return result.items()
+
+        def total(key, group):
+            return sum(r[key] for r in group)
+
+        def avg(key, group):
+            return sum(r[key]*r["people"] for r in group)/max(1, total("people", group))
+
+        def percent(key, group):
+            return f"{avg(key, group):.1f}%"
+
+        def eligibility(key, group):
+            options = {r[key] for r in group}
+            return "일부" if len(options) > 1 else "예" if True in options else "아니요"
+
+        self.society_summary.configure(text=(
+            f"{self.current['date']}   ·   {scope}   ·   인구 {total('people', rows):,}명   ·   "
+            f"고용 {total('employed', rows):,}명   ·   실업 {total('unemployed', rows):,}명\n"
+            f"생활수준 {avg('standard', rows):.1f}   ·   문해율 {percent('literacy', rows)}   ·   "
+            f"급진파 {percent('radical', rows)}   ·   충성파 {percent('loyal', rows)}"))
+        counters = ("births", "deaths", "incoming", "outgoing", "assimilated", "converted")
+        by_state = [group[0] for _, group in grouped("region")]
+        if scope == "전국":
+            row("인구", "전국", *(total(k, rows) for k in ("people", "employed", "unemployed", "dependents")),
+                *(total(k, by_state) for k in counters))
+        for (area,), group in grouped("region"):
+            row("인구", self._regions[area],
+                *(total(k, group) for k in ("people", "employed", "unemployed", "dependents")),
+                *(group[0][k] for k in counters))
+        for (layer, profession), group in grouped("stratum", "profession"):
+            row("계층·직업", layer, profession,
+                *(total(k, group) for k in ("people", "employed", "unemployed", "dependents", "income")),
+                f"{avg('standard', group):.1f}", percent("literacy", group), percent("skill", group))
+        for (area, culture, faith), group in grouped("region", "culture", "religion"):
+            known = [r for r in group if r["score"] >= 0]
+            row("문화·종교", self._regions[area], culture, faith, total("people", group),
+                eligibility("homeland", group), f"{avg('score', known):.1f}" if known else "—",
+                eligibility("voting", group), eligibility("government", group), percent("wage_pct", group))
+        for (area, layer), group in grouped("region", "stratum"):
+            row("교육·보건", self._regions[area], layer, total("people", group), percent("literacy", group),
+                percent("skill", group), percent("education", group), percent("health", group),
+                f"{avg('standard', group):.1f}")
+        for (area, layer, culture, faith), group in sorted(
+                grouped("region", "stratum", "culture", "religion"),
+                key=lambda item: avg("radical", item[1]), reverse=True):
+            row("사회 불안", self._regions[area], layer, culture, faith,
+                total("people", group), total("unemployed", group), f"{avg('standard', group):.1f}",
+                percent("radical", group), percent("loyal", group))
+        phases = {"available": "발의 전", "submitted": "심의 중", "ready": "승인 대기",
+                  "approved": "승인됨", "promulgated": "공포됨", "effective": "시행 중", "rejected": "부결"}
+        for title, domain in self._social_domains.items():
+            law = n["social_laws"][domain]
+            names = self._social_names
+            row("사회법", title, names.get(law["current"], "미설정"), names.get(law.get("proposal"), "—"),
+                phases[law["phase"]], law.get("next_review") or "—", law.get("effective_date") or "—")
+        self._social_preview()
+
     def show_national(self):
         if self.economic_window and self.economic_window.winfo_exists():
             self.economic_window.lift()
@@ -709,6 +925,16 @@ class PlayPanel:
             self.national_button.state(["!disabled"] if ready else ["disabled"])
         else:
             self.national_button.grid_remove()
+        if national:
+            self.society_button.grid()
+            self.society_button.state(["!disabled"] if ready else ["disabled"])
+        else:
+            self.society_button.grid_remove()
+        if self.society_window and self.society_window.winfo_exists():
+            if national:
+                self._refresh_society(ready)
+            else:
+                self.society_window.destroy()
         if self.economic_window and self.economic_window.winfo_exists():
             if national:
                 self._refresh_national(ready)
