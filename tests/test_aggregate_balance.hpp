@@ -77,7 +77,8 @@ inline void check_recovery(const daily::World& fixture){
         check(!short_funds.acquisitions,"unfunded takeover");
         ag::choose(n,law,b);
         check(n.acquisitions==1&&n.money()==before&&s.levels==levels&&s.owner!=old&&
-              n.firms[s.owner].active&&!s.idle_days,"funded takeover");
+              n.firms[s.owner].active&&!s.idle_days,
+              site==ag::trade?"funded trade centre takeover":"funded local factory takeover");
         ag::labor(n,b,1,law);
         check(n.jobs(b,1,site)>0,"no hiring after takeover");
     }

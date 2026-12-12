@@ -130,7 +130,9 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 if(!additional)continue;
                 operating+=cost(r,input_orders(i,method,staff));
                 const Q expected=h.sold?(q.price+h.revenue/h.sold)/2:q.price;
-                gain=pct(additional*expected,i==generator?100:r.access)-operating;
+                // Orders are local and the quote already includes transport.
+                // Applying inland access again would block a local restart.
+                gain=additional*expected-operating;
                 if(i==n.focus)gain+=n.subsidy;
             }
             // Compare incremental earnings per funded unit. Reopening needs
