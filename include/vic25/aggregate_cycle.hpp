@@ -41,21 +41,12 @@ inline Q output_at(int i,bool advanced,Q workers) {
     const Q volume=recipes.at(i).volume*workers/jobs_per_level(i,advanced);
     return advanced?pct(volume,135):volume;
 }
-// Forecast each grade at the posted rate. Individual legal modifiers
-// apply once the actual members of the crew are known.
-inline Q crew_cost(Building site,int i,bool advanced,Q crew){
-    site.advanced=advanced;
-    Q pay=0;
-    for(int role=0;role<grade_count(i);++role)
-        pay+=job_target(i,advanced,role,crew)*pay_rate(site,i,role,{},1);
-    return pay;
-}
 inline Q returns(const Region& r,int i,bool advanced) {
     const auto staff=jobs_per_level(i,advanced);
     const auto& m=r.market[recipes.at(i).product];
     Q sales=output_at(i,advanced,staff)*m.price;
     if(m.sell)sales=pct(sales,std::min<Q>(100,15+ratio(m.sold,m.sell)));
-    return sales-crew_cost(r.sites[i],i,advanced,staff)-cost(r,input_orders(i,advanced,staff));
+    return sales-r.sites[i].wage*staff-cost(r,input_orders(i,advanced,staff));
 }
 inline bool best_method(const Region& r,int i,const Rules& law) {
     return law.mechanized&&i!=generator&&r.market[power].fill>60&&
@@ -201,7 +192,7 @@ inline void finish(Nation& n,Project& p,bool government,Q work,Q& treasury) {
         // Investors also supply working capital when expanding a going
         // concern. These reserves leave the pool before they can fund wages.
         if(!government&&f.active&&s.levels&&n.pool>0&&f.cash<f.cost*10){
-            const Q equity=std::min({n.pool,f.cost*10-f.cash,crew_cost(s,p.site,s.advanced,jobs_per_level(p.site,s.advanced))*8});
+            const Q equity=std::min({n.pool,f.cost*10-f.cash,s.wage*jobs_per_level(p.site,s.advanced)*8});
             n.pool-=equity;issue(f,equity);
         }
         if(!s.levels||s.idle_days){s.owner=p.firm;s.idle_days=s.loss_days=0;s.margin=0;s.efficiency=100;}
@@ -345,38 +336,19 @@ inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
     n.domestic-=n.flow.redeemed-ext_paid;
     if(!n.debt()||(!n.crisis&&treasury>n.due+anticipated))n.defaulted=false;
 }
-using Funding=std::array<Q,companies>;
-inline Q production_cost(const Region& r,const phaseb::World& b,int i,Q jobs){
-    return payroll(r,b,i)+cost(r,input_orders(i,r.sites[i].advanced,jobs));
-}
-// A multi-plant employer draws on its credit once. Share a shortfall
-// across actual crews so the last region isn't always shut out.
-inline Funding production_funding(Nation& n,const phaseb::World& b){
-    Funding need{};
-    for(int k=0;k<2;++k){
-        const auto& r=n.states[k];
-        for(int i=0;i<construction;++i)
-            need[r.sites[i].owner]+=production_cost(r,b,i,n.jobs(b,k,i));
-    }
-    for(int i=0;i<companies;++i){
-        auto& f=n.firms[i];
-        if(!f.active||need[i]<=f.cash||f.limit<=f.debt)continue;
-        const Q loan=std::min({2*need[i]-f.cash,n.liquidity,f.limit-f.debt});
-        n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
-    }
-    return need;
-}
-inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law,Funding& need){
+inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law){
     auto& r=n.states[k];
     for(int i=0;i<construction;++i){
         auto& s=r.sites[i];auto& f=n.firms[s.owner];
         Q employed=n.jobs(b,k,i);
+        const Q bill=payroll(r,b,i);
         const auto& rec=recipes[i];
-        const Q required=production_cost(r,b,i,employed);
-        auto& remaining=need[s.owner];
-        const Q budget=remaining>f.cash?phaseb::mul_checked(f.cash,required)/remaining:required;
-        remaining-=required;
-        const auto payroll=fund_staff(r,b,i,budget);
+        const Q required=bill+cost(r,input_orders(i,s.advanced,employed));
+        if(f.active&&required>f.cash&&f.limit>f.debt){
+            const Q loan=std::min({required*2-f.cash,n.liquidity,f.limit-f.debt});
+            n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
+        }
+        const auto payroll=fund_staff(r,b,i,f.cash);
         const auto funded=n.jobs(b,k,i);
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
         wages(r,b,i,payroll,law,n.flow);
@@ -385,7 +357,7 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         auto& inputs=book.inputs[i];
         inputs=input_orders(i,s.advanced,funded);
         const Q target=cost(r,inputs);
-        order(r,inputs,budget-payroll);
+        order(r,inputs,f.cash);
         const Q escrow=cost(r,inputs);
         f.cash-=escrow;
         if(escrow<target)s.efficiency=policy::throughput(s.efficiency,ratio(escrow,target));
@@ -538,11 +510,6 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     auto& r=n.states[k];
     support_dependents(r,b,book,n.population(b,k));
     book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
-    // Round the region's demand once per category. Changing the number
-    // of cultures must not create a full staple order per tiny group.
-    Basket fractions{};
-    // A step coprime to the divisors rotates which group gets a whole unit.
-    fractions.fill(n.days*37);
     for(std::size_t j=0;j<r.pop.size();++j){
         auto& p=r.pop[j];if(!p.id)continue;
         const int i=p.site;auto& needs=book.needs[j];
@@ -553,18 +520,13 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const auto land=std::min(p.cash,pct(count*law.land_tax/1000,r.collection));
             p.cash-=land;n.flow.land+=land;
         }
-        const auto basket=[&](Q standard,Basket& remainder){
-            const auto units_for=[&](Good key,Q numerator,Q divisor){
-                const Q total=numerator+remainder[key]%divisor;
-                remainder[key]=total%divisor;
-                return total/divisor;
-            };
+        const auto basket=[&](Q standard){
             Basket items{};
             const auto split=[&](Q units,Good a,Good b){
                 const Q first=preferred_units(units,r.market[a],r.market[b]);
                 items[a]+=first;items[b]+=units-first;
             };
-            const Q staple=units_for(grain,count*(42+standard),100);
+            const Q staple=(count*(42+standard)+99)/100;
             const auto& g=r.market[grain];
             const auto& f=r.market[fish];
             const auto& basic=g.price*policy::demand_weight(f.fill)<f.price*policy::demand_weight(g.fill)?g:f;
@@ -573,44 +535,30 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             items[extra]+=variety;
             split(staple-variety,grain,fish);
             const auto discretionary=count*(standard+std::max<Q>(0,standard-15)*5);
-            items[food]+=units_for(food,discretionary,130);
-            items[meat]+=units_for(meat,discretionary,170);
-            const Q clothing=units_for(clothes,discretionary+count*5,145);
+            items[food]+=discretionary/130;
+            items[meat]+=discretionary/170;
+            const Q clothing=(discretionary+count*5)/145;
             if(standard<12)split(clothing,fiber,clothes);
             else items[clothes]+=clothing;
-            split(units_for(wood,count,8),wood,oil);
-            if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
-            items[tools]+=units_for(tools,discretionary,300);
+            split(count/8,wood,oil);
+            if(standard>=8)items[power]+=count*std::min<Q>(16,standard)/170;
+            items[tools]+=discretionary/300;
             return items;
         };
-        auto preview=fractions;
-        needs=basket(p.standard,fractions);
+        needs=basket(p.standard);
         const auto taxed_cost=[&](const Basket& items){
             Q taxable=0;
             for(int g=0;g<goods;++g)if(law.taxable[g])taxable+=items[g]*r.market[g].price;
             return cost(r,items)+collect(taxable,law.goods_tax,r.collection);
         };
-        book.next_cost[j]=taxed_cost(basket(p.standard+1,preview));
+        book.next_cost[j]=taxed_cost(basket(p.standard+1));
         p.needs=taxed_cost(needs);
         // Draw on liquid accumulated savings to smooth an income shock.
         // No deposit can be both spent by a POP and lent out today.
         const Q draw=std::min({n.savings,n.liquidity,std::max<Q>(0,p.needs-p.cash)});
         n.savings-=draw;n.liquidity-=draw;p.cash+=draw;
         const auto available=std::min(p.cash,p.needs);
-        if(available<p.needs){
-            // Fractional cuts can erase every item in a small household.
-            // Use the remaining budget for affordable necessities first.
-            const auto wanted=needs;
-            for(auto& item:needs)item=phaseb::mul_checked(item,available)/p.needs;
-            const auto staple=r.market[grain].price<=r.market[fish].price?grain:fish;
-            for(auto good:{staple,staple==grain?fish:grain,food,meat,wood,oil,fiber,clothes,power,tools}){
-                const Q room=available-taxed_cost(needs);
-                const Q extra=std::min(wanted[good]-needs[good],room/r.market[good].price);
-                if(!extra)continue;
-                needs[good]+=extra;
-                if(taxed_cost(needs)>available)needs[good]-=extra;
-            }
-        }
+        if(available<p.needs)for(auto& item:needs)item=item*available/p.needs;
         order(r,needs,p.cash);
     }
 }
@@ -852,7 +800,6 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         f.limit=std::min<Q>(120'000,(6*f.limit+f.revenue*(n.crisis?2:10))/7);
         f.cost=f.revenue=f.dividend=f.interest=0;
     }
-    auto need=production_funding(n,b);
     std::array<Book,2> books{};
     for(int k=0;k<2;++k){
         auto& r=n.states[k];
@@ -860,7 +807,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
             const auto previous=m;
             m={};m.price=previous.price;m.fill=previous.fill;
         }
-        produce(n,b,books[k],k,law,need);
+        produce(n,b,books[k],k,law);
         services(n,b,books[k],k,law,treasury);
     }
     if(law.welfare==1)pensions(n,b,treasury);

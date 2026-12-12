@@ -20,8 +20,7 @@ static void check_factory_staffing(const daily::World& opening){
         ag::labor(n,people,1,law);
         check(people.population()==4934&&n.money()==before,"factory change moved population or created cash");
         ag::Book book;
-        auto funding=ag::production_funding(n,people);
-        ag::produce(n,people,book,1,law,funding);
+        ag::produce(n,people,book,1,law);
         ag::Q payroll=0;
         for(int i=ag::mill;i<=ag::bakery;++i){
             const auto& s=r.sites[i];
@@ -125,6 +124,17 @@ static void check_aggregate(){
     auto fixture=ag::start();
     fixture.advance_day();
     const auto& b=fixture.engine().base().core().core().people();
+    for(const auto& state:economy_of(fixture).states){
+        ag::Q owners=0;
+        for(auto culture:{"valley","coastal"}){
+            std::array<ag::Q,2> roles{};
+            for(const auto& p:state.pop)if(p.id&&p.site==ag::owners&&ag::identity(b,p.id).culture==culture)
+                roles.at(p.role)+=b.slice(p.id).count;
+            check(roles[0]>0&&roles[1]>0,"culture determined the occupation of every owner");
+            owners+=roles[0]+roles[1];
+        }
+        check(owners==45,"opening diversity changed the number of property owners");
+    }
     balance_test::check_recovery(fixture);
     ag::Opening legacy;legacy.diverse=false;
     auto old=ag::start(legacy);

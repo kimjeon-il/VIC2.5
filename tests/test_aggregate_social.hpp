@@ -87,8 +87,7 @@ inline void vacancies(){
         hired.at(p.role)+=job->count;
         bill+=job->count*job->wage_per_month/30;
     }
-    ag::check(hired[0]&&hired[1]&&hired[2]&&ag::payroll(r,f.b,ag::mill)==bill&&
-              ag::crew_cost(mill,ag::mill,true,capacity)==bill,
+    ag::check(hired[0]&&hired[1]&&hired[2]&&ag::payroll(r,f.b,ag::mill)==bill,
               "automated crew lacks grades or payroll");
     rights.government=true;
     ag::labor(f.n,f.b,0,f.law);
@@ -105,53 +104,6 @@ inline void vacancies(){
     for(const auto& p:r.pop)if(p.id&&p.site==ag::mill)paid+=p.income;
     ag::check(f.n.flow.wages_tax>0&&paid+f.n.flow.wages_tax==bill&&
               f.n.money()+f.n.flow.wages_tax==funded,"mixed payroll lost wages or taxed twice");
-}
-
-inline void shared_employer(){
-    Fixture f;
-    f.n.days=1;
-    auto& firm=f.n.firms[ag::estates];
-    firm.active=true;firm.cash=0;firm.limit=0;
-    for(int k=0;k<2;++k){
-        auto& field=f.n.states[k].sites[ag::farm];
-        field.levels=1;
-        f.n.states[k].arable=1;
-        f.seed(k,ag::farm,ag::job_capacity(ag::farm,field),false);
-        ag::labor(f.n,f.b,k,f.law);
-    }
-    firm.cash=ag::payroll(f.n.states[0],f.b,ag::farm);
-    const auto cash=f.n.money();
-    auto funding=ag::production_funding(f.n,f.b);
-    for(int k=0;k<2;++k){
-        ag::Book book;
-        ag::produce(f.n,f.b,book,k,f.law,funding);
-    }
-    ag::check(f.n.jobs(f.b,0,ag::farm)>0&&f.n.jobs(f.b,1,ag::farm)>0&&cash==f.n.money(),
-              "first region exhausted the employer's payroll or introduced cash");
-}
-
-inline void household_demand(){
-    auto demand=[](bool split){
-        Fixture f;
-        f.seed(0,ag::seekers,split?5:10,false);
-        if(split)f.seed(0,ag::seekers,5,true);
-        ag::Book book;
-        ag::consume(f.n,f.b,book,0,f.law);
-        Q units=0;
-        for(auto& q:f.n.states[0].market)units+=q.buy;
-        return units;
-    };
-    Fixture poor;
-    poor.seed(0,ag::seekers,2,false);
-    auto& group=poor.n.states[0].pop[ag::seekers];
-    group.cash=10;group.standard=30;
-    ag::Book purchases;
-    ag::consume(poor.n,poor.b,purchases,0,poor.law);
-    const auto& basket=purchases.needs[ag::seekers];
-    ag::check(ag::cost(poor.n.states[0],basket)==10&&basket[ag::grain]+basket[ag::fish]==1,
-              "small household lost an affordable staple after its budget cut");
-    ag::check(demand(true)==demand(false)&&demand(false)>0,
-              "splitting one community changed total household demand");
 }
 
 inline void subsistence_jobs(){
@@ -257,8 +209,6 @@ inline void migration(){
 
 static void check_aggregate_society(){
     society_test::vacancies();
-    society_test::shared_employer();
-    society_test::household_demand();
     society_test::subsistence_jobs();
     society_test::identities();
     society_test::schooling();
