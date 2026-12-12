@@ -1378,6 +1378,53 @@ static void explicit_household_only_spends_free_market_resources(bool hold_cash)
           "native replay diverged in the reservation-aware order");
 }
 
+static void realized_welfare_breaks_vacancy_tie() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    auto& c=geo.seed_core().seed_core();
+    for(const auto& [id,place]:std::map<int,std::string>{{1,"HOME"},{2,"COLD"},{3,"WARM"}}) {
+        geo.seed_province(id,place,"A");geo.seed_unit(id,"A",place);geo.seed_assignment(id,id);
+    }
+    c.seed_actor("A",0);c.seed_actor("WOOD",0);
+    c.seed_government("A","H","PM",5,3);
+    auto& pop=c.seed_population();
+    const auto add=[&](const std::string& place,const std::string& role,phaseb::People count) {
+        const auto h=pop.household_profile({place,role,"shared",1});
+        c.seed_actor("HH:"+std::to_string(h),20);
+        const auto e=pop.economic_profile({place,role,"wage","employee",pop.default_education()});
+        const auto d=pop.demographic_profile({place,23700,phaseb::Sex::male,"culture","faith",
+            "citizen","free",pop.default_health(),phaseb::Service::civilian});
+        return pop.seed_population(d,e,h,count);
+    };
+    const auto mover=add("HOME","worker",1);
+    add("HOME","clerk",19999);
+    for(const auto* place:{"COLD","WARM"}) {
+        add(place,"clerk",1);
+        c.seed_market(place,"wood",1,1,1);
+    }
+    c.seed_stock("WOOD","WARM","wood",10);
+    p0::Policies p;
+    p.daily_food_units_per_person=p.monthly_clothing_units_per_person=0;
+    p.household_basket={{"wood","",31,2}};
+    p.adaptive_households=true;
+    p0::DailyGame game(daily::World::adopt(std::move(gh),42),p);
+    for(int day=0;day<7;++day)game.advance_day();
+    phasegh::World::Plan move;
+    move[10].push_back([](phasegh::Stage& stage) {
+        stage.phase_c().apply_market_job_migration({
+            {"HOME",{"valley",1000,0}},{"COLD",{"valley",9000,1}},
+            {"WARM",{"valley",9000,1}}},500);
+    });
+    game.advance_day(move);
+    const auto& people=game.world().engine().base().core().core().people();
+    for(const auto& event:people.events())
+        if(event.kind==phaseb::EventKind::migration&&event.from==mover) {
+            check(people.demographic(people.slice(event.to).key.demographic).region=="WARM",
+                  "observed household hardship ignored at tied destinations");
+            return;
+        }
+    check(false,"unemployed worker did not move into the open job");
+}
 static void skilled_hiring_and_fuel() {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -1396,8 +1443,8 @@ static void skilled_hiring_and_fuel() {
     const auto wallet="HH:"+std::to_string(row.key.household);
     c.seed_actor(wallet,20);
     c.seed_market("R","coal",2,2,2);c.seed_market("R","wood",3,3,3);
-    c.seed_stock(wallet,"R","wood",1);c.seed_stock("YARD","coal",1);
-    c.seed_stock("YARD","wood",4);
+    c.seed_stock(wallet,"R","wood",1);c.seed_stock("YARD","R","coal",1);
+    c.seed_stock("YARD","R","wood",4);
     p0::Policies p;
     p.adaptive_households=true;
     p.daily_food_units_per_person=p.monthly_clothing_units_per_person=0;
@@ -1481,6 +1528,7 @@ static void industrial_year() {
           "industrial year diverged after save/load");
 }
 int main() {
+    realized_welfare_breaks_vacancy_tie();
     skilled_hiring_and_fuel();
     industrial_year();
     explicit_household_only_spends_free_market_resources(false);
