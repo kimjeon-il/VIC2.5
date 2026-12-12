@@ -23,9 +23,9 @@
     "docs/pop/D2_TRANSITIONS.md": "b3917a48a320a48d66e7ca76e214de3e914aa154",
     "docs/pop/D3_RUNTIME.md": "9cd3f9b911201120670b22dc8d075a2c06eedd9b",
     "docs/phase-c/C-D0_COMMON_CONTRACT.md": "2499cd662811bf5606e57d3e128f49288c756501",
-    "docs/phase-c/economy/README.md": "bfb90326d09bd217a678bd2a3333176479e6e907",
-    "docs/phase-c/economy/ECONOMIC_ADRS.md": "73e1562899ed2c76ea45ffa228fe33bc6892a488",
-    "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md": "57c4906d384d6e670c0c5bca52e4f2e634d6b141",
+    "docs/phase-c/economy/README.md": "dd159c17481453dd02d1aff53fc29682b2144a80",
+    "docs/phase-c/economy/ECONOMIC_ADRS.md": "a48ff6b48da59801baec5f7f8024e204541d8e1d",
+    "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md": "e81b558e323d74ca46dd9166bde7208f87593be0",
     "docs/phase-c/politics/README.md": "02d39b617f67e3cadd803b556fcc9f90cde807fc",
     "docs/phase-c/politics/POLITICAL_ADRS.md": "a7b01ead2009e80a9098326c93d948c9dba8f74f",
     "docs/phase-c/politics/POLITICAL_ACCEPTANCE_TESTS.md": "8dc5d810df370287a84780746c09638dd56386d5",
@@ -74,10 +74,16 @@
     "tests/phase_c_t46_crisis.hpp",
     "tests/phase_c_t47_scaling.hpp",
     "bench/phase_c_scaling.cpp",
-    "CMakeLists.txt"
+    "CMakeLists.txt",
+    "include/vic25/economic_policy.hpp",
+    "include/vic25/aggregate_economy.hpp",
+    "include/vic25/aggregate_campaign.hpp",
+    "include/vic25/aggregate_bridge.hpp",
+    "include/vic25/aggregate_cycle.hpp",
+    "tests/test_aggregate.hpp"
   ],
   "runtime_status": "PARTIAL_IMPLEMENTATION_WITH_SYNTHETIC_INTEGRATION_ACCEPTANCE",
-  "source_lock_revision": "d4-source-lock/1.6",
+  "source_lock_revision": "d4-source-lock/1.7",
   "source_lock_history": [
     {
       "date": "2026-11-05",
@@ -145,6 +151,23 @@
       "contract_identity": "unchanged",
       "old_git_blob": "d7f5a811c8c3b6e79b1936cdc1958628d7c9e092",
       "new_git_blob": "02d39b617f67e3cadd803b556fcc9f90cde807fc"
+    },
+    {
+      "date": "2026-12-12",
+      "change": "Register aggregate economy policy 2.0 and factory staffing for the default campaign. The detailed economy 1.0 contract, existing checkpoint header and numbered D4 and CE gates remain in place. Aggregate worlds use the optional VIC25_PHASEC_AGGREGATE_2 extension.",
+      "modified": [
+        "docs/phase-c/economy/README.md",
+        "docs/phase-c/economy/ECONOMIC_ADRS.md",
+        "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md"
+      ],
+      "authoritative_adrs": [
+        "docs/phase-c/economy/ECONOMIC_ADRS.md"
+      ],
+      "previous_git_blobs": {
+        "docs/phase-c/economy/README.md": "bfb90326d09bd217a678bd2a3333176479e6e907",
+        "docs/phase-c/economy/ECONOMIC_ADRS.md": "73e1562899ed2c76ea45ffa228fe33bc6892a488",
+        "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md": "57c4906d384d6e670c0c5bca52e4f2e634d6b141"
+      }
     }
   ]
 }
