@@ -134,7 +134,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 const Q volume=output_at(i,method,staff);
                 const Q orders=std::max<Q>(0,h.orders-h.made)/n.observations;
                 const Q additional=std::min(volume,orders);
-                if(additional*4<volume)continue;
+                if(!additional)continue;
                 if(!idle&&!stalled&&s.levels&&n.jobs(b,k,i)*2<job_capacity(i,s))continue;
                 const Q crew=(staff*additional+volume-1)/volume;
                 operating=crew_cost(s,i,method,crew)+cost(r,input_orders(i,method,crew));
@@ -150,6 +150,9 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
             if(gain<=0||((idle||stalled)&&capital<working))continue;
             if(stalled&&n.firms[s.owner].cash>=working)continue;
             const Q cost_basis=working+((idle||stalled)?0:work_required*40/(law.mechanized?2:1));
+            // Small markets can support a partial crew when the observed
+            // orders still repay the project within a year.
+            if(gain*365<cost_basis)continue;
             const Q score=gain*1'000'000/cost_basis;
             if(score<=best)continue;
             int owner=s.owner;
