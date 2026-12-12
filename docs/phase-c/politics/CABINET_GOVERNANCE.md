@@ -5,7 +5,8 @@
 ## 게임에서 확인하기
 
 - **A 산업·가계·재정**에서 **정치·내각**을 연다. 처음에는 내무·재무·외교·국방 네 부처가 있다. 노령연금은 내무부 소관이다. **미설치 부처와 설립 조건 보기**를 켜면 담당 부처, 연구와 현행법, 설립 가능 여부가 나온다.
-- 이 산업 시범판은 근대 행정·통계학·노동행정을 갖춘 후반 개시 예시다. 개시 종이 120장 중 24장을 조사 업무에 배정하고 기존 건설업체 인력이 정부 발주 연구와 공사를 함께 담당한다. 실제 연구비와 근로자·자재·시설이 부족하면 완료가 늦어진다. 검토가 끝난 성과는 다음 달부터 사용한다.
+- 기본 캠페인의 사회 화면에서는 [사회 정책](../../phase-i/README.md)에 따라 시민권·정교 관계·이주법 개정을 제안한다. 기존 입법 권한과 심의·발효 절차를 따른다. 수용도와 동화·개종을 직접 지시하지 않는다.
+- 기본 캠페인은 실제 관청과 교육 서비스로 공공 연구가 진행된다. 개시 종이 120장 중 24장을 조사에 배정하고 건설업체가 연구와 공사를 함께 맡는 사례는 구형 상세 경제의 기록이다. 검토가 끝난 성과는 다음 달부터 사용한다.
 - 충분한 연구를 마친 뒤 사회부를 독립시키거나 내무부로 통폐합한다. 명단은 실제 직책만 표시한다. 선택한 각료의 특성, 해당 직책의 누적 재임일, 담당 업무와 교체 후보의 정책·정통성 예상 변화를 비교할 수 있다.
 - **A 입법 시범판**에서 이틀 후 총선 결과를 확인한다. 관리내각은 자발적 개각이나 조직 개편을 할 수 없다. 과반 연정은 신임 확인 후 다음 날 정식 내각을 구성한다. 불신임으로 실각한 총리는 재신임으로 유임할 수 없다.
 - **A 교육 시범판**에서 공립학교법을 시행한다. 내무부가 겸관하는 기간에도 현지 시설과 직원이 있으면 학교 접근성이 개선된다. 실제 졸업 인원에는 정수 반올림과 월별 교육 기회가 적용된다.
@@ -52,7 +53,7 @@ step 1
 | 정당 | 이익집단의 여러 정당에 대한 지지와 공식 소속을 구분한다. 법적 일당제와 선거 이력에서 관찰한 일당우위·양당·다당 구도를 구분한다. |
 | 내각 | 9단계에서 인사 권한, 신임, 해산·정부 개편 금지, 중복 보직을 확인한다. 다음 날 0단계에서 정부·법률 변경을 반영한 뒤 다시 확인한다. 수반 또는 정부가 바뀌어 명령이 유효하지 않으면 취소한다. |
 
-공석은 주민 근거가 있는 실제 성인 후보로만 채운다. 시범판의 개시 후보는 최대 12명이다. 망명·비활성·주민 근거 소멸은 결원 사유다. 집계 인구 감소로 실제 자리가 모자랄 때만 인물 ID 순으로 부족분을 정리한다.
+공석은 주민 근거가 있는 실제 성인 후보로만 채운다. 기본 캠페인의 공무원 POP이 여러 문화와 종교로 나뉘어도 각 인물은 실제 주민 한 명에 연결한다. 단순한 POP 분할·합병을 사망이나 새 인물의 등용으로 처리하지 않는다. 시범판의 개시 후보는 최대 12명이다. 망명·비활성·주민 근거 소멸은 결원 사유다. 집계 인구 감소로 실제 자리가 모자랄 때만 인물 ID 순으로 부족분을 정리한다.
 
 ## 개인 특성과 공공 서비스
 
@@ -71,9 +72,22 @@ step 1
 
 ## 법률 효과 82개 대조표
 
-기존 26개 법률군·148개 선택지·71개 증보는 유지한다. 아래는 기존 카탈로그의 제도 효과 원본 행 기준이다. 모든 행을 부처에 배정해 같은 계산기로 조회한다. **34개 행**은 실제 처리 경로에 연결했다. **48개 행**은 독립된 처리 대상이나 해당 법률에 맞는 지급·계산 근거가 없어 조회까지만 지원한다. 같은 법률과 키가 두 번 나오는 경우 두 행을 합산한다. 오흐라나의 억제 효과 두 행은 서로 상쇄된다.
+기존 26개 법률군·148개 선택지·71개 증보를 유지한다. 아래는 카탈로그의 제도 효과 원본 행 기준이다. 같은 법률과 키가 두 번 나오는 경우 두 행을 합산한다. 오흐라나의 억제 효과 두 행은 서로 상쇄된다.
 
-| 부처 | 전체 | 실제 연결 | 미연결 |
+### 기본 사회 정책의 추가 연결 기준
+
+| 번호 | 관련 업무 | 지역별 인수 조건 |
+|---:|---|---|
+| 45행 | 종교학교 | 정교 관계법이 개종을 허용한 지역의 대상 인구에 `state_conversion_mult`를 현지 교육 서비스 도달률에 비례해 적용한다. |
+| 51행 | 공립학교 | 해당 문화의 본토 밖에서 동화가 허용된 인구에 `state_assimilation_mult`를 현지 교육 서비스 도달률에 비례해 적용한다. |
+
+두 효과는 [지역별 교육 공급](../../phase-i/I-E1_EDUCATION_SERVICES_ATTAINMENT.md)과 [월말 전이](../../phase-i/I-C1_CULTURE_LANGUAGE_RELIGION.md#월말-동화와-개종)를 거쳐 각각 한 번만 적용한다. 교육부를 분리하기 전에는 내무부 소관이다. 담당자가 없거나 관련 특성이 없어도 법률의 기본 효과와 실제 서비스는 유지한다. 별도의 부처별 예산이나 5단계 투자로 증폭하지 않는다. 49·53·62·76행은 후속 검토 대상으로 둔다.
+
+### 이전 연결 현황과 행별 적용 범위
+
+아래 개수는 사회 정책 변경 전 기록이다. 당시 실제 처리 경로 34개와 조회 전용 48개를 기준으로 삼는다. 45·51행의 추가 연결은 위 인수 조건을 충족한 뒤 검증 결과에 따라 집계한다.
+
+| 부처 | 전체 | 종전 연결 | 종전 미연결 |
 |---|---:|---:|---:|
 | 내무부 | 35 | 12 | 23 |
 | 경찰부 | 9 | 5 | 4 |
@@ -130,15 +144,15 @@ step 1
 | 42 | 경찰부 | `law_militarized_police` | `state_radicalism_increases_open_prejudice_mult` | 차별 수준별 생활고에 따른 급진화 |
 | 43 | 경찰부 | `law_militarized_police` | `interest_group_ig_armed_forces_pol_str_mult` | 이익집단별 정치력 |
 | 44 | 경찰부 | `law_militarized_police` | `state_mortality_turmoil_mult` | 미연결 |
-| 45 | 교육부 | `law_religious_schools` | `state_conversion_mult` | 미연결 |
+| 45 | 교육부 | `law_religious_schools` | `state_conversion_mult` | 기본 사회 정책의 지역별 개종 보정 대상 |
 | 46 | 교육부 | `law_religious_schools` | `state_education_access_add` | 편입 지역 집계 교육 접근성 |
 | 47 | 교육부 | `law_public_schools` | `state_education_access_add` | 편입 지역 집계 교육 접근성 |
 | 48 | 교육부 | `law_religious_schools` | `interest_group_ig_devout_pol_str_mult` | 이익집단별 정치력 |
-| 49 | 교육부 | `law_private_schools` | `state_education_access_wealth_add` | 미연결 |
+| 49 | 교육부 | `law_private_schools` | `state_education_access_wealth_add` | 미연결 · 후속 검토 |
 | 50 | 교육부 | `law_private_schools` | `interest_group_ig_intelligentsia_pol_str_mult` | 이익집단별 정치력 |
-| 51 | 교육부 | `law_public_schools` | `state_assimilation_mult` | 미연결 |
+| 51 | 교육부 | `law_public_schools` | `state_assimilation_mult` | 기본 사회 정책의 지역별 동화 보정 대상 |
 | 52 | 교육부 | `law_public_schools` | `country_education_fervor_add` | 미연결 |
-| 53 | 교육부 | `law_public_schools` | `state_literacy_growth_add` | 미연결 |
+| 53 | 교육부 | `law_public_schools` | `state_literacy_growth_add` | 미연결 · 후속 검토 |
 | 54 | 보건부 | `law_charitable_health_system` | `state_mortality_mult` | 편입 지역 사망 위험 |
 | 55 | 보건부 | `law_public_health_insurance` | `state_mortality_mult` | 편입 지역 사망 위험 |
 | 56 | 보건부 | `law_charitable_health_system` | `interest_group_ig_devout_pol_str_mult` | 이익집단별 정치력 |
@@ -147,7 +161,7 @@ step 1
 | 59 | 보건부 | `law_public_health_insurance` | `state_pollution_reduction_health_mult` | 미연결 |
 | 60 | 보건부 | `law_charitable_health_system` | `state_food_security_add` | 미연결 |
 | 61 | 보건부 | `law_private_health_insurance` | `interest_group_ig_petty_bourgeoisie_pol_str_mult` | 이익집단별 정치력 |
-| 62 | 보건부 | `law_private_health_insurance` | `state_mortality_wealth_mult` | 미연결 |
+| 62 | 보건부 | `law_private_health_insurance` | `state_mortality_wealth_mult` | 미연결 · 후속 검토 |
 | 63 | 보건부 | `law_private_health_insurance` | `state_upper_strata_standard_of_living_add` | 미연결 |
 | 64 | 보건부 | `law_public_health_insurance` | `state_standard_of_living_add` | 미연결 |
 | 65 | 사회부 | `law_chiefs_distribute_aid` | `interest_group_ig_landowners_pol_str_mult` | 이익집단별 정치력 |
@@ -161,7 +175,7 @@ step 1
 | 73 | 사회부 | `law_poor_laws` | `state_political_strength_from_welfare_mult` | 미연결 |
 | 74 | 사회부 | `law_wage_subsidies` | `building_minimum_wage_mult` | 법정 최저임금이 있는 신규 계약과 채용 심사 |
 | 75 | 사회부 | `law_old_age_pension` | `building_minimum_wage_mult` | 법정 최저임금이 있는 신규 계약과 채용 심사 |
-| 76 | 사회부 | `law_old_age_pension` | `state_working_adult_ratio_add` | 미연결 |
+| 76 | 사회부 | `law_old_age_pension` | `state_working_adult_ratio_add` | 미연결 · 후속 검토 |
 | 77 | 사회부 | `law_old_age_pension` | `state_dependent_political_participation_add` | 미연결 |
 | 78 | 사회부 | `law_old_age_pension` | `state_food_security_add` | 미연결 |
 | 79 | 노동부 | `law_worker_protections` | `building_minimum_wage_mult` | 법정 최저임금이 있는 신규 계약과 채용 심사 |

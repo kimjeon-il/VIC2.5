@@ -254,8 +254,8 @@ inline P2SocialRights IntegratedWorld::p2_social_rights(
     rights.military=terms->military;
     rights.wage_ppm=terms->wage_ppm;
     rights.homeland=culture.homelands.contains(view->region);
-    rights.assimilate=terms->assimilate&&!rights.homeland&&
-        !nation.primary_cultures.contains(view->culture);
+    rights.primary=nation.primary_cultures.contains(view->culture);
+    rights.assimilate=terms->assimilate&&!rights.homeland&&!rights.primary;
     const auto ppm=[](std::string_view source,std::string_view key) {
         return static_cast<int>(std::llround(p2_catalog_raw_modifier(source,key)*1'000'000.0));
     };
@@ -267,6 +267,7 @@ inline P2SocialRights IntegratedWorld::p2_social_rights(
     const auto& references=p2_religious_references(nation,church,p2_religions_);
     if(references.empty())return rights;
     const bool listed=references.contains(view->religion);
+    rights.state_faith=listed&&*church!="total_separation"&&*church!="state_atheism";
     const auto source=p2_catalog_canonical_choice(*church);
     // Wage modifiers are additive on the unadjusted offer. The caller
     // applies statutory floors and checks payroll funding exactly once.

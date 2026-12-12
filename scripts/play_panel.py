@@ -561,11 +561,11 @@ class PlayPanel:
              "출생부터 개종까지는 개시 후 누계입니다. 전입과 전출은 두 주 사이에서 일어난 이동입니다."),
             ("계층·직업", "계층 직업 인구 고용 실업 부양인구 소득 생활수준 문해율 숙련도",
              "소득은 당일 수령액 합계입니다. 생활수준과 문해율, 숙련도는 인구로 가중한 평균입니다."),
-            ("문화·종교", "지역 문화 종교 인구 본토 수용도 시민권상투표 공직자격 임금비율",
+            ("문화·종교", "지역 문화 종교 인구 수용도 단계 본토 주류문화 국교 시민권상투표 공직자격 임금비율 동화가능 개종가능",
              "시민권상 투표 자격은 현행 선거제와 별개입니다. 수용도 자료가 없는 집단은 —로 표시합니다."),
             ("교육·보건", "지역 계층 인구 문해율 숙련도 교육보급률 보건보급률 생활수준",
              "주별 교육·보건 서비스의 적용 범위와 각 계층의 학력 및 생활수준을 비교합니다."),
-            ("사회 불안", "지역 계층 문화 종교 인구 실업 생활수준 급진파 충성파",
+            ("사회 불안", "지역 계층 문화 종교 인구 실업 생활수준 소비충족 급진파 충성파",
              "급진파 비율이 높은 집단부터 표시합니다. 집단 크기와 실업 인원을 함께 확인하세요."),
             ("사회법", "분야 시행법 법안 진행상태 다음심의일 시행일",
              "법률은 전국에 적용됩니다. 내각 구성과 사회 여건이 심의에 영향을 주며 법안은 부결될 수 있습니다."),
@@ -579,7 +579,7 @@ class PlayPanel:
             tree = self.society_tables[caption] = ttk.Treeview(
                 page, columns=columns, show="headings", height=5 if caption == "사회법" else 11)
             for col in columns:
-                size = 143 if caption == "사회법" else 115 if col in ("직업", "문화", "종교", "시민권상투표") else 78
+                size = 143 if caption == "사회법" else 115 if col in ("직업", "문화", "종교", "시민권상투표", "단계") else 78
                 tree.heading(col, text=col)
                 tree.column(col, anchor="center", width=size, minwidth=size)
             vertical = ttk.Scrollbar(page, orient="vertical", command=tree.yview)
@@ -710,9 +710,14 @@ class PlayPanel:
                 f"{avg('standard', group):.1f}", percent("literacy", group), percent("skill", group))
         for (area, culture, faith), group in grouped("region", "culture", "religion"):
             known = [r for r in group if r["score"] >= 0]
+            score = avg("score", known) if known else -1
+            tiers = ("극심한 적대", "문화적 억압", "노골적 편견", "이등 시민", "완전 수용")
+            def right(key):
+                return eligibility(key, known) if known else "—"
             row("문화·종교", self._regions[area], culture, faith, total("people", group),
-                eligibility("homeland", group), f"{avg('score', known):.1f}" if known else "—",
-                eligibility("voting", group), eligibility("government", group), percent("wage_pct", group))
+                f"{score:.1f}" if known else "—", tiers[min(4, int(score)//20)] if known else "—",
+                right("homeland"), right("primary"), right("state_faith"), right("voting"), right("government"),
+                percent("wage_pct", known) if known else "—", right("assimilate"), right("convert"))
         for (area, layer), group in grouped("region", "stratum"):
             row("교육·보건", self._regions[area], layer, total("people", group), percent("literacy", group),
                 percent("skill", group), percent("education", group), percent("health", group),
@@ -722,6 +727,7 @@ class PlayPanel:
                 key=lambda item: avg("radical", item[1]), reverse=True):
             row("사회 불안", self._regions[area], layer, culture, faith,
                 total("people", group), total("unemployed", group), f"{avg('standard', group):.1f}",
+                f"{100*total('spent', group)/total('needs', group):.1f}%" if total("needs", group) else "—",
                 percent("radical", group), percent("loyal", group))
         phases = {"available": "발의 전", "submitted": "심의 중", "ready": "승인 대기",
                   "approved": "승인됨", "promulgated": "공포됨", "effective": "시행 중", "rejected": "부결"}

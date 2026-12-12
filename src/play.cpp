@@ -991,6 +991,10 @@ void write_society(std::ostringstream& out,const phasec::IntegratedWorld& c,cons
                <<R"(,"unemployed":)"<<b.unemployed_in_slice(p.id)<<R"(,"dependents":)"<<(i==ag::dependents?row.count:0)
                <<R"(,"income":)"<<p.income<<R"(,"standard":)"<<p.standard<<R"(,"literacy":)"<<int(ed.literacy)
                <<R"(,"skill":)"<<int(ed.occupational_skill)<<R"(,"score":)"<<rights.score
+               <<R"(,"primary":)"<<rights.primary<<R"(,"state_faith":)"<<rights.state_faith
+               <<R"(,"assimilate":)"<<rights.assimilate<<R"(,"convert":)"<<rights.convert
+               <<R"(,"spent":)"<<p.spent<<R"(,"needs":)"<<p.needs
+               <<R"(,"standard_change":)"<<(p.standard-p.previous_standard)
                <<R"(,"homeland":)"<<rights.homeland<<R"(,"voting":)"<<c.p2_citizenship_vote_allowed("A",p.id)
                <<R"(,"government":)"<<rights.government<<R"(,"wage_pct":)"<<rights.wage_ppm/10000
                <<R"(,"radical":)"<<radical/10000.0<<R"(,"loyal":)"<<loyal/10000.0

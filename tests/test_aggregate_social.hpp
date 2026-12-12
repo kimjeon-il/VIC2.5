@@ -1,0 +1,197 @@
+#pragma once
+#include "vic25/aggregate_cycle.hpp"
+
+// Exercise the same labour and month-end code as the campaign with small
+// populations. No UI, politics tick or long campaign is needed here.
+namespace society_test {
+namespace ag=vic25::aggregate;
+using Q=ag::Q;
+struct Fixture {
+    ag::Nation n;
+    vic25::phaseb::World b{24'000};
+    ag::Rules law;
+    Fixture(){
+        law.civil_wage=32;law.minimum_wage=15;
+        for(auto& r:n.states)for(int g=0;g<ag::goods;++g)r.market[g].price=ag::base[g];
+    }
+    vic25::phaseb::Id seed(int k,int site,Q count,bool coastal,bool trained=true){
+        auto& r=n.states[k];
+        vic25::phaseb::Demographic d{ag::regions[k],23'640,vic25::phaseb::Sex::female,
+            coastal?"coastal":"valley",coastal?"tide":"local","citizen","free",
+            b.default_health(),vic25::phaseb::Service::civilian};
+        vic25::phaseb::Education ed;
+        ed.literacy=trained?50:10;ed.occupational_skill=trained?30:5;
+        auto& p=r.pop[ag::destination(r,b,site,0,d)];
+        const auto home=b.household_profile({ag::regions[k],ag::names[site],"aggregate",1});
+        p.id=b.seed_population(b.demographic_profile(d),ag::economy_for(b,k,site,0,ed),home,count);
+        p.cash=count*50;p.week_income=count*11;
+        n.population_at_start+=count;
+        return p.id;
+    }
+    Q count(int k,int site,const char* culture,const char* religion)const{
+        Q sum=0;
+        for(const auto& p:n.states[k].pop)if(p.id&&p.site==site){
+            const auto d=ag::identity(b,p.id);
+            if(d.culture==culture&&d.religion==religion)sum+=b.slice(p.id).count;
+        }
+        return sum;
+    }
+    void verify()const{
+        ag::check(b.validate()&&b.population()==n.population_at_start,
+                  "social transition changed the population or orphaned employment");
+        Q carried=0;
+        for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id){
+            const auto d=ag::identity(b,p.id);
+            ag::check(d.citizenship=="citizen"&&d.legal_status=="free","implicit legal change");
+            ag::check(p.cash==50*b.slice(p.id).count&&p.week_income==11*b.slice(p.id).count,
+                      "household finances did not follow the moving residents");
+            carried+=p.week_income;
+        }
+        ag::check(carried==11*n.population_at_start,"lost weekly income during a POP transfer");
+        n.validate(b,50*n.population_at_start);
+    }
+};
+
+inline void vacancies(){
+    Fixture f;
+    auto& r=f.n.states[0];
+    const auto untrained=f.seed(0,ag::seekers,40,false,false);
+    const auto skilled=f.seed(0,ag::seekers,40,true);
+    f.seed(1,ag::dependents,5,false);
+    bool denied=false;
+    try{f.b.group_move(untrained,skilled,1);}catch(const std::exception&){denied=true;}
+    ag::check(denied&&f.b.slice(untrained).count==40&&f.b.slice(skilled).count==40,
+              "routine mobility changed culture or religion");
+    // Keep a chosen method between weekly reviews. Both communities
+    // compete for the same crew. Only the trained group can fill skilled posts.
+    f.n.days=1;
+    auto& mill=r.sites[ag::mill];
+    mill.levels=1;mill.advanced=true;mill.owner=ag::industrial;
+    f.n.firms[ag::industrial].active=true;
+    r.sites[ag::office].levels=1;
+    auto& rights=f.law.rights[{0,"coastal","tide"}];
+    rights.known=true;rights.government=false;
+    ag::labor(f.n,f.b,0,f.law);
+    const auto capacity=ag::job_capacity(ag::mill,mill);
+    ag::check(f.n.jobs(f.b,0,ag::mill)==capacity&&!f.n.jobs(f.b,0,ag::office),
+              "vacancy shared twice or government restriction ignored");
+    std::array<Q,3> hired{};
+    Q bill=0;
+    for(const auto& p:r.pop)if(p.id&&p.site==ag::mill){
+        const auto* job=f.b.job(p.id);
+        const auto d=ag::identity(f.b,p.id);
+        ag::check(job&&job->occupation==ag::occupation(ag::mill,p.role)&&
+                  job->wage_per_month==30*p.pay,"occupation or wage diverged from Phase B");
+        if(p.role)ag::check(d.culture=="coastal"&&d.religion=="tide",
+                            "unqualified candidate was promoted during hiring");
+        hired.at(p.role)+=job->count;
+        bill+=job->count*job->wage_per_month/30;
+    }
+    ag::check(hired[0]&&hired[1]&&hired[2]&&ag::payroll(r,f.b,ag::mill)==bill,
+              "automated crew lacks grades or payroll");
+    rights.government=true;
+    ag::labor(f.n,f.b,0,f.law);
+    ag::check(f.n.jobs(f.b,0,ag::office)>0&&f.n.jobs(f.b,0,ag::mill)==capacity,
+              "eligible applicants missed reopened public posts");
+    f.verify();
+    auto& payer=f.n.firms[ag::industrial];
+    payer.cash=bill;
+    const auto funded=f.n.money();
+    f.law.wage_tax=150'000;
+    payer.cash-=bill;
+    ag::wages(r,f.b,ag::mill,bill,f.law,f.n.flow);
+    Q paid=0;
+    for(const auto& p:r.pop)if(p.id&&p.site==ag::mill)paid+=p.income;
+    ag::check(f.n.flow.wages_tax>0&&paid+f.n.flow.wages_tax==bill&&
+              f.n.money()+f.n.flow.wages_tax==funded,"mixed payroll lost wages or taxed twice");
+}
+
+inline void identities(){
+    Fixture f;
+    f.law.participation=100;
+    for(int k=0;k<2;++k){
+        const auto id=f.seed(k,ag::office,12,true);
+        f.law.anchors[id]=10;
+        auto& rights=f.law.rights[{k,"coastal","tide"}];
+        rights.known=true;rights.assimilate=true;rights.convert=k==0;rights.homeland=k==1;
+        auto& r=f.n.states[k];
+        r.sites[ag::office].levels=1;
+        ag::labor(f.n,f.b,k,f.law);
+        auto& p=r.pop[ag::office];
+        p.assimilate_credit=p.convert_credit=999'000;
+        p.practice=5'000'000;
+    }
+    ag::population_close(f.n,f.b,f.law);
+    const auto& valley=f.n.states[0];
+    const auto& port=f.n.states[1];
+    ag::check(valley.assimilated==1&&valley.converted==1&&
+              f.count(0,ag::office,"valley","tide")==1&&
+              f.count(0,ag::office,"coastal","local")==1&&
+              f.count(0,ag::office,"coastal","tide")==10&&
+              !f.count(0,ag::office,"valley","local"),
+              "monthly transitions reused a resident or lost a protected identity");
+    ag::check(!port.assimilated&&!port.converted&&
+              f.count(1,ag::office,"coastal","tide")==12,
+              "homeland or conversion restrictions were ignored");
+    for(int k=0;k<2;++k){
+        ag::check(f.n.jobs(f.b,k,ag::office)==12,"identity change lost employment");
+        for(const auto& p:f.n.states[k].pop)if(p.id)
+            ag::check(ag::qualifications(f.b,p.id).occupational_skill==31,
+                      "on-the-job training was duplicated or lost");
+    }
+    f.verify();
+}
+
+inline void schooling(){
+    Fixture f;
+    f.law.participation=0;
+    const auto served=f.seed(0,ag::dependents,12,true);
+    const auto unserved=f.seed(1,ag::dependents,12,true);
+    f.law.education={500'000,500'000};
+    f.n.states[0].education=12;
+    ag::population_close(f.n,f.b,f.law);
+    ag::check(ag::qualifications(f.b,served).literacy==50,"fractional schooling rounded too early");
+    ag::population_close(f.n,f.b,f.law);
+    ag::check(ag::qualifications(f.b,served).literacy==51&&
+              ag::qualifications(f.b,unserved).literacy==50&&
+              ag::qualifications(f.b,served).occupational_skill==30,
+              "local education effect applied to an unserved region or occupation");
+    f.verify();
+}
+
+inline void migration(){
+    Fixture base;
+    base.law.participation=50;
+    base.law.migration[0]=true;
+    base.seed(0,ag::seekers,210,true);
+    base.seed(0,ag::dependents,210,true);
+    base.seed(1,ag::seekers,10,false);
+    base.seed(1,ag::dependents,10,false);
+    base.n.inland.capacity=40;
+    base.n.states[1].attraction=20;
+    auto& destination=base.law.rights[{1,"coastal","tide"}];
+    destination.known=true;destination.score=80;destination.homeland=true;
+    for(int mode=0;mode<3;++mode){
+        auto f=base;
+        if(mode==1)f.n.inland.cut=true;
+        if(mode==2)f.law.migration[0]=false;
+        ag::population_close(f.n,f.b,f.law);
+        const Q moved=mode==0?2:0;
+        ag::check(f.n.migrated==moved&&f.n.states[0].outgoing==moved&&
+                  f.n.states[1].incoming==moved&&f.n.population(f.b,0)==420-moved&&
+                  f.n.population(f.b,1)==20+moved,"migration crossed a closed route or lost people");
+        for(int site:{ag::seekers,ag::dependents})
+            ag::check(f.count(1,site,"coastal","tide")==moved/2&&
+                      f.count(0,site,"coastal","tide")==210-moved/2,
+                      "worker and dependants did not retain their identities");
+        f.verify();
+    }
+}
+} // namespace society_test
+
+static void check_aggregate_society(){
+    society_test::vacancies();
+    society_test::identities();
+    society_test::schooling();
+    society_test::migration();
+}

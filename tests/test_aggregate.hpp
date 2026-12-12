@@ -2,6 +2,7 @@
 #include "vic25/aggregate_campaign.hpp"
 #include <iostream>
 #include "test_aggregate_balance.hpp"
+#include "test_aggregate_social.hpp"
 static const aggregate::Nation& economy_of(const daily::World& w) {
     return w.engine().base().core().core().national_economy().value();
 }
@@ -51,6 +52,7 @@ static void check_aggregate(){
           ag::policy::private_allocation("traditionalism")==25,"law allocations");
     check(ag::price(20,20,10)==35&&ag::price(20,10,20)==5&&ag::price(20,0,0)==20&&
           ag::policy::throughput(100,0)==25&&ag::policy::throughput(95,40)==94,"price or shortage");
+    check_aggregate_society();
     auto world=aggregate::start();
     check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();

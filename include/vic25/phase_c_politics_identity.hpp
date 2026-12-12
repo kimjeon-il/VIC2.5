@@ -30,7 +30,7 @@ enum class P2AcceptanceLevel :std::uint8_t {
 // Derived at the point of use. Unknown evidence preserves the existing
 // labour market and cannot authorize identity changes.
 struct P2SocialRights {
-    bool known{},government{true},military{true},assimilate{},convert{},homeland{};
+    bool known{},government{true},military{true},assimilate{},convert{},homeland{},primary{},state_faith{};
     int score{-1},wage_ppm{1'000'000},assimilation_ppm{1'000'000},conversion_ppm{1'000'000};
 };
 struct P2AcceptanceView {

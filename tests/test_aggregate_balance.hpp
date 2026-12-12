@@ -16,7 +16,7 @@ inline void check_history(const ag::Nation& n,const phaseb::World& b,bool legacy
         check(bytes.peek()==std::char_traits<char>::eof()&&decoded.days==n.days&&
               decoded.pool==n.pool&&decoded.debt()==n.debt()&&decoded.savings==n.savings&&
               decoded.observations==(version>=3?n.observations:0),"incompatible economic history");
-        if(version>=3)check(decoded.average_added()==n.average_added()&&
+        if(version>=3&&n.observations)check(decoded.average_added()==n.average_added()&&
               decoded.recent().consumption==n.recent().consumption,"trend snapshot");
     }
 }

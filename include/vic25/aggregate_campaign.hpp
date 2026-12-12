@@ -99,7 +99,9 @@ inline daily::World start(const Opening& opening={}) {
                 auto& s=r.sites[i];
                 s.levels=i==subsistence?r.arable-r.used():levels[i];s.owner=default_owners[i];
                 if(opening.scarcity&&i==mine)s.levels=0;
-                count=std::max<Q>(1,job_capacity(i,s));
+                count=job_capacity(i,s);
+                if(!count&&opening.diverse)continue;
+                count=std::max<Q>(1,count);
             }else if(i==seekers)count=opening_workers[k]-workers;
             else if(i==owners)count=45;
             else count=workers*11/9;
@@ -107,7 +109,7 @@ inline daily::World start(const Opening& opening={}) {
             phaseb::Education ed;
             ed.literacy=i<mill?38:65;ed.occupational_skill=i==seekers?18:55;
             const auto home=b.household_profile({regions[k],names[i],"aggregate",1});
-            const auto profile=b.economic_profile({regions[k],professions[i],i>=owners?"inactive":"wage",
+            const auto profile=b.economic_profile({regions[k],opening.diverse?occupation(i,0):professions[i],i>=owners?"inactive":"wage",
                 i>=owners?"inactive":"employee",b.education_profile(ed)});
             auto& p=r.pop[i];
             p.site=i;
@@ -122,13 +124,7 @@ inline daily::World start(const Opening& opening={}) {
             auto& r=n.states[k];
             for(int i=0;i<groups;++i) {
                 auto& p=r.pop[i];
-                auto eco=b.economic(b.slice(p.id).key.economic);
-                if(eco.profession!=occupation(i,0)){
-                    eco.profession=occupation(i,0);
-                    p.id=b.transfer(p.id,b.slice(p.id).count,b.slice(p.id).key.demographic,
-                        b.economic_profile(eco),b.slice(p.id).key.household,phaseb::EventKind::occupation,0,
-                        "opening occupation");
-                }
+                if(!p.id)continue;
                 if(i==owners)p.previous_standard=p.standard;
                 if(i!=farm&&i!=seekers&&i!=dependents&&i!=textile&&i!=owners&&i!=fishery)continue;
                 auto d=identity(b,p.id);
