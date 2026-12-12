@@ -104,7 +104,6 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
     const Q capital=n.pool+investable(n);
     if(capital<1'200)return;
     Q best=0,seed=0;
-    bool recapitalize=false;
     Project selected;
     for(int k=0;k<2;++k) {
         const auto& r=n.states[k];
@@ -112,13 +111,8 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
         for(int i=0;i<=trade;++i){
             const auto& s=r.sites[i];
             const bool idle=s.idle_days>0;
-            // A solvent group can have a plant starved of operating
-            // cash. Fund a restart in place instead of building a duplicate.
-            const bool stalled=i<construction&&!idle&&s.levels&&n.firms[s.owner].active&&
-                n.observations==policy::review_days&&n.days%policy::review_days==0&&
-                !n.jobs(b,k,i)&&!n.activity(k,i).made;
             if(i==construction||(i==trade&&(!k||(!idle&&s.levels)))||
-               (!idle&&!stalled&&!r.remaining(i))||s.owner==state||(idle&&s.idle_days<14)||
+               (!idle&&!r.remaining(i))||s.owner==state||(idle&&s.idle_days<14)||
                (n.public_work.region==k&&n.public_work.site==i)||
                (i<=plantation&&n.public_work.region==k&&n.public_work.site>=0&&
                 n.public_work.site<=plantation&&r.remaining(i)<2))continue;
@@ -130,14 +124,14 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
             else {
                 const auto h=n.activity(k,i);
                 const auto& q=r.market[recipes[i].product];
-                if(!idle&&!stalled&&s.levels&&(h.revenue<h.expense||ratio(h.sold,h.made)<85))continue;
+                if(!idle&&s.levels&&(h.revenue<h.expense||ratio(h.sold,h.made)<85))continue;
                 const Q volume=output_at(i,method,staff);
                 const Q orders=std::max<Q>(0,h.orders-h.made)/n.observations;
                 const Q additional=std::min(volume,orders);
-                if(!additional)continue;
-                if(!idle&&!stalled&&s.levels&&n.jobs(b,k,i)*2<job_capacity(i,s))continue;
+                if(additional*4<volume)continue;
+                if(!idle&&s.levels&&n.jobs(b,k,i)*2<job_capacity(i,s))continue;
                 const Q crew=(staff*additional+volume-1)/volume;
-                operating=crew_cost(s,i,method,crew)+cost(r,input_orders(i,method,crew));
+                operating=crew*s.wage+cost(r,input_orders(i,method,crew));
                 const Q expected=h.sold?(q.price+h.revenue/h.sold)/2:q.price;
                 // Orders are local and the quote already includes transport.
                 // Applying inland access again would block a local restart.
@@ -147,12 +141,8 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
             // Compare incremental earnings per funded unit. Reopening needs
             // working capital but does not buy another building level.
             const Q working=std::max(policy::capital_seed,operating*policy::working_days);
-            if(gain<=0||((idle||stalled)&&capital<working))continue;
-            if(stalled&&n.firms[s.owner].cash>=working)continue;
-            const Q cost_basis=working+((idle||stalled)?0:work_required*40/(law.mechanized?2:1));
-            // Small markets can support a partial crew when the observed
-            // orders still repay the project within a year.
-            if(gain*365<cost_basis)continue;
+            if(gain<=0||(idle&&capital<working))continue;
+            const Q cost_basis=working+(idle?0:work_required*40/(law.mechanized?2:1));
             const Q score=gain*1'000'000/cost_basis;
             if(score<=best)continue;
             int owner=s.owner;
@@ -169,8 +159,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 }
             }else if(!s.levels&&!n.firms[entrant].active&&capital>=12'000)owner=entrant;
             if(!idle&&!n.firms[owner].active&&capital<12'000)continue;
-            best=score;selected={k,i,owner,0};seed=(idle||stalled)?working:0;
-            recapitalize=stalled;
+            best=score;selected={k,i,owner,0};seed=idle?working:0;
         }
     }
     if(selected.site<0)return;
@@ -180,7 +169,6 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
     subscribe(n,std::max<Q>(0,seed-n.pool));
     if(f.active){n.pool-=seed;issue(f,seed);}
     else found(n,f,seed);
-    if(recapitalize)return;
     s.owner=selected.firm;s.idle_days=s.loss_days=s.margin=0;s.efficiency=100;
     ++n.acquisitions;
 }
@@ -373,28 +361,10 @@ inline Funding production_funding(Nation& n,const phaseb::World& b){
     for(int i=0;i<companies;++i){
         auto& f=n.firms[i];
         if(!f.active||need[i]<=f.cash||f.limit<=f.debt)continue;
-        const Q loan=std::min({need[i]-f.cash,n.liquidity,f.limit-f.debt});
+        const Q loan=std::min({2*need[i]-f.cash,n.liquidity,f.limit-f.debt});
         n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
     }
     return need;
-}
-// A paid crew also needs the inputs for its run. With limited cash,
-// reserve their posted cost before committing another wage.
-inline Q fund_production(Region& r,phaseb::World& b,int i,Q budget){
-    Q paid=0,crew=0;
-    for(auto& p:r.pop)if(p.id&&p.site==i){
-        const Q employed=b.employed(p.id);
-        Q low=0,high=employed;
-        while(low<high){
-            const Q mid=(low+high+1)/2;
-            const Q inputs=cost(r,input_orders(i,r.sites[i].advanced,crew+mid));
-            if(paid+mid*p.pay+inputs<=budget)low=mid;
-            else high=mid-1;
-        }
-        if(low<employed)b.release(p.id,employed-low);
-        crew+=low;paid+=low*p.pay;
-    }
-    return paid;
 }
 inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law,Funding& need){
     auto& r=n.states[k];
@@ -406,7 +376,7 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         auto& remaining=need[s.owner];
         const Q budget=remaining>f.cash?phaseb::mul_checked(f.cash,required)/remaining:required;
         remaining-=required;
-        const auto payroll=budget>=required?aggregate::payroll(r,b,i):fund_production(r,b,i,budget);
+        const auto payroll=fund_staff(r,b,i,budget);
         const auto funded=n.jobs(b,k,i);
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
         wages(r,b,i,payroll,law,n.flow);
@@ -415,11 +385,10 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         auto& inputs=book.inputs[i];
         inputs=input_orders(i,s.advanced,funded);
         const Q target=cost(r,inputs);
-        check(target+payroll<=budget,"unfunded production inputs");
         order(r,inputs,budget-payroll);
         const Q escrow=cost(r,inputs);
         f.cash-=escrow;
-        check(escrow==target,"production order was not fully reserved");
+        if(escrow<target)s.efficiency=policy::throughput(s.efficiency,ratio(escrow,target));
     }
     auto& peasants=r.sites[subsistence];
     peasants.produced=n.jobs(b,k,subsistence)*2;
