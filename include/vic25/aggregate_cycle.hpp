@@ -11,7 +11,7 @@ struct Book {
     std::vector<Q> next_cost,received;
     std::array<Basket,construction> inputs{};
     std::array<Q,construction> reserve{};
-    Basket civil{},works{},upkeep{};
+    Basket civil{},civil_requested{},works{},upkeep{};
     Q public_ratio{},builders{},staff{},military{},private_budget{},public_budget{};
 };
 inline Q cost(const Region& r,const Basket& order){
@@ -492,7 +492,8 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     book.civil[steel]=book.military*(law.war?2:1)/4;
     book.civil[clothes]=clinics+book.military/2;
     book.civil[food]=clinics*2;
-    const Q requested=cost(r,book.civil);
+    book.civil_requested=book.civil;
+    const Q requested=cost(r,book.civil_requested);
     order(r,book.civil,treasury);
     const Q escrow=cost(r,book.civil);treasury-=escrow;
     book.public_ratio=ratio(escrow,requested);
@@ -691,7 +692,8 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
 }
 struct Allocation {
     Basket buyers{},sellers{};
-    Q delivered(const Region& r,const Basket& demand,Q& tax_base,const Rules* law=nullptr,Q* real=nullptr) {
+    Q delivered(const Region& r,const Basket& demand,Q& tax_base,const Rules* law=nullptr,
+                Q* real=nullptr,Basket* delivered_units=nullptr) {
         Q amount=0;
         for(int g=0;g<goods;++g)if(demand[g]){
             const auto& q=r.market[g];
@@ -699,6 +701,7 @@ struct Allocation {
             buyers[g]+=demand[g];
             const Q units=buyers[g]*q.taken/q.buy-before;
             amount+=units*q.price;
+            if(delivered_units)(*delivered_units)[g]+=units;
             if(real)*real+=units*base[g];
             if(law&&law->taxable[g])tax_base+=units*q.price;
         }
@@ -751,14 +754,24 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     income(r,b,subsistence,farm_site.revenue);
     n.value_added+=farm_site.revenue;
     today.output+=farm_site.produced*base[grain];
-    const auto procurement=allocation.delivered(r,book.civil,ignored);
+    Basket civil_delivered{};
+    const auto procurement=allocation.delivered(r,book.civil,ignored,nullptr,nullptr,&civil_delivered);
     const Q maintenance=allocation.delivered(r,book.upkeep,ignored);
     n.flow.procurement+=procurement+maintenance;
     treasury+=cost(r,book.civil)-procurement+cost(r,book.upkeep)-maintenance;
     const auto operation=pct(book.public_ratio,ratio(procurement,cost(r,book.civil)));
     r.civil=pct(n.jobs(b,k,office),operation);
-    r.education=pct(n.jobs(b,k,school)*80,operation);
-    r.health=pct(n.jobs(b,k,hospital)*240,operation);
+    // Use actual deliveries of each service's own materials. Keep the
+    // single funded order and refund so these goods are never bought twice.
+    const auto service_delivery=[&](int first,int second){
+        const auto value=[&](const Basket& supplies){
+            return supplies[first]*r.market[first].price+supplies[second]*r.market[second].price;
+        };
+        const Q requested=value(book.civil_requested);
+        return requested?ratio(value(civil_delivered),requested):Q{0};
+    };
+    r.education=pct(n.jobs(b,k,school)*80,service_delivery(wood,tools));
+    r.health=pct(n.jobs(b,k,hospital)*240,service_delivery(food,clothes));
     r.relief=std::min(n.jobs(b,k,office)*40,r.civil*40*(1'000'000+law.welfare_effect[k])/1'000'000);
     const Q next_collection=pct(ratio(r.civil*160*(1'000'000+law.office_bonus)/1'000'000,n.population(b,k)),100-law.waste/10000);
     if(n.study<7)n.innovation+=r.civil*2+r.education/50;
