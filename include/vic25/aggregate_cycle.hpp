@@ -499,13 +499,6 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     if(law.welfare==2){
         const auto amount=pay(std::min(n.jobless(b,k),r.relief)*6,out.welfare);
         income(r,b,seekers,amount);
-    } else if(law.welfare==3){
-        Q cap=r.relief;
-        for(auto& p:r.pop)if(p.id&&p.site<=subsistence){
-            const auto count=std::min(cap,b.employed(p.id));
-            const Q amount=pay(std::max<Q>(0,count*25-p.income),out.welfare);
-            p.cash+=amount;p.income+=amount;cap-=count;
-        }
     }
     const auto current=n.jobs(b,k,construction);
     const Q desired=current*44;
@@ -536,6 +529,19 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     n.pool-=book.private_budget;treasury-=book.public_budget;
     if(book.builders<current)release_workers(r,b,construction,current-book.builders);
     wages(r,b,construction,book.builders*30,law,out);
+    // Settle support after the day's funded shifts, using only the covered
+    // share of the aggregate group's net earnings.
+    if(law.welfare==3){
+        Q cap=r.relief;
+        for(auto& p:r.pop)if(p.id&&p.site<=subsistence){
+            const auto employed=b.employed(p.id);
+            const Q covered=std::min(cap,employed);
+            if(!covered)continue;
+            const Q covered_income=(p.income/employed)*covered+(p.income%employed)*covered/employed;
+            const Q amount=pay(std::max<Q>(0,covered*25-covered_income),out.welfare);
+            p.cash+=amount;p.income+=amount;cap-=covered;
+        }
+    }
 }
 // Pay a common rate after both regions have funded payroll and procurement.
 // Neither a new loan nor the order of the states can increase a pension.
