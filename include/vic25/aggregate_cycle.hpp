@@ -497,10 +497,6 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     order(r,book.civil,treasury);
     const Q escrow=cost(r,book.civil);treasury-=escrow;
     book.public_ratio=ratio(escrow,requested);
-    if(law.welfare==2){
-        const auto amount=pay(std::min(n.jobless(b,k),r.relief)*6,out.welfare);
-        income(r,b,seekers,amount);
-    }
     const auto current=n.jobs(b,k,construction);
     const Q desired=current*44;
     const Q private_pct=n.investment.site<0?0:n.public_work.site<0?100:law.private_share;
@@ -530,9 +526,24 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     n.pool-=book.private_budget;treasury-=book.public_budget;
     if(book.builders<current)release_workers(r,b,construction,current-book.builders);
     wages(r,b,construction,book.builders*30,law,out);
-    // Settle support after the day's funded shifts, using only the covered
-    // share of the aggregate group's net earnings.
-    if(law.welfare==3){
+    // Resolve eligibility after funded shifts; a worker may still occupy
+    // a production row even though Phase B released their job today.
+    if(law.welfare==2){
+        const Q jobless=n.jobless(b,k);
+        const Q amount=pay(std::min(jobless,r.relief)*6,out.welfare);
+        if(amount){
+            Q covered=0,paid=0;
+            for(auto& p:r.pop)if(p.id&&p.site<=seekers){
+                const Q eligible=b.unemployed_in_slice(p.id);
+                if(!eligible)continue;
+                covered+=eligible;
+                const Q target=phaseb::mul_checked(amount,covered)/jobless;
+                p.cash+=target-paid;p.income+=target-paid;paid=target;
+            }
+            check(paid==amount,"unallocated poor relief");
+        }
+    } else if(law.welfare==3){
+        // Use only the covered share of the group's settled net earnings.
         Q cap=r.relief;
         for(auto& p:r.pop)if(p.id&&p.site<=subsistence){
             const auto employed=b.employed(p.id);
