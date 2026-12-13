@@ -106,6 +106,45 @@ static void check_school_enactment(){
           "restored public school did not resume staffed service with the existing building");
 }
 // Exercise the default campaign and treasury, not only the services helper.
+static void check_independent_public_payroll(){
+    namespace ag=vic25::aggregate;
+    const auto run=[](int policy){
+        auto world=ag::start();
+        const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+        const auto total=core().cash("A")+core().cash("SECTOR");
+        const auto record=[&](){
+            const auto& n=economy_of(world);
+            ag::Q civil=0,army=0;
+            for(const auto& region:n.states){
+                for(int site=ag::office;site<ag::barracks;++site)
+                    civil+=ag::payroll(region,core().people(),site);
+                army+=ag::payroll(region,core().people(),ag::barracks);
+            }
+            check(civil>0&&army>0&&n.flow.civil==civil&&n.flow.army==army&&
+                  core().cash("A")+core().cash("SECTOR")==total,
+                  "public wage policy fixture did not settle both payrolls");
+            return std::array<ag::Q,2>{civil,army};
+        };
+        phasegh::World::Plan plan;
+        if(policy)plan[9].push_back([policy](phasegh::Stage& stage){
+            auto& state=stage.phase_c();
+            if(policy==1)
+                state.set_executive_government_wage_level("A","HEAD",phasec::GovernmentWageLevel::low);
+            else state.economic_order("HEAD","military-wage",4);
+        });
+        world.advance_day(plan);
+        const auto before=record();
+        world.advance_day();
+        return std::array{before,record()};
+    };
+    const auto base=run(0),civil=run(1),military=run(2);
+    check(civil[0]==base[0]&&military[0]==base[0],
+          "wage command changed a payroll already settled that day");
+    check(civil[1][0]<base[1][0]&&civil[1][1]==base[1][1]&&
+          military[1][1]>base[1][1]&&military[1][0]==base[1][0],
+          "public payroll policies did not affect their own workforce independently");
+}
+
 static void check_wage_support_enactment(){
     namespace ag=vic25::aggregate;
     ag::Opening opening;
@@ -235,6 +274,7 @@ static void check_aggregate(){
     check_school_enactment();
     check_health_enactment();
     check_wage_support_enactment();
+    check_independent_public_payroll();
     check_school_identity_effects();
     auto world=aggregate::start();
     check_factory_staffing(world);
