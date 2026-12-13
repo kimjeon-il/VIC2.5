@@ -39,6 +39,7 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
                 rules.rights.emplace(key,c.p2_social_rights("A",id,aggregate::regions[k]));
         }
     }
+    rules.school_open=law("education_system")!="no_schools";
     rules.minimum_wage=law("labor_rights")=="worker_protections"?29:15;
     rules.trade_rate=law("trade_policy")=="free_trade"?0:n.duty;
     rules.closed=law("trade_policy")=="isolationism"||law("trade_policy")=="sakoku";
