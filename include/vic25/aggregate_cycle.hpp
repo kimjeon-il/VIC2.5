@@ -1,12 +1,8 @@
 #pragma once
 #include "vic25/aggregate_trade.hpp"
-#ifndef VIC25_INPUT_PROFILE
-#define VIC25_INPUT_PROFILE 3,1,180,120
-#endif
 #include "vic25/aggregate_social.hpp"
 namespace vic25::aggregate {
 
-inline std::array<int,4> diagnostic_profile{VIC25_INPUT_PROFILE};
 // A day is cleared against yesterday's posted prices. Only funded orders
 // enter the book. Short delivery affects the next production run. Nothing
 // in this scratch book is an inventory, receivable or persistent contract.
@@ -43,8 +39,8 @@ inline Basket input_orders(int i,bool advanced,Q workers) {
     // Routine replacement of worn tools and machine parts is a production
     // input. The tool shop does not order its own product.
     if(i<construction&&i!=workshop&&i!=mine)
-        inputs[tools]+=units(advanced?diagnostic_profile[0]:diagnostic_profile[0]/2);
-    if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(diagnostic_profile[1]);
+        inputs[tools]+=units(advanced?3:1);
+    if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(1);
     return inputs;
 }
 inline Q output_at(int i,bool advanced,Q workers) {
@@ -286,7 +282,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             if(n.days%7!=0&&!(employed==0&&stalled(n,b,k,i)))wanted=std::min(wanted,employed);
             else{
                 const auto h=n.activity(k,i);
-                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<diagnostic_profile[3]-60;
+                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<55;
                 if(surplus||(h.revenue<h.expense&&h.made>h.sold&&s.loss_days>=14)){
                     const Q sold=ratio(h.sold,h.made);
                     wanted=std::min(wanted,std::max<Q>(2,employed-std::min(step,pct(employed,100-sold))));
@@ -643,7 +639,7 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             else items[clothes]+=clothing;
             split(units_for(wood,count,8),wood,oil);
             if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
-            items[tools]+=units_for(tools,discretionary,diagnostic_profile[2]);
+            items[tools]+=units_for(tools,discretionary,180);
             return items;
         };
         auto preview=fractions;
