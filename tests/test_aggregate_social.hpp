@@ -151,7 +151,9 @@ inline void cross_region_pay(){
     std::array<ag::Book,2> books{};
     ag::reserve_shifts(f.n,f.b,books);
     for(int k=0;k<2;++k)ag::produce(f.n,f.b,books[k],k,f.law,true);
-    ag::check(f.n.jobs(f.b,0,ag::farm)>0&&f.n.jobs(f.b,1,ag::farm)>0&&cash==f.n.money(),
+    ag::check(f.n.jobs(f.b,0,ag::farm)>0&&f.n.jobs(f.b,1,ag::farm)>0&&
+              cash==f.n.money()+ag::cost(f.n.states[0],books[0].inputs[ag::farm])+
+                                 ag::cost(f.n.states[1],books[1].inputs[ag::farm]),
               "one plant consumed the entire firm's payroll");
 }
 
