@@ -570,6 +570,11 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     auto& r=n.states[k];
     support_dependents(r,b,book,n.population(b,k));
     book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
+    // Round the region's demand once per category. Changing the number
+    // of cultures must not create a full staple order per tiny group.
+    Basket fractions{};
+    // 37 is coprime to every basket divisor. Rotate indivisible units.
+    fractions.fill(n.days*37);
     for(std::size_t j=0;j<r.pop.size();++j){
         auto& p=r.pop[j];if(!p.id)continue;
         const int i=p.site;auto& needs=book.needs[j];
@@ -580,13 +585,18 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const auto land=std::min(p.cash,pct(count*law.land_tax/1000,r.collection));
             p.cash-=land;n.flow.land+=land;
         }
-        const auto basket=[&](Q standard){
+        const auto basket=[&](Q standard,Basket& remainder){
+            const auto units_for=[&](Good key,Q numerator,Q divisor){
+                const Q total=numerator+remainder[key]%divisor;
+                remainder[key]=total%divisor;
+                return total/divisor;
+            };
             Basket items{};
             const auto split=[&](Q units,Good a,Good b){
                 const Q first=preferred_units(units,r.market[a],r.market[b]);
                 items[a]+=first;items[b]+=units-first;
             };
-            const Q staple=(count*(42+standard)+99)/100;
+            const Q staple=units_for(grain,count*(42+standard),100);
             const auto& g=r.market[grain];
             const auto& f=r.market[fish];
             const auto& basic=g.price*policy::demand_weight(f.fill)<f.price*policy::demand_weight(g.fill)?g:f;
@@ -594,31 +604,47 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const Q variety=preferred_units(staple-staple*2/3,r.market[extra],basic);
             items[extra]+=variety;
             split(staple-variety,grain,fish);
-            const auto discretionary=count*(standard+std::max<Q>(0,standard-15)*5);
-            items[food]+=discretionary/130;
-            items[meat]+=discretionary/170;
-            const Q clothing=(discretionary+count*5)/145;
+            const auto discretionary=count*(standard+std::max<Q>(0,standard-12)*5);
+            items[food]+=units_for(food,discretionary,130);
+            items[meat]+=units_for(meat,discretionary,170);
+            const Q clothing=units_for(clothes,discretionary+count*5,145);
             if(standard<12)split(clothing,fiber,clothes);
             else items[clothes]+=clothing;
-            split(count/8,wood,oil);
-            if(standard>=8)items[power]+=count*std::min<Q>(16,standard)/170;
-            items[tools]+=discretionary/300;
+            split(units_for(wood,count,8),wood,oil);
+            if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
+            items[tools]+=units_for(tools,discretionary,300);
             return items;
         };
-        needs=basket(p.standard);
+        auto preview=fractions;
+        needs=basket(p.standard,fractions);
         const auto taxed_cost=[&](const Basket& items){
             Q taxable=0;
             for(int g=0;g<goods;++g)if(law.taxable[g])taxable+=items[g]*r.market[g].price;
             return cost(r,items)+collect(taxable,law.goods_tax,r.collection);
         };
-        book.next_cost[j]=taxed_cost(basket(p.standard+1));
+        book.next_cost[j]=taxed_cost(basket(p.standard+1,preview));
         p.needs=taxed_cost(needs);
         // Draw on liquid accumulated savings to smooth an income shock.
         // No deposit can be both spent by a POP and lent out today.
         const Q draw=std::min({n.savings,n.liquidity,std::max<Q>(0,p.needs-p.cash)});
         n.savings-=draw;n.liquidity-=draw;p.cash+=draw;
         const auto available=std::min(p.cash,p.needs);
-        if(available<p.needs)for(auto& item:needs)item=item*available/p.needs;
+        if(available<p.needs){
+            // Buy affordable essentials first, including consumption tax.
+            const auto wanted=needs;
+            needs={};
+            const auto staple=r.market[grain].price<=r.market[fish].price?grain:fish;
+            for(auto good:{staple,staple==grain?fish:grain,food,wood,oil,fiber,clothes,meat,power,tools}){
+                if(!wanted[good])continue;
+                Q low=0,high=wanted[good];
+                while(low<high){
+                    needs[good]=(low+high+1)/2;
+                    if(taxed_cost(needs)<=available)low=needs[good];
+                    else high=needs[good]-1;
+                }
+                needs[good]=low;
+            }
+        }
         order(r,needs,p.cash);
     }
 }
