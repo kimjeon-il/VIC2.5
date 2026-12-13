@@ -378,6 +378,45 @@ inline void public_service_inputs_are_local_to_each_service(){
               "school and hospital capacity responded to the other service's supplies");
 }
 
+inline void poor_relief_reaches_actual_jobless(){
+    const auto run=[](bool enabled,bool have_seekers,bool canceled_shift){
+        Fixture f;
+        auto& r=f.n.states[0];
+        const int site=canceled_shift?ag::construction:ag::farm;
+        const auto workers=f.seed(0,site,10,false);
+        const auto owners=f.seed(0,ag::owners,5,false);
+        const auto seekers=have_seekers?f.seed(0,ag::seekers,8,false):0;
+        f.b.hire(workers,canceled_shift?10:8,std::string(ag::regions[0])+":"+ag::names[site],
+                 ag::occupation(site,0),30*32,{});
+        f.law.welfare=enabled?2:0;
+        r.relief=20;
+        Q treasury=10'000;
+        ag::Book book;
+        ag::services(f.n,f.b,book,0,f.law,treasury);
+        const auto expected_jobless=(canceled_shift?10:2)+(have_seekers?8:0);
+        ag::check(f.n.jobless(f.b,0)==expected_jobless,
+                  "poor relief fixture did not create the expected jobless households");
+        const auto receipt=[&](vic25::phaseb::Id id){
+            if(id)for(const auto& cell:r.pop)if(cell.id==id){
+                ag::check(cell.cash==50*f.b.slice(id).count+cell.income,
+                          "poor relief missed household cash");
+                return cell.income;
+            }
+            return Q{0};
+        };
+        ag::check(treasury+f.n.flow.welfare==10'000,"poor relief ledger did not balance");
+        return std::array<Q,4>{receipt(workers),receipt(seekers),receipt(owners),f.n.flow.welfare};
+    };
+    ag::check(run(false,true,false)==std::array<Q,4>{0,0,0,0},
+              "poor relief paid while the law was not active");
+    const auto mixed=run(true,true,false);
+    const auto fallback=run(true,false,false);
+    const auto released=run(true,false,true);
+    ag::check(mixed==std::array<Q,4>{12,48,0,60}&&
+              fallback==std::array<Q,4>{12,0,0,12}&&released==std::array<Q,4>{60,0,0,60},
+              "poor relief ignored actual joblessness or paid property owners");
+}
+
 inline void wage_support_after_payroll(){
     const auto support=[](int site,Q workers,Q paid,Q covered,bool enabled){
         Fixture f;
@@ -430,5 +469,6 @@ static void check_aggregate_society(){
     society_test::migration();
     society_test::monthly_receiving_limit();
     society_test::wage_support_after_payroll();
+    society_test::poor_relief_reaches_actual_jobless();
     society_test::public_service_inputs_are_local_to_each_service();
 }
