@@ -1066,8 +1066,11 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
     auto& src=n.states[from];auto& dst=n.states[1-from];
     if(!law.migration[from]||n.inland.cut||dst.attraction<=src.attraction)return;
     const Q population=n.population(b,from);
+    // Destination unemployment reduces the route's monthly allowance before
+    // either jobseekers or their dependants draw on that shared allowance.
+    const Q receiving_room=std::max<Q>(0,n.inland.capacity/20-n.jobless(b,1-from)/20);
     Q remaining=std::min({population-1,std::max<Q>(1,population/200),(dst.attraction-src.attraction)/2,
-                          n.inland.capacity/20});
+                          receiving_room});
     Q job_slots=dst.vacant;
     for(int pass=0;pass<3&&remaining>0;++pass)for(std::size_t j=0;j<src.pop.size()&&remaining>0;++j){
         auto p=src.pop[j];
