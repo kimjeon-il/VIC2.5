@@ -231,6 +231,16 @@ static void check_tariff_authority_matches_effective_trade_law(){
     const auto allows=[](std::string choice){
         auto world=ag::start();
         const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+        if(choice=="sakoku"){
+            // The catalog excludes open migration under sakoku. Start from
+            // compatible law before checking the actually effective trade policy.
+            promulgate_service_law(world,"migration","closed_borders");
+            world.advance_day();
+            check(core().p2_selected_law("A","migration")=="closed_borders",
+                  "trade law fixture failed to close migration before sakoku");
+            promulgate_service_law(world,"trade_policy","isolationism");
+            world.advance_day();
+        }
         if(choice!="protectionism"){
             promulgate_service_law(world,"trade_policy",choice);
             world.advance_day();
