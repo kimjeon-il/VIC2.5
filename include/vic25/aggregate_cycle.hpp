@@ -39,8 +39,8 @@ inline Basket input_orders(int i,bool advanced,Q workers) {
     // Routine replacement of worn tools and machine parts is a production
     // input. The tool shop does not order its own product.
     if(i<construction&&i!=workshop&&i!=mine)
-        inputs[tools]+=units(advanced?2:1);
-    if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(1);
+        inputs[tools]+=units(advanced?policy::replacement_tools:policy::replacement_tools/2);
+    if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(policy::machine_parts);
     return inputs;
 }
 inline Q output_at(int i,bool advanced,Q workers) {
@@ -167,7 +167,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b,InvestmentR
             if(gain<=0||(idle&&capital<working)||(rescue&&n.firms[s.owner].cash>=working))continue;
             const Q cost_basis=working+(idle?0:work_required*40/(law.mechanized?2:1));
             reason("margin");
-            if(!idle&&gain*730<cost_basis)continue;
+            if(!idle&&gain*policy::investment_horizon<cost_basis)continue;
             const Q score=gain*1'000'000/cost_basis;
             reason("rank");
             if(score<=best)continue;
@@ -282,7 +282,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             if(n.days%7!=0&&!(employed==0&&stalled(n,b,k,i)))wanted=std::min(wanted,employed);
             else{
                 const auto h=n.activity(k,i);
-                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<45;
+                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<policy::surplus_sales_pct;
                 if(surplus||(h.revenue<h.expense&&h.made>h.sold&&s.loss_days>=14)){
                     const Q sold=ratio(h.sold,h.made);
                     wanted=std::min(wanted,std::max<Q>(2,employed-std::min(step,pct(employed,100-sold))));
@@ -318,7 +318,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
     // A displaced worker needs time to match with a new employer.
     // Keep one regional applicant pool per review, shared across industries.
     const Q searching=r.persons(b,seekers);
-    Q applicants=n.observations>=7?(searching+5-1)/5:searching;
+    Q applicants=n.observations>=7?(searching+policy::matching_rounds-1)/policy::matching_rounds:searching;
     // Test a candidate before moving them into a skilled occupation.
     for(int grade=2;grade>=0;--grade)for(int i=0;i<=subsistence;++i){
         auto& free=vacancies[i][grade];
@@ -640,12 +640,12 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const auto discretionary=count*(standard+std::max<Q>(0,standard-12)*5);
             items[food]+=units_for(food,discretionary,130);
             items[meat]+=units_for(meat,discretionary,170);
-            const Q clothing=units_for(clothes,discretionary+count*5,120);
+            const Q clothing=units_for(clothes,discretionary+count*5,policy::clothing_need);
             if(standard<12)split(clothing,fiber,clothes);
             else items[clothes]+=clothing;
             split(units_for(wood,count,8),wood,oil);
             if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
-            items[tools]+=units_for(tools,discretionary,180);
+            items[tools]+=units_for(tools,discretionary,policy::equipment_need);
             return items;
         };
         auto preview=fractions;

@@ -301,9 +301,15 @@ struct Tail {
         sum.workforce+=a.workforce;investment_years+=a.invested>0;
     }
     void report(const char* mode,const Annual& first,const ag::Nation& n)const{
+        check(sum.people>0&&sum.workforce>0&&first.per_capita()>0,"missing balance observations");
         std::cerr<<"tail "<<mode<<" consumption_bp "<<sum.per_capita()*10000/first.per_capita()
                  <<" unemployment_bp "<<sum.jobless*10000/sum.workforce
-                 <<" investment_years "<<investment_years<<" defaults "<<n.defaults<<'\n';
+                 <<" real_per_person "<<sum.per_capita()<<" investment_years "<<investment_years<<" defaults "<<n.defaults<<'\n';
+        check(sum.jobless*100>=5*sum.workforce&&sum.jobless*100<=15*sum.workforce,
+              "late employment outside the acceptance range");
+        check(sum.consumed*first.people*100>=95*first.consumed*sum.people,
+              "late real consumption below the opening standard");
+        check(!n.defaults&&investment_years>=3,"late investment or debt service failed");
     }
 };
 inline void diagnose(const ag::Nation& n,const phaseb::World& b,const char* mode,int y){

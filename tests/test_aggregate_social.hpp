@@ -158,6 +158,21 @@ inline void cross_region_pay(){
               "one plant consumed the entire firm's payroll");
 }
 
+inline void applications(){
+    Fixture f;
+    f.n.days=f.n.observations=28;
+    f.seed(0,ag::seekers,12,false);
+    f.seed(1,ag::dependents,1,false);
+    auto& r=f.n.states[0];r.arable=12;
+    f.n.firms[ag::estates].active=true;
+    r.sites[ag::farm].levels=r.sites[ag::ranch].levels=6;
+    ag::labor(f.n,f.b,0,f.law);
+    ag::check(f.n.jobs(f.b,0,ag::farm)+f.n.jobs(f.b,0,ag::ranch)==
+              (12+ag::policy::matching_rounds-1)/ag::policy::matching_rounds,
+              "each employer drew its own copy of the regional applicants");
+    f.verify();
+}
+
 inline void restart(){
     Fixture f;
     auto& n=f.n;
@@ -294,6 +309,7 @@ static void check_aggregate_society(){
     society_test::household_orders();
     society_test::cross_region_pay();
     society_test::restart();
+    society_test::applications();
     society_test::subsistence_jobs();
     society_test::identities();
     society_test::schooling();

@@ -41,6 +41,12 @@ constexpr Amount gold_reference(Amount daily_value){
     return std::max<Amount>(1000,73*std::clamp<Amount>(daily_value,0,1'000'000'000'000LL));
 }
 constexpr int review_days=28;
+// Regional applicants per recruitment round, expressed as a divisor.
+constexpr Amount matching_rounds=3;
+// Equipment per staffed level and divisors for household demand.
+constexpr Amount replacement_tools=2,machine_parts=1;
+constexpr Amount equipment_need=180,clothing_need=120;
+constexpr Amount surplus_sales_pct=50,investment_horizon=730;
 // Keep a small share of demand visible to potential new suppliers even
 // after a complete stockout. A full order book weighs five times as much.
 constexpr Amount demand_weight(Amount fill){return 25+fill;}

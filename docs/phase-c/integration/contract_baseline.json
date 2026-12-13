@@ -23,9 +23,9 @@
     "docs/pop/D2_TRANSITIONS.md": "b3917a48a320a48d66e7ca76e214de3e914aa154",
     "docs/pop/D3_RUNTIME.md": "9cd3f9b911201120670b22dc8d075a2c06eedd9b",
     "docs/phase-c/C-D0_COMMON_CONTRACT.md": "2499cd662811bf5606e57d3e128f49288c756501",
-    "docs/phase-c/economy/README.md": "4498903e95bc948ed82a7727be50c817ec82cdec",
-    "docs/phase-c/economy/ECONOMIC_ADRS.md": "7480449e27ab40b3b29c3fbba332137b100ed24f",
-    "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md": "a12c0dfa99bd1b3892b1085fb4072923ade65527",
+    "docs/phase-c/economy/README.md": "5db570e41c4b10d59245999906504964c404acf8",
+    "docs/phase-c/economy/ECONOMIC_ADRS.md": "18fb21ec9cfdccc28aed027ca35570a0b27738e7",
+    "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md": "20efc5da32b50a7e498b52e69e8dd52957174fac",
     "docs/phase-c/politics/README.md": "02d39b617f67e3cadd803b556fcc9f90cde807fc",
     "docs/phase-c/politics/POLITICAL_ADRS.md": "a7b01ead2009e80a9098326c93d948c9dba8f74f",
     "docs/phase-c/politics/POLITICAL_ACCEPTANCE_TESTS.md": "8dc5d810df370287a84780746c09638dd56386d5",
@@ -85,7 +85,7 @@
     "tests/test_aggregate_balance.hpp"
   ],
   "runtime_status": "PARTIAL_IMPLEMENTATION_WITH_SYNTHETIC_INTEGRATION_ACCEPTANCE",
-  "source_lock_revision": "d4-source-lock/1.8",
+  "source_lock_revision": "d4-source-lock/1.9",
   "source_lock_history": [
     {
       "date": "2026-11-05",
@@ -186,6 +186,23 @@
         "docs/phase-c/economy/README.md": "dd159c17481453dd02d1aff53fc29682b2144a80",
         "docs/phase-c/economy/ECONOMIC_ADRS.md": "a48ff6b48da59801baec5f7f8024e204541d8e1d",
         "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md": "e81b558e323d74ca46dd9166bde7208f87593be0"
+      }
+    },
+    {
+      "date": "2026-12-13",
+      "change": "Register aggregate policy 2.2 for private recovery, industrial inputs, household demand and paired 30-year acceptance. No checkpoint format changes.",
+      "modified": [
+        "docs/phase-c/economy/README.md",
+        "docs/phase-c/economy/ECONOMIC_ADRS.md",
+        "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md"
+      ],
+      "authoritative_adrs": [
+        "docs/phase-c/economy/ECONOMIC_ADRS.md"
+      ],
+      "previous_git_blobs": {
+        "docs/phase-c/economy/README.md": "4498903e95bc948ed82a7727be50c817ec82cdec",
+        "docs/phase-c/economy/ECONOMIC_ADRS.md": "7480449e27ab40b3b29c3fbba332137b100ed24f",
+        "docs/phase-c/economy/ECONOMIC_ACCEPTANCE_TESTS.md": "a12c0dfa99bd1b3892b1085fb4072923ade65527"
       }
     }
   ]
