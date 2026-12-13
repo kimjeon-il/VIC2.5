@@ -1,12 +1,8 @@
 #pragma once
 #include "vic25/aggregate_trade.hpp"
-#ifndef VIC25_INPUT_PROFILE
-#define VIC25_INPUT_PROFILE 5,1,210,130
-#endif
 #include "vic25/aggregate_social.hpp"
 namespace vic25::aggregate {
 
-inline std::array<int,4> diagnostic_profile{VIC25_INPUT_PROFILE};
 // A day is cleared against yesterday's posted prices. Only funded orders
 // enter the book. Short delivery affects the next production run. Nothing
 // in this scratch book is an inventory, receivable or persistent contract.
@@ -43,8 +39,8 @@ inline Basket input_orders(int i,bool advanced,Q workers) {
     // Routine replacement of worn tools and machine parts is a production
     // input. The tool shop does not order its own product.
     if(i<construction&&i!=workshop&&i!=mine)
-        inputs[tools]+=units(advanced?diagnostic_profile[0]:diagnostic_profile[0]/2);
-    if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(diagnostic_profile[1]);
+        inputs[tools]+=units(advanced?3:1);
+    if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(1);
     return inputs;
 }
 inline Q output_at(int i,bool advanced,Q workers) {
@@ -286,7 +282,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             if(n.days%7!=0&&!(employed==0&&stalled(n,b,k,i)))wanted=std::min(wanted,employed);
             else{
                 const auto h=n.activity(k,i);
-                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<60;
+                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<45;
                 if(surplus||(h.revenue<h.expense&&h.made>h.sold&&s.loss_days>=14)){
                     const Q sold=ratio(h.sold,h.made);
                     wanted=std::min(wanted,std::max<Q>(2,employed-std::min(step,pct(employed,100-sold))));
@@ -319,6 +315,10 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         const auto spare=size-std::max(target,law.protected_people(p.id));
         if(spare>0)relocate(n,b,law,k,j,k,seekers,0,spare,d);
     }
+    // A displaced worker needs time to match with a new employer.
+    // Keep one regional applicant pool per review, shared across industries.
+    const Q searching=r.persons(b,seekers);
+    Q applicants=n.observations>=7?(searching+3-1)/3:searching;
     // Test a candidate before moving them into a skilled occupation.
     for(int grade=2;grade>=0;--grade)for(int i=0;i<=subsistence;++i){
         auto& free=vacancies[i][grade];
@@ -330,12 +330,14 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
                 const auto p=r.pop[j];
                 if(!p.id||p.site!=source||!admitted(law,b,k,p,i,grade))continue;
                 const auto d=identity(b,p.id);
-                const Q take=std::min(free,b.slice(p.id).count-law.protected_people(p.id));
+                const auto slots=source==seekers&&i<construction?std::min(free,applicants):free;
+                const Q take=std::min(slots,b.slice(p.id).count-law.protected_people(p.id));
                 if(take<=0)continue;
                 auto dest=relocate(n,b,law,k,j,k,i,grade,take,d);
                 auto& placed=r.pop[dest];
                 placed.pay=pay_rate(r.sites[i],i,grade,law.social(k,d),law.minimum_wage);
                 b.hire(placed.id,take,std::string(regions[k])+":"+names[i],occupation(i,grade),placed.pay*30,{});
+                if(source==seekers&&i<construction)applicants-=take;
                 free-=take;
                 if(source==subsistence)vacancies[subsistence][0]+=take;
             }
@@ -638,12 +640,12 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const auto discretionary=count*(standard+std::max<Q>(0,standard-12)*5);
             items[food]+=units_for(food,discretionary,130);
             items[meat]+=units_for(meat,discretionary,170);
-            const Q clothing=units_for(clothes,discretionary+count*5,diagnostic_profile[3]);
+            const Q clothing=units_for(clothes,discretionary+count*5,120);
             if(standard<12)split(clothing,fiber,clothes);
             else items[clothes]+=clothing;
             split(units_for(wood,count,8),wood,oil);
             if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
-            items[tools]+=units_for(tools,discretionary,diagnostic_profile[2]);
+            items[tools]+=units_for(tools,discretionary,180);
             return items;
         };
         auto preview=fractions;
