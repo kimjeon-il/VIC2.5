@@ -40,6 +40,7 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
         }
     }
     rules.school_open=law("education_system")!="no_schools";
+    rules.hospital_open=law("health_system")!="no_health_system";
     rules.minimum_wage=law("labor_rights")=="worker_protections"?29:15;
     rules.trade_rate=law("trade_policy")=="free_trade"?0:n.duty;
     rules.closed=law("trade_policy")=="isolationism"||law("trade_policy")=="sakoku";

@@ -229,7 +229,7 @@ struct Rules {
     std::function<void(phaseb::Id,phaseb::Id,Q,Q,Q)> transfer_opinion;
     std::array<Q,2> assimilation{},conversion{};
     std::string primary{"valley"},faith{"local"};
-    bool restricted_peasants{},school_open{true};
+    bool restricted_peasants{},school_open{true},hospital_open{true};
     phasec::P2SocialRights social(int k,const phaseb::Demographic& d)const{
         if(auto it=rights.find({k,d.culture,d.religion});it!=rights.end())return it->second;
         return {};

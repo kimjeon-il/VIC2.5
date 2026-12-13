@@ -275,7 +275,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         else if(i<=plantation)s.wage=law.serfdom?16:std::max<Q>(s.wage,law.homestead?25:19);
         Q wanted=job_capacity(i,s);
         // The effective statute limits positions before wage and supply orders.
-        if(i==school&&!law.school_open)wanted=0;
+        if((i==school&&!law.school_open)||(i==hospital&&!law.hospital_open))wanted=0;
         if(i==construction&&n.public_work.site<0&&n.investment.site<0)wanted=0;
         if(s.idle_days||((commercial||i==trade)&&!f.active))wanted=0;
         else if(commercial&&s.levels&&n.observations>=7){
