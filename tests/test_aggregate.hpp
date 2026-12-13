@@ -105,6 +105,34 @@ static void check_school_enactment(){
           core().people().population()==restored.population_at_start+restored.births-restored.deaths,
           "restored public school did not resume staffed service with the existing building");
 }
+// Exercise the default campaign and treasury, not only the services helper.
+static void check_wage_support_enactment(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;
+    opening.welfare="no_social_security";
+    auto world=ag::start(opening);
+    const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+    const auto paid=[&](){return economy_of(world).flow.welfare;};
+    const auto money=[&](){return core().cash("A")+core().cash("SECTOR");};
+    const auto total=money();
+    world.advance_day();
+    check(!paid(),"no-social-security opening paid a wage subsidy");
+    promulgate_service_law(world,"welfare","wage_subsidies");
+    check(core().p2_selected_law("A","welfare")=="no_social_security"&&!paid(),
+          "wage subsidy paid before the welfare law took effect");
+    world.advance_day();
+    check(core().p2_selected_law("A","welfare")=="wage_subsidies",
+          "wage subsidy fixture did not enact the law");
+    check(paid()>0&&money()==total,
+          "effective wage subsidy did not pay through the aggregate fiscal ledger");
+    promulgate_service_law(world,"welfare","no_social_security");
+    check(core().p2_selected_law("A","welfare")=="wage_subsidies",
+          "wage subsidy repeal took effect on promulgation day");
+    world.advance_day();
+    check(core().p2_selected_law("A","welfare")=="no_social_security"&&!paid()&&money()==total,
+          "repealed wage subsidy still spent money or broke cash conservation");
+}
+
 static void check_health_enactment(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -152,6 +180,7 @@ static void check_aggregate(){
     check_aggregate_society();
     check_school_enactment();
     check_health_enactment();
+    check_wage_support_enactment();
     auto world=aggregate::start();
     check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();
