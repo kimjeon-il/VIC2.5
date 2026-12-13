@@ -45,6 +45,48 @@ static void check_factory_staffing(const daily::World& opening){
     check(ag::jobs_per_level(ag::mine,true)==32&&ag::jobs_per_level(ag::construction)==32&&
           ag::jobs_per_level(ag::office)==16,"factory rules leaked into other sectors");
 }
+// The law takes effect on the following day, before paid school operation.
+static void check_school_enactment(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+    world.advance_day();
+    const auto& before=economy_of(world);
+    const auto buildings=before.states[0].sites[ag::school].levels;
+    const auto money=core().cash("A")+core().cash("SECTOR");
+    check(buildings>0&&before.states[0].education>0&&before.jobs(core().people(),0,ag::school)>0,
+          "school law fixture needs an operating public school");
+    const auto today=world.day_index();
+    phasegh::World::Plan plan;
+    plan[9].push_back([today](phasegh::Stage& s){
+        auto& state=s.phase_c();
+        phasec::P2Bill bill;
+        bill.id="school-test:no_schools";bill.country="A";bill.proposer="HEAD";
+        bill.legal_basis="valley:charter";bill.effective_day=today+1;
+        bill.proposed_base={"school-statute:no_schools","A","education_system",
+                            "national","no_schools","valley:charter"};
+        state.p2_submit_bill(bill,today);
+        state.p2_approve_bill(bill.id,{});
+        state.p2_promulgate_bill(bill.id,"HEAD",today);
+    });
+    world.advance_day(plan);
+    const auto& pending=economy_of(world);
+    check(core().p2_selected_law("A","education_system")=="public_schools"&&
+          pending.jobs(core().people(),0,ag::school)>0,
+          "promulgation closed the school before the law took effect");
+    world.advance_day();
+    const auto& after=economy_of(world);
+    check(core().p2_selected_law("A","education_system")=="no_schools",
+          "school law fixture did not enact abolition");
+    check(after.states[0].sites[ag::school].levels==buildings&&
+          after.jobs(core().people(),0,ag::office)>0&&
+          core().cash("A")+core().cash("SECTOR")==money&&
+          core().people().population()==after.population_at_start+after.births-after.deaths,
+          "closing education affected unrelated services, buildings, cash or people");
+    for(int k=0;k<2;++k)
+        check(!after.jobs(core().people(),k,ag::school)&&!after.states[k].education,
+              "abolished school still employed staff or delivered education");
+}
 static void check_aggregate(){
     namespace ag=vic25::aggregate;
     check(ag::policy::private_allocation("laissez_faire")==75&&
@@ -53,6 +95,7 @@ static void check_aggregate(){
     check(ag::price(20,20,10)==35&&ag::price(20,10,20)==5&&ag::price(20,0,0)==20&&
           ag::policy::throughput(100,0)==25&&ag::policy::throughput(95,40)==94,"price or shortage");
     check_aggregate_society();
+    check_school_enactment();
     auto world=aggregate::start();
     check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();
