@@ -39,7 +39,7 @@ inline Basket input_orders(int i,bool advanced,Q workers) {
     // Routine replacement of worn tools and machine parts is a production
     // input. The tool shop does not order its own product.
     if(i<construction&&i!=workshop&&i!=mine)
-        inputs[tools]+=units(advanced?4:2);
+        inputs[tools]+=units(advanced?2:1);
     if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(1);
     return inputs;
 }
@@ -640,12 +640,12 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const auto discretionary=count*(standard+std::max<Q>(0,standard-12)*5);
             items[food]+=units_for(food,discretionary,130);
             items[meat]+=units_for(meat,discretionary,170);
-            const Q clothing=units_for(clothes,discretionary+count*5,115);
+            const Q clothing=units_for(clothes,discretionary+count*5,120);
             if(standard<12)split(clothing,fiber,clothes);
             else items[clothes]+=clothing;
             split(units_for(wood,count,8),wood,oil);
             if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
-            items[tools]+=units_for(tools,discretionary,160);
+            items[tools]+=units_for(tools,discretionary,180);
             return items;
         };
         auto preview=fractions;
