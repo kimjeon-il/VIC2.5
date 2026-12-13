@@ -133,6 +133,60 @@ static void check_wage_support_enactment(){
           "repealed wage subsidy still spent money or broke cash conservation");
 }
 
+// Follow the campaign's staffed school rates into the same month-end
+// calculation, using matched eligible groups rather than PORT's homeland.
+static void check_school_identity_effects(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto rates=[&](){
+        const auto& domain=world.engine().base().core();
+        return phasegh::domestic_rules(domain.core(),economy_of(world),domain.state(),true);
+    };
+    const auto verify_month=[&](const ag::Rules& policy,ag::Q assimilation,ag::Q conversion){
+        society_test::Fixture f;
+        f.law.participation=0;
+        // The second cohort is a no-seat control with identical legal rights.
+        f.law.assimilation[0]=policy.assimilation[0];
+        f.law.conversion[0]=policy.conversion[0];
+        check(f.law.assimilation[0]==assimilation&&f.law.conversion[0]==conversion,
+              "campaign did not deliver the expected local school modifiers");
+        std::array<phaseb::Id,2> ids{};
+        for(int k=0;k<2;++k){
+            ids[k]=f.seed(k,ag::dependents,12,true);
+            auto& rights=f.law.rights[{k,"coastal","tide"}];
+            rights.known=true;rights.assimilate=true;rights.convert=true;
+            rights.assimilation_ppm=rights.conversion_ppm=1'000'000;
+        }
+        ag::population_close(f.n,f.b,f.law);
+        for(int k=0;k<2;++k)
+            for(const auto& cell:f.n.states[k].pop)if(cell.id==ids[k]){
+                check(cell.assimilate_credit==12*(1'000'000+(k?0:assimilation))/500&&
+                      cell.convert_credit==12*(1'000'000+(k?0:conversion))/500,
+                      "local school modifier reached the wrong monthly POP transition");
+            }
+        f.verify();
+    };
+    world.advance_day();
+    const auto public_rates=rates();
+    check(economy_of(world).states[0].education>0&&public_rates.assimilation[0]>0&&
+          public_rates.conversion[0]==0,"public school failed to provide only assimilation");
+    verify_month(public_rates,public_rates.assimilation[0],0);
+    promulgate_service_law(world,"education_system","no_schools");
+    world.advance_day();
+    const auto closed=rates();
+    for(int k=0;k<2;++k)
+        check(!economy_of(world).states[k].education&&!closed.assimilation[k]&&
+              !closed.conversion[k],"zero-seat region received a school identity modifier");
+    verify_month(closed,0,0);
+    promulgate_service_law(world,"education_system","religious_schools");
+    world.advance_day();
+    for(int i=0;i<6&&!economy_of(world).states[0].education;++i)world.advance_day();
+    const auto religious=rates();
+    check(economy_of(world).states[0].education>0&&religious.conversion[0]>0&&
+          religious.assimilation[0]==0,"religious school failed to provide only conversion");
+    verify_month(religious,0,religious.conversion[0]);
+}
+
 static void check_health_enactment(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -181,6 +235,7 @@ static void check_aggregate(){
     check_school_enactment();
     check_health_enactment();
     check_wage_support_enactment();
+    check_school_identity_effects();
     auto world=aggregate::start();
     check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();
