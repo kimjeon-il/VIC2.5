@@ -302,6 +302,35 @@ inline void migration(){
         f.verify();
     }
 }
+
+// Hold attraction and the origin population fixed so these cases can only
+// differ in receiving room. Dependants spend the same allowance as workers.
+inline void monthly_receiving_limit(){
+    for(const auto& scenario:std::array<std::array<Q,2>,3>{{{10,20},{200,10},{400,0}}}){
+        const auto [jobless,expected]=scenario;
+        Fixture f;
+        f.law.participation=50;
+        f.law.migration[0]=true;
+        f.seed(0,ag::seekers,2'000,true);
+        f.seed(0,ag::dependents,2'000,true);
+        f.seed(1,ag::seekers,jobless,false);
+        f.seed(1,ag::dependents,jobless,false);
+        f.n.inland.capacity=400;
+        auto& dst=f.n.states[1];
+        dst.attraction=40;dst.vacant=100;
+        auto& rights=f.law.rights[{1,"coastal","tide"}];
+        rights.known=true;rights.score=80;rights.homeland=true;
+        ag::check(f.n.jobless(f.b,1)==jobless,"incorrect destination unemployment fixture");
+        ag::population_close(f.n,f.b,f.law);
+        ag::check(dst.incoming==expected&&f.n.migrated==expected&&
+                  f.n.population(f.b,0)==4'000-expected&&f.n.population(f.b,1)==2*jobless+expected,
+                  "month-end receiving limit did not respond to destination unemployment");
+        for(const int site:{ag::seekers,ag::dependents})
+            ag::check(f.count(1,site,"coastal","tide")==expected/2,
+                      "receiving limit did not count accompanying dependants");
+        f.verify();
+    }
+}
 } // namespace society_test
 
 static void check_aggregate_society(){
@@ -314,4 +343,5 @@ static void check_aggregate_society(){
     society_test::identities();
     society_test::schooling();
     society_test::migration();
+    society_test::monthly_receiving_limit();
 }
