@@ -286,7 +286,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             if(n.days%7!=0&&!(employed==0&&stalled(n,b,k,i)))wanted=std::min(wanted,employed);
             else{
                 const auto h=n.activity(k,i);
-                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<45;
+                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<50;
                 if(surplus||(h.revenue<h.expense&&h.made>h.sold&&s.loss_days>=14)){
                     const Q sold=ratio(h.sold,h.made);
                     wanted=std::min(wanted,std::max<Q>(2,employed-std::min(step,pct(employed,100-sold))));
@@ -322,7 +322,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
     // A displaced worker needs time to match with a new employer.
     // Keep one regional applicant pool per review, shared across industries.
     const Q searching=r.persons(b,seekers);
-    Q applicants=n.observations>=7?(searching+5-1)/5:searching;
+    Q applicants=n.observations>=7?(searching+2-1)/2:searching;
     // Test a candidate before moving them into a skilled occupation.
     for(int grade=2;grade>=0;--grade)for(int i=0;i<=subsistence;++i){
         auto& free=vacancies[i][grade];
