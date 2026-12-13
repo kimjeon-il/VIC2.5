@@ -1,8 +1,12 @@
 #pragma once
 #include "vic25/aggregate_trade.hpp"
+#ifndef VIC25_INPUT_PROFILE
+#define VIC25_INPUT_PROFILE 2,1,210,135
+#endif
 #include "vic25/aggregate_social.hpp"
 namespace vic25::aggregate {
 
+inline std::array<int,4> diagnostic_profile{VIC25_INPUT_PROFILE};
 // A day is cleared against yesterday's posted prices. Only funded orders
 // enter the book. Short delivery affects the next production run. Nothing
 // in this scratch book is an inventory, receivable or persistent contract.
@@ -39,8 +43,8 @@ inline Basket input_orders(int i,bool advanced,Q workers) {
     // Routine replacement of worn tools and machine parts is a production
     // input. The tool shop does not order its own product.
     if(i<construction&&i!=workshop&&i!=mine)
-        inputs[tools]+=units(advanced?2:1);
-    if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(1);
+        inputs[tools]+=units(advanced?diagnostic_profile[0]:diagnostic_profile[0]/2);
+    if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(diagnostic_profile[1]);
     return inputs;
 }
 inline Q output_at(int i,bool advanced,Q workers) {
@@ -408,13 +412,15 @@ inline void reserve_shifts(Nation& n,const phaseb::World& b,std::array<Book,2>& 
             n.liquidity-=loan;f.debt+=loan;f.cash+=loan;
         }
         auto free=f.cash;
-        for(int pass=0;pass<2&&free;++pass)for(int j=0;j<size;++j){
+        for(int pass=0;pass<3&&free;++pass)for(int j=0;j<size;++j){
             const auto& shift=shifts[j];
             const auto& s=n.states[shift.k].sites[shift.i];
-            if(s.owner!=owner||(!pass&&shift.score<1000))continue;
+            if(s.owner!=owner||(pass<2&&shift.score<1000))continue;
             auto& reserved=books[shift.k].reserve[shift.i];
-            const auto minimum=shift.amount*jobs_per_level(shift.i,s.advanced)/n.jobs(b,shift.k,shift.i);
-            const auto part=std::min(free,pass?shift.amount-reserved:std::min(minimum,shift.amount));
+            const auto crew=n.jobs(b,shift.k,shift.i);
+            const auto shift_size=jobs_per_level(shift.i,s.advanced);
+            const Q target=pass==0?std::min<Q>(crew,std::max<Q>(1,shift_size/10)):pass==1?std::min(crew,shift_size):crew;
+            const auto part=std::min(free,(shift.amount*target+crew-1)/crew-reserved);
             reserved+=part;free-=part;
         }
     }
@@ -631,12 +637,12 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const auto discretionary=count*(standard+std::max<Q>(0,standard-12)*5);
             items[food]+=units_for(food,discretionary,130);
             items[meat]+=units_for(meat,discretionary,170);
-            const Q clothing=units_for(clothes,discretionary+count*5,135);
+            const Q clothing=units_for(clothes,discretionary+count*5,diagnostic_profile[3]);
             if(standard<12)split(clothing,fiber,clothes);
             else items[clothes]+=clothing;
             split(units_for(wood,count,8),wood,oil);
             if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
-            items[tools]+=units_for(tools,discretionary,210);
+            items[tools]+=units_for(tools,discretionary,diagnostic_profile[2]);
             return items;
         };
         auto preview=fractions;

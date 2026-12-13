@@ -135,7 +135,7 @@ inline void household_orders(){
 }
 inline void cross_region_pay(){
     Fixture f;
-    f.n.observations=f.n.days=28;
+    f.n.days=28;
     auto& owner=f.n.firms[ag::estates];
     owner.active=true;owner.cash=0;owner.limit=0;
     for(int k=0;k<2;++k){
@@ -146,6 +146,7 @@ inline void cross_region_pay(){
         for(auto& h:f.n.history)h.plants[k][ag::farm].orders=500;
         ag::labor(f.n,f.b,k,f.law);
     }
+    f.n.observations=28;
     owner.cash=ag::payroll(f.n.states[0],f.b,ag::farm);
     const auto cash=f.n.money();
     std::array<ag::Book,2> books{};
