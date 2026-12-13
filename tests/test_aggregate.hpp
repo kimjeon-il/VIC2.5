@@ -226,6 +226,37 @@ static void check_school_identity_effects(){
     verify_month(religious,0,religious.conversion[0]);
 }
 
+static void check_tariff_authority_matches_effective_trade_law(){
+    namespace ag=vic25::aggregate;
+    const auto allows=[](std::string choice){
+        auto world=ag::start();
+        const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+        if(choice!="protectionism"){
+            promulgate_service_law(world,"trade_policy",choice);
+            world.advance_day();
+        }
+        check(core().p2_selected_law("A","trade_policy")==choice,
+              "trade law fixture did not enact the intended policy");
+        const auto previous=economy_of(world).duty;
+        phasegh::World::Plan plan;
+        plan[9].push_back([](phasegh::Stage& stage){
+            stage.phase_c().economic_order("HEAD","tariff",20);
+        });
+        try {
+            world.advance_day(plan);
+        } catch(const std::exception& error) {
+            if(std::string_view(error.what()).find("invalid tariff")==std::string_view::npos)throw;
+            check(economy_of(world).duty==previous,"rejected tariff changed the stored rate");
+            return false;
+        }
+        check(economy_of(world).duty==20,"accepted tariff did not change the stored rate");
+        return true;
+    };
+    check(allows("protectionism")&&!allows("free_trade")&&!allows("isolationism"),
+          "existing trade-law tariff controls did not behave as expected");
+    check(!allows("sakoku"),"sakoku accepted a tariff order while its market was closed");
+}
+
 static void check_health_enactment(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -275,6 +306,7 @@ static void check_aggregate(){
     check_health_enactment();
     check_wage_support_enactment();
     check_independent_public_payroll();
+    check_tariff_authority_matches_effective_trade_law();
     check_school_identity_effects();
     auto world=aggregate::start();
     check_factory_staffing(world);
