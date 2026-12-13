@@ -56,20 +56,23 @@ static void check_school_enactment(){
     const auto money=core().cash("A")+core().cash("SECTOR");
     check(buildings>0&&before.states[0].education>0&&before.jobs(core().people(),0,ag::school)>0,
           "school law fixture needs an operating public school");
-    const auto today=world.day_index();
-    phasegh::World::Plan plan;
-    plan[9].push_back([today](phasegh::Stage& s){
-        auto& state=s.phase_c();
-        phasec::P2Bill bill;
-        bill.id="school-test:no_schools";bill.country="A";bill.proposer="HEAD";
-        bill.legal_basis="valley:charter";bill.effective_day=today+1;
-        bill.proposed_base={"school-statute:no_schools","A","education_system",
-                            "national","no_schools","valley:charter"};
-        state.p2_submit_bill(bill,today);
-        state.p2_approve_bill(bill.id,{});
-        state.p2_promulgate_bill(bill.id,"HEAD",today);
-    });
-    world.advance_day(plan);
+    const auto promulgate=[&](std::string choice){
+        const auto today=world.day_index();
+        phasegh::World::Plan plan;
+        plan[9].push_back([today,choice](phasegh::Stage& s){
+            auto& state=s.phase_c();
+            phasec::P2Bill bill;
+            bill.id="school-test:"+choice;bill.country="A";bill.proposer="HEAD";
+            bill.legal_basis="valley:charter";bill.effective_day=today+1;
+            bill.proposed_base={"school-statute:"+choice,"A","education_system",
+                                "national",choice,"valley:charter"};
+            state.p2_submit_bill(bill,today);
+            state.p2_approve_bill(bill.id,{});
+            state.p2_promulgate_bill(bill.id,"HEAD",today);
+        });
+        world.advance_day(plan);
+    };
+    promulgate("no_schools");
     const auto& pending=economy_of(world);
     check(core().p2_selected_law("A","education_system")=="public_schools"&&
           pending.jobs(core().people(),0,ag::school)>0,
@@ -86,6 +89,21 @@ static void check_school_enactment(){
     for(int k=0;k<2;++k)
         check(!after.jobs(core().people(),k,ag::school)&&!after.states[k].education,
               "abolished school still employed staff or delivered education");
+
+    promulgate("public_schools");
+    check(core().p2_selected_law("A","education_system")=="no_schools"&&
+          !economy_of(world).jobs(core().people(),0,ag::school),
+          "the school reopened before the new public school law took effect");
+    world.advance_day();
+    check(core().p2_selected_law("A","education_system")=="public_schools",
+          "school law fixture did not restore public schooling");
+    for(int i=0;i<6&&!economy_of(world).states[0].education;++i)world.advance_day();
+    const auto& restored=economy_of(world);
+    check(restored.states[0].sites[ag::school].levels==buildings&&
+          restored.jobs(core().people(),0,ag::school)>0&&restored.states[0].education>0&&
+          core().cash("A")+core().cash("SECTOR")==money&&
+          core().people().population()==restored.population_at_start+restored.births-restored.deaths,
+          "restored public school did not resume staffed service with the existing building");
 }
 static void check_aggregate(){
     namespace ag=vic25::aggregate;
