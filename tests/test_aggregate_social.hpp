@@ -379,7 +379,7 @@ inline void public_service_inputs_are_local_to_each_service(){
 }
 
 inline void poor_relief_reaches_actual_jobless(){
-    const auto run=[](bool enabled,bool have_seekers,bool canceled_shift){
+    const auto run=[](bool enabled,bool have_seekers,bool canceled_shift,Q cap=20,Q opening_cash=10'000){
         Fixture f;
         auto& r=f.n.states[0];
         const int site=canceled_shift?ag::construction:ag::farm;
@@ -389,8 +389,8 @@ inline void poor_relief_reaches_actual_jobless(){
         f.b.hire(workers,canceled_shift?10:8,std::string(ag::regions[0])+":"+ag::names[site],
                  ag::occupation(site,0),30*32,{});
         f.law.welfare=enabled?2:0;
-        r.relief=20;
-        Q treasury=10'000;
+        r.relief=cap;
+        Q treasury=opening_cash;
         ag::Book book;
         ag::services(f.n,f.b,book,0,f.law,treasury);
         const auto expected_jobless=(canceled_shift?10:2)+(have_seekers?8:0);
@@ -404,7 +404,11 @@ inline void poor_relief_reaches_actual_jobless(){
             }
             return Q{0};
         };
-        ag::check(treasury+f.n.flow.welfare==10'000,"poor relief ledger did not balance");
+        const Q claim=enabled?std::min<Q>(cap,expected_jobless)*6:0;
+        ag::check(treasury+f.n.flow.welfare==opening_cash&&
+                  f.n.flow.welfare==std::min(claim,opening_cash)&&
+                  f.n.flow.unfunded==claim-f.n.flow.welfare,
+                  "poor relief ledger did not respect its cap or record the unfunded claim");
         return std::array<Q,4>{receipt(workers),receipt(seekers),receipt(owners),f.n.flow.welfare};
     };
     ag::check(run(false,true,false)==std::array<Q,4>{0,0,0,0},
@@ -415,6 +419,10 @@ inline void poor_relief_reaches_actual_jobless(){
     ag::check(mixed==std::array<Q,4>{12,48,0,60}&&
               fallback==std::array<Q,4>{12,0,0,12}&&released==std::array<Q,4>{60,0,0,60},
               "poor relief ignored actual joblessness or paid property owners");
+    ag::check(run(true,true,false,3)==std::array<Q,4>{3,15,0,18}&&
+              run(true,true,false,20,13)==std::array<Q,4>{2,11,0,13}&&
+              run(true,true,false,20,0)==std::array<Q,4>{0,0,0,0},
+              "limited relief did not reach jobless families without losing cash");
 }
 
 inline void wage_support_after_payroll(){
