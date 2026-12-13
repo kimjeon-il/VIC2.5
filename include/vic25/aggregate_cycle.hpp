@@ -39,7 +39,7 @@ inline Basket input_orders(int i,bool advanced,Q workers) {
     // Routine replacement of worn tools and machine parts is a production
     // input. The tool shop does not order its own product.
     if(i<construction&&i!=workshop&&i!=mine)
-        inputs[tools]+=units(advanced?1:0);
+        inputs[tools]+=units(advanced?3:1);
     if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(1);
     return inputs;
 }
@@ -282,9 +282,13 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             if(n.days%7!=0&&!(employed==0&&stalled(n,b,k,i)))wanted=std::min(wanted,employed);
             else{
                 const auto h=n.activity(k,i);
-                if(h.revenue<h.expense&&h.made>h.sold&&s.loss_days>=14){
-                    const Q sold=ratio(h.sold,h.made);
-                    wanted=std::min(wanted,std::max<Q>(2,employed-std::min(step,pct(employed,100-sold))));
+                // Leave room for fluctuating orders, but do not repeatedly
+                // hire back an entire shift that cannot sell its output.
+                const Q sell_through=ratio(h.sold,h.made);
+                if(h.made&&h.orders<h.made&&sell_through<85){
+                    const auto cut=h.revenue<h.expense||sell_through<70?
+                        std::min(step,pct(employed,100-sell_through)):0;
+                    wanted=std::min(wanted,std::max<Q>(2,employed-cut));
                 }else wanted=std::min(wanted,employed+step);
             }
         }
@@ -633,12 +637,12 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             const auto discretionary=count*(standard+std::max<Q>(0,standard-12)*5);
             items[food]+=units_for(food,discretionary,130);
             items[meat]+=units_for(meat,discretionary,170);
-            const Q clothing=units_for(clothes,discretionary+count*5,135);
+            const Q clothing=units_for(clothes,discretionary+count*5,120);
             if(standard<12)split(clothing,fiber,clothes);
             else items[clothes]+=clothing;
             split(units_for(wood,count,8),wood,oil);
             if(standard>=8)items[power]+=units_for(power,count*std::min<Q>(16,standard),170);
-            items[tools]+=units_for(tools,discretionary,210);
+            items[tools]+=units_for(tools,discretionary,180);
             return items;
         };
         auto preview=fractions;
