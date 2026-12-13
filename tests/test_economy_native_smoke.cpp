@@ -1687,6 +1687,19 @@ static void industrial_year() {
 #include "test_cabinet.hpp"
 #include "test_aggregate.hpp"
 int main() {
+    // Compare identical openings under a range of equipment and household baskets.
+    const auto reference=aggregate::diagnostic_profile;
+    for(auto profile:{std::array{0,1,210,135},std::array{1,0,210,135},std::array{1,1,210,135},std::array{0,2,160,125},std::array{0,3,180,120},std::array{1,2,180,120},std::array{0,4,210,135},std::array{1,1,160,145},std::array{1,1,180,135},std::array{1,0,150,120},std::array{0,1,120,145},std::array{0,2,210,135}}){
+        aggregate::diagnostic_profile=profile;
+        std::cerr<<"profile "<<profile[0]<<" "<<profile[1]<<" "<<profile[2]<<" "<<profile[3]<<'\n';
+        auto game=aggregate::start();
+        balance_test::Annual first;
+        for(int day=0;day<366;++day){
+            game.advance_day();first.add(economy_of(game));
+        }
+        balance_test::project(game,first);
+    }
+    aggregate::diagnostic_profile=reference;
     check_aggregate();
     check_cabinet();
     method_catalogue();

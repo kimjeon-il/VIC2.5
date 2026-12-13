@@ -236,7 +236,7 @@ static void check_aggregate(){
             const auto& n=economy_of(world);
             check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money()&&
                   c.people().population()==population+n.births-n.deaths,"long-run accounting");
-            annual.add(n);
+            annual.add(n);tail.observe(n,c.people());
             if(y>=8&&y<=10)late.add(n);
             if((y==8||y==25)&&d==120)checkpoint=daily::SnapshotCodec::encode(world);
             if((y==8||y==25)&&d==127){

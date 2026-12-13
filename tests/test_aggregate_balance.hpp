@@ -276,6 +276,26 @@ struct Annual {
 struct Tail {
     Annual sum;
     int investment_years{};
+    std::array<std::array<int,ag::construction>,2> dormant{};
+    void observe(const ag::Nation& n,const phaseb::World& b){
+        for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i){
+            auto& streak=dormant[k][i];
+            const auto& r=n.states[k];
+            const auto& s=r.sites[i];
+            if(!s.levels||s.produced||n.jobs(b,k,i)||!n.observations){streak=0;continue;}
+            const auto history=n.activity(k,i);
+            const auto& owner=n.firms[s.owner];
+            const auto crew=ag::jobs_per_level(i,s.advanced);
+            const auto units=std::min(history.orders/n.observations,ag::output_at(i,s.advanced,crew));
+            const auto bill=ag::posted_pay(s,i,s.advanced,crew)+ag::cost(r,ag::input_orders(i,s.advanced,crew));
+            const auto funds=owner.cash+std::min(n.liquidity,std::max<Q>(0,owner.limit-owner.debt));
+            if(units*r.market[ag::recipes[i].product].price>bill&&
+               n.jobless(b,k)+n.jobs(b,k,ag::subsistence)>=crew&&
+               (funds>=bill||n.pool+ag::investable(n)>=std::max(ag::policy::capital_seed,bill*ag::policy::working_days)))++streak;
+            else streak=0;
+            check(streak<365,"profitable funded plant went without jobs for a year");
+        }
+    }
     void record(const Annual& a){
         sum.people+=a.people;sum.consumed+=a.consumed;sum.jobless+=a.jobless;
         sum.workforce+=a.workforce;investment_years+=a.invested>0;
@@ -337,7 +357,7 @@ inline void project(const daily::World& world,Annual first){
             for(int day=1;day<=daily::days_in_month(1999+y,m);++day){
                 ag::day(n,b,rules,treasury);
                 treasury+=n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
-                a.add(n);
+                a.add(n);tail.observe(n,b);
                 check(n.money()+treasury==total&&treasury>=0&&
                       b.population()==n.population_at_start+n.births-n.deaths,"projection conservation");
             }
