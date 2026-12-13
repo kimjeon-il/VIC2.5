@@ -758,7 +758,7 @@ class PlayPanel:
             ("시장", "상품 기준가 시장가 내륙가 해안가 구매 공급 충족률 수입 수출"),
             ("4주 추세", "기간 관측일수 생산 소비 인당소비 실업률 민간투자 수입액 수출액"),
             ("기업", "기업 매출 비용 이익 현금 부채 배당 정부지분 최대점유"),
-            ("사업장", "주 산업 소유기업 규모 고용 정원 단계당정원 일급 산출 매출 비용 생산방식"),
+            ("사업장", "주 산업 소유기업 규모 고용 정원 단계당정원 일급 산출 매출 비용 생산방식 가동상태 투자판단"),
             ("POP", "주 소속 인구 고용 문해율 자격 소득 소비 생활수준 급진화"),
             ("토지·교통", "주 경작지 철광산 유전 벌목장 어장 철도 접근성 징세율"),
             ("재정", "항목 금액 항목별설명"),
@@ -773,7 +773,7 @@ class PlayPanel:
             for i, title in enumerate(columns):
                 tree.heading(title, text=title)
                 tree.column(title, anchor="w" if i == 0 or label == "재정" else "center",
-                            width=300 if title == "항목별설명" else 100 if i < 3 else 76, minwidth=56)
+                            width=300 if title == "항목별설명" else 158 if title in ("가동상태", "투자판단") else 100 if i < 3 else 76, minwidth=56)
             vertical = ttk.Scrollbar(page, orient="vertical", command=tree.yview)
             horizontal = ttk.Scrollbar(page, orient="horizontal", command=tree.xview)
             tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
@@ -862,6 +862,16 @@ class PlayPanel:
             share = f"{self._good_name(good)} {f['shares'][good]}%" if f["shares"][good] else "—"
             row("기업", self._firms[name] + ("" if f["active"] else " (파산)"), f["revenue"], f["cost"],
                 f["profit"], f["cash"], f["debt"], f["dividend"], f"{f['public_pct']}%", share)
+        reasons = {
+            "opening": "개시 전", "idle": "휴업", "inputs": "투입재 부족", "running": "가동",
+            "stalled": "28일 생산 없음", "hiring": "채용 대기", "capital": "가용 자금 부족",
+            "workers": "가용 인력 부족", "orders": "추가 주문 부족", "history": "실적 집계 중",
+            "policy": "민간투자 제한", "busy": "기존 사업 진행 중", "cooldown": "인수 대기",
+            "land": "입지 한도", "reserved": "공공 사업 또는 국영",
+            "performance": "손실 또는 판매 부진", "capacity": "기존 설비 여유",
+            "own_funds": "자체 자금 보유", "margin": "예상 수익 부족", "rank": "다른 사업 우선",
+            "restart": "재가동 검토", "expand": "증설 검토",
+        }
         for area, r in regions.items():
             title = self._regions[area]
             for name, p in r["groups"].items():
@@ -871,7 +881,8 @@ class PlayPanel:
                     row("사업장", title, self._sites[name], operator, p["levels"],
                         p["jobs"], p["job_capacity"], p["jobs_per_level"], p["wage"],
                         p["produced"], p["revenue"], p["cost"],
-                        f"휴업 {p['idle_days']}일" if p["idle_days"] else method)
+                        f"휴업 {p['idle_days']}일" if p["idle_days"] else method,
+                        reasons.get(p.get("operation"), "—"), reasons.get(p.get("investment_review"), "—"))
                 row("POP", title, self._sites[name], p["count"], p["jobs"], f"{p['literacy']}%",
                     p["skill"], p["income"], p["spent"], p["standard"], f"{p['radical_ppm']/10000:.1f}%")
             def cap(site, total):

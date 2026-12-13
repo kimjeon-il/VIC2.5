@@ -44,7 +44,7 @@ def run(exe):
         assert len(panel.economic_tables["시장"].get_children()) == 12
         sites = panel.economic_tables["사업장"]
         assert any(sites.set(item, "산업") == panel._sites["mill"] and
-                   sites.set(item, "단계당정원") == "28" and sites.set(item, "정원") == "84"
+                   sites.set(item, "투자판단") == "실적 집계 중" and sites.set(item, "단계당정원") == "28" and sites.set(item, "정원") == "84"
                    for item in sites.get_children())
         panel.policy_action.set("보호 관세 20%")
         panel.policy_apply.invoke()

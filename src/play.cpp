@@ -1070,6 +1070,10 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c,co
        <<R"(,"welfare":)"<<x.welfare<<R"(,"procurement":)"<<x.procurement<<R"(,"construction_paid":)"<<x.construction_paid
        <<R"(,"interest":)"<<x.interest<<R"(,"subsidies":)"<<x.subsidies<<R"(,"raised":)"<<x.raised
        <<R"(,"redeemed":)"<<x.redeemed<<R"(,"unfunded":)"<<x.unfunded<<'}';
+    ag::InvestmentReview review{};
+    auto forecast=n;
+    const auto rules=phasegh::domestic_rules(c,n,w.engine().base().core().state(),false);
+    ag::choose(forecast,rules,b,&review);
     write_society(out,c,n);
     society_law_status(out,c,w);
     out<<R"(,"trend":[)";
@@ -1166,6 +1170,16 @@ void national_status(std::ostringstream& out,const phasec::IntegratedWorld& c,co
                <<R"(,"cash":)"<<cash<<R"(,"income":)"<<income<<R"(,"spent":)"<<spent<<R"(,"needs":)"<<needs;
             if(i<=ag::subsistence){
                 const auto& s=r.sites[i];
+                if(i<ag::construction){
+                    const auto& firm=n.firms[s.owner];
+                    const auto h=n.activity(k,i);
+                    const char* status=!s.levels?"absent":s.idle_days?"idle":!n.days?"opening":
+                        n.jobs(b,k,i)?(s.efficiency<100?"inputs":"running"):
+                        !h.orders?"orders":!n.jobless(b,k)&&!n.jobs(b,k,ag::subsistence)?"workers":
+                        firm.cash+std::min(n.liquidity,std::max<ag::Q>(0,firm.limit-firm.debt))<s.wage?"capital":
+                        ag::stalled(n,b,k,i)?"stalled":"hiring";
+                    out<<R"(,"operation":)"<<json_string(status)<<R"(,"investment_review":)"<<json_string(review[k][i]);
+                }
                 out<<R"(,"owner":)"<<json_string(ag::firm_names[s.owner])
        <<R"(,"levels":)"<<s.levels<<R"(,"jobs_per_level":)"<<ag::jobs_per_level(i,s.advanced)
        <<R"(,"idle_days":)"<<s.idle_days

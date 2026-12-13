@@ -254,13 +254,13 @@ static void check_aggregate(){
         if(y>=26)tail.record(annual);
         if(y==30)tail.report("campaign",first,n);
         if(y!=10)continue;
-    std::cerr<<"campaign years 8-10 retention_bp "<<late.per_capita()*10'000/first.per_capita()
-             <<" treasury_bp "<<world.engine().base().core().core().cash("A")*10'000/cash
-             <<" real_per_person "<<late.per_capita()<<" unemployment_bp "
-             <<late.jobless*10'000/late.workforce<<'\n';
-    check(late.invested>0&&economy_of(world).completed>first_year_projects,
-          "private development never resumed after the opening investment cycle");
-    check(!economy_of(world).defaults&&late.consumed*first.people*100>=85*first.consumed*late.people,
-          "unattended campaign failed to sustain first-year consumption");
+        std::cerr<<"campaign years 8-10 retention_bp "<<late.per_capita()*10'000/first.per_capita()
+                 <<" treasury_bp "<<world.engine().base().core().core().cash("A")*10'000/cash
+                 <<" real_per_person "<<late.per_capita()<<" unemployment_bp "
+                 <<late.jobless*10'000/late.workforce<<'\n';
+        check(late.invested>0&&economy_of(world).completed>first_year_projects,
+              "private development never resumed after the opening investment cycle");
+        check(!economy_of(world).defaults&&late.consumed*first.people*100>=85*first.consumed*late.people,
+              "unattended campaign failed to sustain first-year consumption");
     }
 }

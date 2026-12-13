@@ -346,7 +346,8 @@ def main():
         factories = duty[1]["status"]["national"]["regions"]["PORT"]["groups"]
         for plant, staff in (("mill", 28), ("workshop", 26), ("textile", 28), ("bakery", 24)):
             site = factories[plant]
-            require(site["factory"] and site["jobs_per_level"] == staff and
+            require(site["operation"] in ("running","inputs") and site["investment_review"] == "history" and
+                    site["factory"] and site["jobs_per_level"] == staff and
                     site["jobs"] <= site["job_capacity"] == site["levels"] * staff,
                     "invalid factory capacity shown by panel")
         national = d / "집계 경제.sav"

@@ -102,9 +102,12 @@ inline bool stalled(const Nation& n,const phaseb::World& b,int k,int i){
     const auto h=n.activity(k,i);
     return !h.made&&h.orders>0;
 }
-inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
+using InvestmentReview=std::array<std::array<const char*,trade+1>,2>;
+inline void choose(Nation& n,const Rules& law,const phaseb::World& b,InvestmentReview* review=nullptr) {
     if(n.public_work.site<0&&n.priority>=0&&n.states[n.location].remaining(n.priority)>0)
         n.public_work={n.location,n.priority,state,0};
+    if(review)for(auto& row:*review)row.fill(!law.private_share?"policy":n.investment.site>=0?"busy":
+        n.observations<7?"history":"capital");
     if(!law.private_share||n.investment.site>=0||n.observations<7)return;
     const Q capital=n.pool+investable(n);
     if(capital<1'200)return;
@@ -117,6 +120,8 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
             const auto& s=r.sites[i];
             const bool rescue=stalled(n,b,k,i);
             const bool idle=s.idle_days>0||rescue;
+            const auto reason=[&](const char* code){if(review)(*review)[k][i]=code;};
+            reason(s.idle_days&&s.idle_days<14?"cooldown":(!idle&&!r.remaining(i))?"land":"reserved");
             if(i==construction||(i==trade&&(!k||(!idle&&s.levels)))||
                (!idle&&!r.remaining(i))||s.owner==state||(s.idle_days&&s.idle_days<14)||
                (n.public_work.region==k&&n.public_work.site==i)||
@@ -124,19 +129,24 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 n.public_work.site<=plantation&&r.remaining(i)<2))continue;
             const bool method=i!=trade&&best_method(r,i,law);
             const Q staff=jobs_per_level(i,method);
+            reason("workers");
             if(!available||(i==trade&&available*2<staff))continue;
             Q gain=0,operating=s.wage*staff;
             if(i==trade)gain=trade_opportunity(n,law);
             else {
                 const auto h=n.activity(k,i);
                 const auto& q=r.market[recipes[i].product];
+                reason("performance");
                 if(!idle&&s.levels&&(h.revenue<h.expense||ratio(h.sold,h.made)<85))continue;
                 const Q volume=output_at(i,method,staff);
                 const Q orders=std::max<Q>(0,h.orders-h.made)/n.observations;
                 const Q additional=std::min(volume,orders);
+                reason("orders");
                 if(!additional)continue;
+                reason("capacity");
                 if(!idle&&s.levels&&n.jobs(b,k,i)*2<job_capacity(i,s))continue;
                 const Q crew=(staff*additional+volume-1)/volume;
+                reason("workers");
                 if(crew>available&&!idle)continue;
                 operating=posted_pay(s,i,method,crew)+cost(r,input_orders(i,method,crew));
                 const Q expected=h.sold?(q.price+h.revenue/h.sold)/2:q.price;
@@ -148,11 +158,15 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
             // Compare incremental earnings per funded unit. Reopening needs
             // working capital but does not buy another building level.
             const Q working=std::max(policy::capital_seed,operating*policy::working_days);
+            reason(gain<=0?"margin":rescue&&n.firms[s.owner].cash>=working?"own_funds":"capital");
             if(gain<=0||(idle&&capital<working)||(rescue&&n.firms[s.owner].cash>=working))continue;
             const Q cost_basis=working+(idle?0:work_required*40/(law.mechanized?2:1));
+            reason("margin");
             if(!idle&&gain*730<cost_basis)continue;
             const Q score=gain*1'000'000/cost_basis;
+            reason("rank");
             if(score<=best)continue;
+            reason("capital");
             int owner=s.owner;
             if(idle&&(!rescue||n.firms[s.owner].distress||n.firms[s.owner].retained<0)){
                 owner=entrant;
@@ -168,10 +182,15 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b) {
                 }
             }else if(!s.levels&&!n.firms[entrant].active&&capital>=12'000)owner=entrant;
             if(!idle&&!n.firms[owner].active&&capital<12'000)continue;
+            reason("rank");
             best=score;selected={k,i,owner,0};seed=idle?working:0;
         }
     }
     if(selected.site<0)return;
+    if(review){
+        (*review)[selected.region][selected.site]=seed?"restart":"expand";
+        return;
+    }
     if(!seed){n.investment=selected;return;}
     auto& s=n.states[selected.region].sites[selected.site];
     auto& f=n.firms[selected.firm];
