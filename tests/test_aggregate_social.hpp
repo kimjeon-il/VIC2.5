@@ -337,6 +337,47 @@ inline void monthly_receiving_limit(){
 }
 // Use the actual cash received by employed residents, not posted pay or
 // income of workers outside the covered share of their group.
+inline void public_service_inputs_are_local_to_each_service(){
+    const auto run=[](bool education_supplies,bool medical_supplies){
+        Fixture f;
+        auto& r=f.n.states[0];
+        for(int site:{ag::school,ag::hospital}){
+            const auto id=f.seed(0,site,2,false);
+            for(auto& p:r.pop)if(p.id==id)p.pay=32;
+            f.b.hire(id,2,std::string(ag::regions[0])+":"+ag::names[site],
+                     ag::occupation(site,0),30*32,{});
+        }
+        Q treasury=10'000;
+        ag::Book book;
+        ag::services(f.n,f.b,book,0,f.law,treasury);
+        ag::check(f.n.jobs(f.b,0,ag::school)==2&&f.n.jobs(f.b,0,ag::hospital)==2&&
+                  book.civil[ag::wood]&&book.civil[ag::tools]&&
+                  book.civil[ag::food]&&book.civil[ag::clothes],
+                  "public procurement fixture did not fund both service teams");
+        book.needs.resize(r.pop.size());
+        book.next_cost.resize(r.pop.size());
+        Q delivered=0;
+        for(int g=0;g<ag::goods;++g){
+            const bool medical=g==ag::food||g==ag::clothes;
+            auto& q=r.market[g];
+            q.taken=(medical?medical_supplies:education_supplies)?q.buy:0;
+            delivered+=q.taken*q.price;
+        }
+        ag::Observation today;
+        ag::settle(f.n,f.b,book,0,f.law,treasury,today);
+        ag::check(f.n.flow.procurement==delivered&&treasury==10'000-f.n.flow.civil-delivered,
+                  "public procurement did not refund undelivered goods");
+        return std::array<Q,2>{r.education,r.health};
+    };
+    ag::check(run(true,true)==std::array<Q,2>{160,480}&&
+              run(false,false)==std::array<Q,2>{0,0},
+              "public procurement control did not span full and zero delivery");
+    const auto schools=run(true,false);
+    const auto hospitals=run(false,true);
+    ag::check(schools==std::array<Q,2>{160,0}&&hospitals==std::array<Q,2>{0,480},
+              "school and hospital capacity responded to the other service's supplies");
+}
+
 inline void wage_support_after_payroll(){
     const auto support=[](int site,Q workers,Q paid,Q covered,bool enabled){
         Fixture f;
@@ -389,4 +430,5 @@ static void check_aggregate_society(){
     society_test::migration();
     society_test::monthly_receiving_limit();
     society_test::wage_support_after_payroll();
+    society_test::public_service_inputs_are_local_to_each_service();
 }
