@@ -1,7 +1,7 @@
 #pragma once
 #include "vic25/aggregate_trade.hpp"
 #ifndef VIC25_INPUT_PROFILE
-#define VIC25_INPUT_PROFILE 4,1,180,120
+#define VIC25_INPUT_PROFILE 5,1,210,130
 #endif
 #include "vic25/aggregate_social.hpp"
 namespace vic25::aggregate {
@@ -286,7 +286,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
             if(n.days%7!=0&&!(employed==0&&stalled(n,b,k,i)))wanted=std::min(wanted,employed);
             else{
                 const auto h=n.activity(k,i);
-                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<57;
+                const bool surplus=h.made&&h.orders<h.made&&ratio(h.sold,h.made)<60;
                 if(surplus||(h.revenue<h.expense&&h.made>h.sold&&s.loss_days>=14)){
                     const Q sold=ratio(h.sold,h.made);
                     wanted=std::min(wanted,std::max<Q>(2,employed-std::min(step,pct(employed,100-sold))));
