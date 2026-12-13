@@ -335,6 +335,46 @@ inline void monthly_receiving_limit(){
         f.verify();
     }
 }
+// Use the actual cash received by employed residents, not posted pay or
+// income of workers outside the covered share of their group.
+inline void wage_support_after_payroll(){
+    const auto support=[](int site,Q workers,Q paid,Q covered,bool enabled){
+        Fixture f;
+        auto& r=f.n.states[0];
+        const auto id=f.seed(0,site,workers,false);
+        for(auto& p:r.pop)if(p.id==id)p.pay=site==ag::construction?30:paid/workers;
+        f.b.hire(id,workers,std::string(ag::regions[0])+":"+ag::names[site],
+                 ag::occupation(site,0),30*(site==ag::construction?30:paid/workers),{});
+        f.law.welfare=enabled?3:0;
+        r.relief=covered;
+        ag::Book book;
+        if(site==ag::construction){
+            f.n.firms[ag::industrial].active=true;
+            f.n.investment={0,ag::mill,ag::industrial,0};
+            f.n.pool=workers*44;
+        } else {
+            ag::wages(r,f.b,site,paid,f.law,f.n.flow);
+        }
+        Q treasury=10'000;
+        ag::services(f.n,f.b,book,0,f.law,treasury);
+        if(site==ag::construction)
+            ag::check(book.builders==workers&&book.private_budget==workers*44,
+                      "wage support fixture did not fund the construction shift");
+        Q cash=0,income=0;
+        for(const auto& p:r.pop)if(p.id==id){cash=p.cash;income=p.income;}
+        const auto benefit=f.n.flow.welfare;
+        ag::check(cash==50*workers+income&&income==paid+benefit&&treasury==10'000-benefit,
+                  "wage support did not match the household receipt and treasury debit");
+        return benefit;
+    };
+    ag::check(!support(ag::construction,10,300,10,false)&&!support(ag::farm,100,1'000,10,false),
+              "wage support paid without the law");
+    const auto build=support(ag::construction,10,300,10,true);
+    const auto partial=support(ag::farm,100,1'000,10,true);
+    ag::check(support(ag::farm,10,200,10,true)==50,"fully covered low-wage group missed its support");
+    ag::check(!build&&partial==150,
+              "wage support used pre-payroll income or counted uncovered workers' earnings");
+}
 } // namespace society_test
 
 static void check_aggregate_society(){
@@ -348,4 +388,5 @@ static void check_aggregate_society(){
     society_test::schooling();
     society_test::migration();
     society_test::monthly_receiving_limit();
+    society_test::wage_support_after_payroll();
 }
