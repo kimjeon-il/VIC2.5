@@ -106,6 +106,85 @@ inline void vacancies(){
               f.n.money()+f.n.flow.wages_tax==funded,"mixed payroll lost wages or taxed twice");
 }
 
+inline void household_orders(){
+    auto purchases=[](bool split){
+        Fixture f;
+        f.seed(0,ag::seekers,split?5:10,false);
+        if(split)f.seed(0,ag::seekers,5,true);
+        Q volume=0;
+        for(int day=0;day<300;++day){
+            f.n.days=day;
+            ag::Book book;
+            auto& r=f.n.states[0];
+            for(auto& q:r.market)q.buy=0;
+            ag::consume(f.n,f.b,book,0,f.law);
+            for(auto& q:r.market)volume+=q.buy;
+        }
+        return volume;
+    };
+    ag::check(purchases(true)==purchases(false),"split households changed total physical needs");
+    Fixture f;
+    f.seed(0,ag::seekers,2,false);
+    auto& r=f.n.states[0];
+    auto& p=r.pop[ag::seekers];p.cash=10;p.standard=30;
+    ag::Book book;
+    ag::consume(f.n,f.b,book,0,f.law);
+    const auto& basket=book.needs[ag::seekers];
+    ag::check(ag::cost(r,basket)==10&&basket[ag::grain]+basket[ag::fish]==1,
+              "small household could not buy an affordable staple");
+}
+inline void cross_region_pay(){
+    Fixture f;
+    f.n.observations=f.n.days=28;
+    auto& owner=f.n.firms[ag::estates];
+    owner.active=true;owner.cash=0;owner.limit=0;
+    for(int k=0;k<2;++k){
+        auto& r=f.n.states[k];
+        auto& s=r.sites[ag::farm];
+        s.levels=r.arable=2;
+        f.seed(k,ag::farm,ag::job_capacity(ag::farm,s),false);
+        for(auto& h:f.n.history)h.plants[k][ag::farm].orders=500;
+        ag::labor(f.n,f.b,k,f.law);
+    }
+    owner.cash=ag::payroll(f.n.states[0],f.b,ag::farm);
+    const auto cash=f.n.money();
+    std::array<ag::Book,2> books{};
+    ag::reserve_shifts(f.n,f.b,books);
+    for(int k=0;k<2;++k)ag::produce(f.n,f.b,books[k],k,f.law,true);
+    ag::check(f.n.jobs(f.b,0,ag::farm)>0&&f.n.jobs(f.b,1,ag::farm)>0&&cash==f.n.money(),
+              "one plant consumed the entire firm's payroll");
+}
+
+inline void restart(){
+    Fixture f;
+    auto& n=f.n;
+    n.days=n.observations=ag::policy::review_days;
+    n.priority=-1;n.pool=60'000;
+    auto& r=n.states[1];
+    auto& plant=r.sites[ag::textile];
+    plant.owner=ag::consumer;plant.levels=2;
+    n.firms[ag::consumer].active=true;
+    f.seed(1,ag::seekers,100,false);
+    f.seed(0,ag::dependents,1,false);
+    for(auto& record:n.history)record.plants[1][ag::textile].orders=130;
+    r.market[ag::clothes].price=26;
+    ag::check(ag::stalled(n,f.b,1,ag::textile),"stalled plant missed");
+    auto empty=n;empty.pool=0;
+    ag::choose(empty,f.law,f.b);
+    ag::check(!empty.firms[ag::consumer].cash,"unfunded restart");
+    auto takeover=n;
+    takeover.firms[ag::consumer].retained=-100;
+    const auto before=n.money();
+    ag::choose(takeover,f.law,f.b);
+    ag::check(takeover.acquisitions==1&&takeover.money()==before&&
+              takeover.states[1].sites[ag::textile].owner!=ag::consumer,"stalled plant not acquired");
+    ag::choose(n,f.law,f.b);
+    ag::check(n.money()==before&&n.firms[ag::consumer].cash>0&&!n.acquisitions&&
+              n.investment.site<0&&plant.levels==2,"recapitalization counted as expansion");
+    ag::labor(n,f.b,1,f.law);
+    ag::check(n.jobs(f.b,1,ag::textile)>0,"funded plant failed to rehire");
+}
+
 inline void subsistence_jobs(){
     Fixture f;
     f.n.days=1;
@@ -209,6 +288,9 @@ inline void migration(){
 
 static void check_aggregate_society(){
     society_test::vacancies();
+    society_test::household_orders();
+    society_test::cross_region_pay();
+    society_test::restart();
     society_test::subsistence_jobs();
     society_test::identities();
     society_test::schooling();
