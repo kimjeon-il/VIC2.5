@@ -273,6 +273,30 @@ struct Annual {
                 <<" converted "<<n.states[0].converted+n.states[1].converted<<'\n';
     }
 };
+struct Tail {
+    Annual sum;
+    int investment_years{};
+    void record(const Annual& a){
+        sum.people+=a.people;sum.consumed+=a.consumed;sum.jobless+=a.jobless;
+        sum.workforce+=a.workforce;investment_years+=a.invested>0;
+    }
+    void report(const char* mode,const Annual& first,const ag::Nation& n)const{
+        std::cerr<<"tail "<<mode<<" consumption_bp "<<sum.per_capita()*10000/first.per_capita()
+                 <<" unemployment_bp "<<sum.jobless*10000/sum.workforce
+                 <<" investment_years "<<investment_years<<" defaults "<<n.defaults<<'\n';
+    }
+};
+inline void diagnose(const ag::Nation& n,const phaseb::World& b,const char* mode,int y){
+    for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i){
+        const auto& s=n.states[k].sites[i];
+        const auto& f=n.firms[s.owner];
+        const auto h=n.activity(k,i);
+        if(s.levels&&!n.jobs(b,k,i)&&h.orders)
+            std::cerr<<"empty "<<mode<<" "<<y<<" "<<ag::regions[k]<<" "<<ag::names[i]
+                     <<" orders "<<h.orders<<" made "<<h.made<<" firm "<<s.owner<<" cash "<<f.cash
+                     <<" credit "<<f.limit-f.debt<<" idle "<<s.idle_days<<" jobless "<<n.jobless(b,k)<<'\n';
+    }
+}
 // Compare two lawful opening brackets on the same industry and population.
 inline void check_tax_choice(){
     const auto run=[](phasec::WageTaxLevel level){
@@ -305,6 +329,7 @@ inline void project(const daily::World& world,Annual first){
     Q treasury=c.cash("A");
     const Q total=treasury+n.money();
     const auto rules=phasegh::domestic_rules(c,n,d.state(),true);
+    Tail tail;
     first.report("economy",1,n,treasury);
     for(int y=2;y<=30;++y){
         Annual a;
@@ -320,7 +345,10 @@ inline void project(const daily::World& world,Annual first){
             n.validate(b,total-treasury);
         }
         check(!a.stopped,"economic projection stopped producing");
-        if(y<=10||y%5==0)a.report("economy",y,n,treasury);
+        a.report("economy",y,n,treasury);
+        diagnose(n,b,"economy",y);
+        if(y>=26)tail.record(a);
+        if(y==30)tail.report("economy",first,n);
         if(y==30){
             std::cerr<<"closing private project "<<n.investment.site<<" progress "<<n.investment.progress
                 <<" savings "<<n.savings<<" available "<<ag::investable(n)<<'\n';

@@ -226,7 +226,8 @@ static void check_aggregate(){
     const auto first_year_projects=end.completed;
     balance_test::Annual late;
     first.report("campaign",1,end,world.engine().base().core().core().cash("A"));
-    for(int y=2;y<=10;++y){
+    balance_test::Tail tail;
+    for(int y=2;y<=30;++y){
         balance_test::Annual annual;
         const int days=daily::leap(1999+y)?366:365;
         for(int d=1;d<=days;++d){
@@ -236,9 +237,9 @@ static void check_aggregate(){
             check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money()&&
                   c.people().population()==population+n.births-n.deaths,"long-run accounting");
             annual.add(n);
-            if(y>=8)late.add(n);
-            if(y==8&&d==120)checkpoint=daily::SnapshotCodec::encode(world);
-            if(y==8&&d==127){
+            if(y>=8&&y<=10)late.add(n);
+            if((y==8||y==25)&&d==120)checkpoint=daily::SnapshotCodec::encode(world);
+            if((y==8||y==25)&&d==127){
                 auto reloaded=daily::SnapshotCodec::decode(checkpoint);
                 for(int k=0;k<7;++k)reloaded.advance_day();
                 check(daily::SnapshotCodec::encode(reloaded)==daily::SnapshotCodec::encode(world),
@@ -249,7 +250,10 @@ static void check_aggregate(){
         const auto& n=economy_of(world);
         annual.report("campaign",y,n,world.engine().base().core().core().cash("A"));
         check(!annual.stopped,"national production stopped");
-    }
+        balance_test::diagnose(n,world.engine().base().core().core().people(),"campaign",y);
+        if(y>=26)tail.record(annual);
+        if(y==30)tail.report("campaign",first,n);
+        if(y!=10)continue;
     std::cerr<<"campaign years 8-10 retention_bp "<<late.per_capita()*10'000/first.per_capita()
              <<" treasury_bp "<<world.engine().base().core().core().cash("A")*10'000/cash
              <<" real_per_person "<<late.per_capita()<<" unemployment_bp "
@@ -258,4 +262,5 @@ static void check_aggregate(){
           "private development never resumed after the opening investment cycle");
     check(!economy_of(world).defaults&&late.consumed*first.people*100>=85*first.consumed*late.people,
           "unattended campaign failed to sustain first-year consumption");
+    }
 }
