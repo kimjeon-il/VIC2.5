@@ -228,7 +228,7 @@ static void check_school_identity_effects(){
 
 static void check_tariff_authority_matches_effective_trade_law(){
     namespace ag=vic25::aggregate;
-    const auto allows=[](std::string choice){
+    const auto with_law=[](std::string choice){
         auto world=ag::start();
         const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
         if(choice=="sakoku"){
@@ -247,6 +247,10 @@ static void check_tariff_authority_matches_effective_trade_law(){
         }
         check(core().p2_selected_law("A","trade_policy")==choice,
               "trade law fixture did not enact the intended policy");
+        return world;
+    };
+    const auto allows=[&](std::string choice){
+        auto world=with_law(choice);
         const auto previous=economy_of(world).duty;
         phasegh::World::Plan plan;
         plan[9].push_back([](phasegh::Stage& stage){
@@ -264,7 +268,15 @@ static void check_tariff_authority_matches_effective_trade_law(){
     };
     check(allows("protectionism")&&!allows("free_trade")&&!allows("isolationism"),
           "existing trade-law tariff controls did not behave as expected");
-    check(!allows("sakoku"),"sakoku accepted a tariff order while its market was closed");
+    // The superseded open-migration law remains in history. It must not
+    // retroactively conflict with the enacted law during validation or load.
+    auto closed=with_law("sakoku");
+    const auto saved=daily::SnapshotCodec::encode(closed);
+    auto reloaded=daily::SnapshotCodec::decode(saved);
+    closed.advance_day();
+    reloaded.advance_day();
+    check(daily::SnapshotCodec::encode(reloaded)==daily::SnapshotCodec::encode(closed),
+          "sakoku replay rejected a superseded migration law");
 }
 
 static void check_health_enactment(){

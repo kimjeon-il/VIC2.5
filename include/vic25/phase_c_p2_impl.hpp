@@ -83,7 +83,8 @@ inline void IntegratedWorld::p2_validate_clauses(
     }
 }
 
-inline void IntegratedWorld::p2_validate_base(const P2BaseLaw& law)const {
+inline void IntegratedWorld::p2_validate_base(const P2BaseLaw& law,
+        bool check_active_conflicts)const {
     ensure(!law.id.empty()&&!law.country.empty()&&!law.domain.empty()&&
            !law.base_choice.empty()&&!law.legal_basis.empty()&&
            governments_.contains(law.country)&&
@@ -108,22 +109,24 @@ inline void IntegratedWorld::p2_validate_base(const P2BaseLaw& law)const {
         ensure(source.has(law.domain,law.base_choice)&&
                law.tier!=P2NormTier::local_ordinance,
                "P2 unsupported or mismatched catalogue law");
-        // Mutual exclusion is checked *both* ways. A law enacted in a
-        // country cannot depend on the order in which legal categories were
-        // seeded or which disallowing_laws block declared the conflict.
-        const auto proposed=politics::bare_law(law.base_choice);
-        for(const auto& [slot,id]:p2_active_base_) {
-            (void)slot;
-            const auto& existing=p2_laws_.at(id);
-            if(existing.country!=law.country||
-               politics::bare_group(existing.domain)==
-               politics::bare_group(law.domain))continue;
-            const auto current=politics::bare_law(existing.base_choice);
-            if(source.disallowed.at(proposed).contains(current)||
-               (source.disallowed.contains(current)&&
-                source.disallowed.at(current).contains(proposed)))
-                throw std::invalid_argument(
-                    "P2_VIC3_115_MUTUALLY_EXCLUSIVE_LAWS");
+        if(check_active_conflicts) {
+            // Mutual exclusion is checked *both* ways. A law enacted in a
+            // country cannot depend on the order in which legal categories were
+            // seeded or which disallowing_laws block declared the conflict.
+            const auto proposed=politics::bare_law(law.base_choice);
+            for(const auto& [slot,id]:p2_active_base_) {
+                (void)slot;
+                const auto& existing=p2_laws_.at(id);
+                if(existing.country!=law.country||
+                   politics::bare_group(existing.domain)==
+                   politics::bare_group(law.domain))continue;
+                const auto current=politics::bare_law(existing.base_choice);
+                if(source.disallowed.at(proposed).contains(current)||
+                   (source.disallowed.contains(current)&&
+                    source.disallowed.at(current).contains(proposed)))
+                    throw std::invalid_argument(
+                        "P2_VIC3_115_MUTUALLY_EXCLUSIVE_LAWS");
+            }
         }
     }
     p2_validate_clauses(law.country,law.clauses);

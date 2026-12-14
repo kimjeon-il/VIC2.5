@@ -6271,7 +6271,8 @@ public:
                "P2 oversized law, amendment or bill registry");
         for(const auto& [id,law]:p2_laws_) {
             ensure(id==law.id,"P2 broken base law identity");
-            p2_validate_base(law);
+            // A superseded law is a historical record, not a concurrent rule.
+            p2_validate_base(law,p2_is_active_base(id));
         }
         std::set<P2BaseSlot> active_p2_slots;
         for(const auto& [slot,law_id]:p2_active_base_) {
@@ -6986,7 +6987,7 @@ private:
         const std::string&,const std::vector<P2Clause>&)const;
     using P2BaseSlot=std::tuple<std::string,std::string,std::string>;
     static P2BaseSlot p2_semantic_base_slot(const P2BaseLaw&);
-    void p2_validate_base(const P2BaseLaw&)const;
+    void p2_validate_base(const P2BaseLaw&,bool check_active_conflicts=true)const;
     void p2_check_amendment(const P2Amendment&)const;
     void p2_sync_country_rules(
         const std::string&,const std::vector<P2ElectionTransition>&,
