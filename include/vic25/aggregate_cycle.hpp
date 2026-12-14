@@ -773,8 +773,16 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     const Q maintenance=allocation.delivered(r,book.upkeep,ignored);
     n.flow.procurement+=procurement+maintenance;
     treasury+=cost(r,book.civil)-procurement+cost(r,book.upkeep)-maintenance;
-    const auto operation=pct(book.public_ratio,ratio(procurement,cost(r,book.civil)));
-    r.civil=pct(n.jobs(b,k,office),operation);
+    // Wood and the civilian share of tools serve offices. Allocate shared
+    // tools proportionally within the existing order, without buying again.
+    const Q all_tools=book.civil_requested[tools];
+    const Q civil_tools=all_tools-book.civil_requested[steel];
+    const Q civilian_tool_value=all_tools
+        ? civil_delivered[tools]*r.market[tools].price*civil_tools/all_tools : 0;
+    const Q office_requested=book.civil_requested[wood]*r.market[wood].price+
+        civil_tools*r.market[tools].price;
+    const Q office_delivered=civil_delivered[wood]*r.market[wood].price+civilian_tool_value;
+    r.civil=pct(n.jobs(b,k,office),office_requested?ratio(office_delivered,office_requested):Q{0});
     // Use actual deliveries of each service's own materials. Keep the
     // single funded order and refund so these goods are never bought twice.
     const auto service_delivery=[&](int first,int second){
