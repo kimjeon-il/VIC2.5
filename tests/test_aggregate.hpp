@@ -228,8 +228,7 @@ static void check_school_identity_effects(){
 
 static void check_tariff_authority_matches_effective_trade_law(){
     namespace ag=vic25::aggregate;
-    const auto with_law=[](std::string choice){
-        auto world=ag::start();
+    const auto enact_trade=[](daily::World& world,std::string choice){
         const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
         if(choice=="sakoku"){
             // The catalog excludes open migration under sakoku. Start from
@@ -247,14 +246,12 @@ static void check_tariff_authority_matches_effective_trade_law(){
         }
         check(core().p2_selected_law("A","trade_policy")==choice,
               "trade law fixture did not enact the intended policy");
-        return world;
     };
-    const auto allows=[&](std::string choice){
-        auto world=with_law(choice);
+    const auto order=[](daily::World& world,int rate){
         const auto previous=economy_of(world).duty;
         phasegh::World::Plan plan;
-        plan[9].push_back([](phasegh::Stage& stage){
-            stage.phase_c().economic_order("HEAD","tariff",20);
+        plan[9].push_back([rate](phasegh::Stage& stage){
+            stage.phase_c().economic_order("HEAD","tariff",rate);
         });
         try {
             world.advance_day(plan);
@@ -263,20 +260,33 @@ static void check_tariff_authority_matches_effective_trade_law(){
             check(economy_of(world).duty==previous,"rejected tariff changed the stored rate");
             return false;
         }
-        check(economy_of(world).duty==20,"accepted tariff did not change the stored rate");
+        check(economy_of(world).duty==rate,"accepted tariff did not change the stored rate");
         return true;
+    };
+    const auto allows=[&](std::string choice){
+        auto world=ag::start();
+        enact_trade(world,choice);
+        return order(world,20);
     };
     check(allows("protectionism")&&!allows("free_trade")&&!allows("isolationism"),
           "existing trade-law tariff controls did not behave as expected");
     // The superseded open-migration law remains in history. It must not
     // retroactively conflict with the enacted law during validation or load.
-    auto closed=with_law("sakoku");
+    auto closed=ag::start();
+    check(order(closed,20),"initial protectionist tariff was not accepted");
+    enact_trade(closed,"sakoku");
     const auto saved=daily::SnapshotCodec::encode(closed);
     auto reloaded=daily::SnapshotCodec::decode(saved);
     closed.advance_day();
     reloaded.advance_day();
     check(daily::SnapshotCodec::encode(reloaded)==daily::SnapshotCodec::encode(closed),
           "sakoku replay rejected a superseded migration law");
+    check(!order(closed,30),"sakoku accepted a tariff order while its market was closed");
+    promulgate_service_law(closed,"trade_policy","protectionism");
+    closed.advance_day();
+    check(closed.engine().base().core().core().p2_selected_law("A","trade_policy")=="protectionism"&&
+          economy_of(closed).duty==20&&order(closed,30),
+          "reopening failed to preserve the old tariff or accept a new one");
 }
 
 static void check_health_enactment(){
