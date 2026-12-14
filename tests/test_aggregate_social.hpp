@@ -463,9 +463,45 @@ inline void wage_support_after_payroll(){
     ag::check(!build&&partial==150,
               "wage support used pre-payroll income or counted uncovered workers' earnings");
 }
+inline void weekly_disposable_income_includes_direct_taxes(){
+    auto run=[](Q poll, Q land){
+        Fixture f;
+        const auto rural=f.seed(0,ag::farm,100,false);
+        const auto urban=f.seed(0,ag::mill,100,true);
+        auto& r=f.n.states[0];
+        r.collection=100;
+        f.law.capitation=poll;
+        f.law.land_tax=land;
+        for(auto& p:r.pop)if(p.id){
+            p.cash+=1'000;
+            p.income=1'000; // same settled net wage before these direct taxes
+        }
+        const Q before=f.n.money();
+        ag::Book book;
+        ag::consume(f.n,f.b,book,0,f.law);
+        const Q collected=f.n.flow.poll+f.n.flow.land;
+        ag::check(f.n.flow.poll==(poll?200:0)&&f.n.flow.land==(land?100:0)&&
+                  f.n.money()+collected==before,
+                  "direct tax fixture did not collect the intended tax bases");
+        ag::households_close(f.n,f.b,0);
+        ag::check(f.n.money()+collected==before,
+                  "weekly household recording lost cash or changed government receipts");
+        std::array<Q,2> delta{};
+        for(const auto& p:r.pop)if(p.id==rural||p.id==urban)
+            delta[p.id==urban?1:0]=p.week_income-1'100;
+        return delta;
+    };
+    const auto no_tax=run(0,0);
+    const auto poll=run(1'000,0);
+    const auto land=run(0,1'000);
+    ag::check(no_tax==std::array<Q,2>{1'000,1'000}&&
+              poll==std::array<Q,2>{900,900}&&land==std::array<Q,2>{900,1'000},
+              "paid poll or land tax was absent from weekly disposable income");
+}
 } // namespace society_test
 
 static void check_aggregate_society(){
+    society_test::weekly_disposable_income_includes_direct_taxes();
     society_test::vacancies();
     society_test::household_orders();
     society_test::cross_region_pay();
