@@ -326,6 +326,111 @@ static void check_health_enactment(){
               "abolished public healthcare retained a mortality effect");
     }
 }
+static void check_aggregate_consumption_tax_order(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;
+    opening.taxation="consumption_based_taxation";
+    auto taxed=ag::start(opening);
+    auto untaxed=ag::start(opening);
+    taxed.advance_day();
+    untaxed.advance_day();
+    const auto core=[](const daily::World& w)->const auto& {
+        return w.engine().base().core().core();
+    };
+    // Under the standard opening law grain is traded, but costs 500
+    // Authority and the government only has 450. The whole day rolls back.
+    auto denied=ag::start();
+    denied.advance_day();
+    const auto choices=core(denied).p1_consumption_tax_choices("A");
+    const auto available=core(denied).p1_authority_budget("A").available;
+    check(choices.contains("grain")&&available>=0&&
+          core(denied).p1_consumption_tax_authority_cost("A","grain")>available,
+          "consumption tax rejection fixture lacks traded, unaffordable grain");
+    const auto before_denial=daily::SnapshotCodec::encode(denied);
+    phasegh::World::Plan rejected_order;
+    const auto rejected_day=denied.day_index();
+    rejected_order[9].push_back([rejected_day](phasegh::Stage& stage) {
+        stage.phase_c().set_executive_consumption_tax("A","HEAD","grain",true,rejected_day);
+    });
+    bool refused=false;
+    try { denied.advance_day(rejected_order); }
+    catch(const std::exception& error) {
+        if(std::string_view(error.what()).find("insufficient unreserved national authority")==std::string_view::npos)
+            throw;
+        refused=true;
+    }
+    check(refused&&daily::SnapshotCodec::encode(denied)==before_denial,
+          "unaffordable consumption tax changed the national day");
+    const auto option=core(taxed).p1_consumption_tax_choices("A").at("food");
+    const auto budget=core(taxed).p1_authority_budget("A");
+    check(!option.active&&budget.available>=150&&
+          core(taxed).p1_consumption_tax_authority_cost("A","food")==150&&
+          economy_of(taxed).market[ag::food].taken>0,
+          "consumption tax fixture needs an affordable, traded aggregate food");
+    const auto money=core(taxed).cash("A")+core(taxed).cash("SECTOR");
+    const auto advance=[](daily::World& w,bool active) {
+        const auto today=w.day_index();
+        phasegh::World::Plan plan;
+        plan[9].push_back([today,active](phasegh::Stage& stage) {
+            stage.phase_c().set_executive_consumption_tax("A","HEAD","food",active,today);
+        });
+        w.advance_day(plan);
+    };
+    advance(taxed,true);
+    untaxed.advance_day();
+    check(core(taxed).p1_consumption_tax_choices("A").at("food").active&&
+          core(taxed).p1_authority_budget("A").reserved==budget.reserved+150&&
+          economy_of(taxed).flow.consumption==0&&
+          core(taxed).cash("A")==core(untaxed).cash("A"),
+          "aggregate consumption tax failed to reserve authority or taxed settled purchases retroactively");
+    const auto opening_treasury=core(taxed).cash("A");
+    taxed.advance_day();
+    untaxed.advance_day();
+    const auto& flow=economy_of(taxed).flow;
+    check(flow.consumption>0&&economy_of(untaxed).flow.consumption==0&&
+          core(taxed).cash("A")==opening_treasury+flow.receipts()-flow.expenses()+flow.raised-flow.redeemed&&
+          core(taxed).cash("A")+core(taxed).cash("SECTOR")==money,
+          "effective aggregate food tax did not settle real consumption into treasury");
+    advance(taxed,false);
+    check(!core(taxed).p1_consumption_tax_choices("A").at("food").active&&
+          core(taxed).p1_authority_budget("A").reserved==budget.reserved&&
+          economy_of(taxed).flow.consumption>0,
+          "consumption tax repeal failed to release authority or reversed settled purchases");
+    taxed.advance_day();
+    check(economy_of(taxed).flow.consumption==0&&
+          core(taxed).cash("A")+core(taxed).cash("SECTOR")==money,
+          "repealed consumption tax still collected from later purchases");
+
+    // Allocate the same food to a business, public procurement and a
+    // household, with only half of each order delivered. Tax just the
+    // household's five paid units, not the full order or the other buyers.
+    society_test::Fixture f;
+    auto& region=f.n.states[0];
+    const auto buyer=f.seed(0,ag::seekers,10,false);
+    auto it=std::find_if(region.pop.begin(),region.pop.end(),
+                         [buyer](const auto& p){return p.id==buyer;});
+    check(it!=region.pop.end(),"missing consumption tax fixture household");
+    const auto initial_cash=it->cash;
+    ag::Book book;
+    book.needs.resize(region.pop.size());
+    book.next_cost.resize(region.pop.size());
+    book.needs[static_cast<std::size_t>(it-region.pop.begin())][ag::food]=10;
+    book.inputs[ag::bakery][ag::food]=10;
+    book.civil[ag::food]=book.civil_requested[ag::food]=10;
+    auto& quote=region.market[ag::food];
+    quote.price=10;quote.buy=30;quote.taken=15;
+    region.collection=100;
+    f.law.taxable[ag::food]=true;
+    f.law.goods_tax=250'000;
+    ag::Observation today;
+    ag::Q treasury=1000;
+    ag::settle(f.n,f.b,book,0,f.law,treasury,today);
+    check(region.sites[ag::bakery].cost==50&&f.n.flow.procurement==50&&
+          it->spent==50&&it->cash==initial_cash-50-12&&f.n.flow.consumption==12,
+          "aggregate consumption tax included non-household or undelivered food");
+}
+
+
 static void check_aggregate(){
     namespace ag=vic25::aggregate;
     check(ag::policy::private_allocation("laissez_faire")==75&&
@@ -339,6 +444,7 @@ static void check_aggregate(){
     check_wage_support_enactment();
     check_independent_public_payroll();
     check_tariff_authority_matches_effective_trade_law();
+    check_aggregate_consumption_tax_order();
     check_school_identity_effects();
     auto world=aggregate::start();
     check_factory_staffing(world);
