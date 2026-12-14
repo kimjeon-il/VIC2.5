@@ -378,6 +378,49 @@ inline void public_service_inputs_are_local_to_each_service(){
               "school and hospital capacity responded to the other service's supplies");
 }
 
+inline void public_office_uses_its_own_supplies(){
+    const auto run=[](bool staffed,bool office_supplies,bool other_supplies){
+        Fixture f;
+        auto& r=f.n.states[0];
+        for(int site:{ag::office,ag::hospital,ag::barracks}){
+            if(site==ag::office&&!staffed)continue;
+            const Q workers=site==ag::barracks?8:2;
+            const auto id=f.seed(0,site,workers,false);
+            for(auto& p:r.pop)if(p.id==id)p.pay=32;
+            f.b.hire(id,workers,std::string(ag::regions[0])+":"+ag::names[site],
+                     ag::occupation(site,0),30*32,{});
+        }
+        Q treasury=10'000;
+        ag::Book book;
+        ag::services(f.n,f.b,book,0,f.law,treasury);
+        ag::check(f.n.jobs(f.b,0,ag::office)==(staffed?2:0)&&
+                  book.civil[ag::wood]&&book.civil[ag::tools]&&book.civil[ag::steel]&&
+                  book.civil[ag::food]&&book.civil[ag::clothes],
+                  "office procurement fixture did not isolate the funded supplies");
+        book.needs.resize(r.pop.size());
+        book.next_cost.resize(r.pop.size());
+        Q delivered=0;
+        for(int g=0;g<ag::goods;++g){
+            const bool office_good=g==ag::wood||g==ag::tools;
+            auto& q=r.market[g];
+            q.taken=(office_good?office_supplies:other_supplies)?q.buy:0;
+            delivered+=q.taken*q.price;
+        }
+        ag::Observation today;
+        ag::settle(f.n,f.b,book,0,f.law,treasury,today);
+        ag::check(f.n.flow.procurement==delivered&&
+                  treasury==10'000-f.n.flow.civil-f.n.flow.army-delivered,
+                  "office procurement debits or refunds disagreed with delivered goods");
+        return r.civil;
+    };
+    ag::check(run(true,true,true)==2&&run(true,false,false)==0&&run(false,true,true)==0,
+              "office procurement controls did not span full, empty and unstaffed operation");
+    const auto unrelated_only=run(true,false,true);
+    const auto office_only=run(true,true,false);
+    ag::check(unrelated_only==0&&office_only==2,
+              "office operation depended on unrelated clinic or barracks supplies");
+}
+
 inline void poor_relief_reaches_actual_jobless(){
     const auto run=[](bool enabled,bool have_seekers,bool canceled_shift,Q cap=20,Q opening_cash=10'000){
         Fixture f;
@@ -519,4 +562,5 @@ static void check_aggregate_society(){
     society_test::wage_support_after_payroll();
     society_test::poor_relief_reaches_actual_jobless();
     society_test::public_service_inputs_are_local_to_each_service();
+    society_test::public_office_uses_its_own_supplies();
 }
