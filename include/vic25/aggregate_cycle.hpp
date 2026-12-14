@@ -8,7 +8,7 @@ namespace vic25::aggregate {
 // in this scratch book is an inventory, receivable or persistent contract.
 struct Book {
     std::vector<Basket> needs;
-    std::vector<Q> next_cost,received;
+    std::vector<Q> next_cost,received,paid_direct_tax;
     std::array<Basket,construction> inputs{};
     std::array<Q,construction> reserve{};
     Basket civil{},civil_requested{},works{},upkeep{};
@@ -623,6 +623,7 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     auto& r=n.states[k];
     support_dependents(r,b,book,n.population(b,k));
     book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
+    book.paid_direct_tax.assign(r.pop.size(),0);
     // Round the region's demand once per category. Changing the number
     // of cultures must not create a full staple order per tiny group.
     Basket fractions{};
@@ -634,9 +635,11 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         const auto count=b.slice(p.id).count;
         const auto poll=law.capitation&&i!=dependents?std::min(p.cash,pct(count*law.capitation/1000,r.collection)):0;
         p.cash-=poll;n.flow.poll+=poll;
+        book.paid_direct_tax[j]=poll;
         if(law.land_tax&&(i<=plantation||i==subsistence)){
             const auto land=std::min(p.cash,pct(count*law.land_tax/1000,r.collection));
             p.cash-=land;n.flow.land+=land;
+            book.paid_direct_tax[j]+=land;
         }
         const auto basket=[&](Q standard,Basket& remainder){
             const auto units_for=[&](Good key,Q numerator,Q divisor){
@@ -826,13 +829,18 @@ inline void reprice(const Nation& n,Region& r){
     }
 }
 
-inline void households_close(Nation& n,const phaseb::World& b,int k){
+inline void households_close(Nation& n,const phaseb::World& b,int k,
+                             const std::vector<Q>& paid_direct_tax={}){
     auto& r=n.states[k];
     Q standard=0;
-    for(auto& p:r.pop)if(p.id){
+    for(std::size_t j=0;j<r.pop.size();++j){
+        auto& p=r.pop[j];if(!p.id)continue;
         const int i=p.site;
         const Q count=b.slice(p.id).count;
-        p.week_income+=p.income; // includes today's net distribution
+        const Q tax=j<paid_direct_tax.size()?paid_direct_tax[j]:0;
+        // Cash already reflects the actual debit. Record it once in the
+        // separate weekly flow used to forecast household buying power.
+        p.week_income=std::max<Q>(0,p.week_income+p.income-tax);
         const Q reserve=std::max(count*50,p.needs*4);
         const Q saving=std::max<Q>(0,p.cash-reserve)/(i==owners?8:30);
         const Q equity=pct(saving,policy::equity_share(n.pool,n.liquidity,n.savings,n.investment.site>=0));
@@ -980,7 +988,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     companies_close(n,b,law,treasury);
     for(int k=0;k<2;++k){
         support_dependents(n.states[k],b,books[k],n.population(b,k));
-        households_close(n,b,k);
+        households_close(n,b,k,books[k].paid_direct_tax);
     }
     treasury+=n.flow.receipts();
     today.added=n.value_added;
