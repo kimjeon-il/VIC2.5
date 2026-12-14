@@ -370,8 +370,9 @@ public:
         } else if(action=="military-wage") {
             ensure(value>=0&&value<5,"invalid military pay");n.military=value;
         } else if(action=="tariff") {
-            ensure(value>=0&&value<=50&&p2_selected_law("A","trade_policy")!="free_trade"&&
-                   p2_selected_law("A","trade_policy")!="isolationism","invalid tariff");
+            const auto trade_policy=p2_selected_law("A","trade_policy");
+            ensure(value>=0&&value<=50&&trade_policy!="free_trade"&&
+                   trade_policy!="isolationism"&&trade_policy!="sakoku","invalid tariff");
             n.duty=value;
         } else if(action=="subsidy") {
             ensure(value>=0&&value<=500,"invalid subsidy ceiling");n.subsidy=value;
