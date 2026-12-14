@@ -661,6 +661,7 @@ public:
     [[nodiscard]] phasec::IntegratedWorld& phase_c() { return spatial_.phase_c(); }
     [[nodiscard]] const DiplomacyState& diplomacy() const { return diplomacy_; }
     [[nodiscard]] const TradeState& commerce() const { return trade_; }
+    void national_cycle(bool population_only);
     void record_infamy(const std::string&,const std::string&,
                        const std::string&,std::int64_t);
     void phase_time_infamy_decay(
@@ -1886,6 +1887,17 @@ public:
     [[nodiscard]] InfluenceView trade_influence(const std::string& source,
                                                   const std::string& target) const {
         InfluenceView view;
+        if(const auto& national=base().core().core().national_economy();
+           national&&(target=="A"||target=="B")){
+            for(int g=0;g<aggregate::goods;++g){
+                const auto& q=national->market[g];
+                const auto units=target=="A"?q.imports:q.exports;
+                view.target_total_imports=phaseb::add_checked(view.target_total_imports,
+                    phaseb::mul_checked(units,national->trade_price(g)));
+            }
+            if((target=="A"&&source=="B")||(target=="B"&&source=="A"))
+                view.bilateral_imports=view.target_total_imports;
+        }
         for(const auto& fill:trade_.fills) {
             if(fill.buyer_country!=target ||
                fill.seller_country==target)continue;

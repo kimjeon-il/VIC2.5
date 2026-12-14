@@ -165,7 +165,7 @@ inline void IntegratedWorld::p1_schedule_mandate(
     ensure(today>=0&&!policy.id.empty()&&!policy.country.empty()&&
            !policy.target.empty()&&!policy.legal_basis.empty()&&
            governments_.contains(policy.country)&&
-           governments_.at(policy.country).prime_minister==prime&&
+           executive_head(policy.country)==prime&&
            p1_constitutions_.contains(policy.country)&&
            policy.kind<=P1MandateKind::suppress_interest_group,
            "P1 unauthorized policy or unknown constitutional country");
@@ -215,7 +215,7 @@ inline void IntegratedWorld::p1_schedule_mandate_termination(
         const std::string& prime,std::int64_t today) {
     require_stage({9});
     ensure(governments_.contains(country)&&
-           governments_.at(country).prime_minister==prime&&
+           executive_head(country)==prime&&
            p1_active_mandates_.contains(id)&&
            p1_active_mandates_.at(id).country==country&&today>=0,
            "P1 only actual government's decree may be withdrawn");

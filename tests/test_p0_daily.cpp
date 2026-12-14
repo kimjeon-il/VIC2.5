@@ -318,6 +318,124 @@ static void public_employment_pays_net_without_self_tax_revenue() {
                      daily::SnapshotCodec::encode(arrears_replay.world()),
                  "public same-wallet arrears must survive exact resume");
 }
+static void actual_living_conditions_use_complete_weeks() {
+    phasec::HouseholdLiving sample;
+    for(int day=0;day<7;++day)sample.observe(day,10,10000,101,80,100);
+    require_test(sample.grade==0&&sample.realized_bp==10000,"101% must not upgrade");
+    for(int day=7;day<14;++day)sample.observe(day,10,10000,102,80,100);
+    require_test(sample.grade==1&&sample.realized_bp==10000,"102% must fund only future needs");
+    for(int day=14;day<21;++day)sample.observe(day,10,10000,98,100,120);
+    require_test(sample.grade==1&&sample.realized_bp>10000,"98% threshold or actual consumption");
+    for(int day=21;day<28;++day)sample.observe(day,10,5000,200,100,120);
+    require_test(sample.grade==0&&sample.realized_bp<10000,"income without real deliveries");
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("MILL",500);core.seed_actor("SELLER",0);
+    core.seed_government("A","HEAD","PM",5,3);core.seed_country_income_tax("A",0);
+    const auto worker=people(gh,"R",1,"worker");
+    auto& pop=core.seed_population();
+    const auto h=pop.slice(worker).key.household;
+    pop.hire(worker,1,"MILL","worker",310,{});
+    for(const auto* good:{"food","furniture"}) {
+        core.seed_market("R",good,2,2,2);
+        core.seed_stock("SELLER","R",good,20);
+    }
+    p0::Policies options; options.adaptive_households=true;
+    options.monthly_clothing_units_per_person=0;
+    p0::DailyGame game(daily::World::adopt(std::move(gh),21),options);
+    for(int d=0;d<5;++d)game.advance_day();
+    p0::DailyGame again(daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world())),options);
+    for(int d=5;d<8;++d){game.advance_day();again.advance_day();}
+    require_test(c(game).household_grade(h)==1&&c(game).stock("SELLER","R","furniture")==19&&
+        c(game).cash("SELLER")==18&&c(game).financial().balanced()&&
+        daily::SnapshotCodec::encode(game.world())==daily::SnapshotCodec::encode(again.world()),
+        "weekly household promotion did not become a real market order after reload");
+}
+static void wage_origin_survives_late_payment() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("OWNER",90);core.seed_actor("MILL",10);
+    core.seed_government("A","HEAD","PM",5,3);
+    core.seed_country_income_tax("A",200'000);
+    core.p1_set_incorporation("R",false);
+    const auto worker=people(gh,"R",1,"worker");
+    auto& pop=core.seed_population();
+    const auto wallet="HH:"+std::to_string(pop.slice(worker).key.household);
+    pop.hire(worker,1,"MILL","worker",3100,{});
+    auto world=daily::World::adopt(std::move(gh),21);
+    phasegh::World::Plan accrue;
+    accrue[5].push_back([worker,day=world.day_index()](phasegh::Stage& s) {
+        auto& c=s.phase_c();
+        c.phase_time_accrue_live_contract_wage(worker,"MILL","JAN",1,31,day,"manufacturing");
+        c.phase_time_settle_wage_arrears(day);
+    });
+    accrue[9].push_back([](phasegh::Stage& s) {s.phase_c().p1_set_incorporation("R",true);});
+    world.advance_day(accrue);
+    auto again=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(world));
+    phasegh::World::Plan settle;
+    settle[5].push_back([day=world.day_index()](phasegh::Stage& s) {
+        auto& c=s.phase_c();
+        c.pay("OWNER","MILL",90);
+        c.phase_time_settle_wage_arrears(day);
+    });
+    world.advance_day(settle);again.advance_day(settle);
+    const auto& live=world.engine().base().core().core();
+    require_test(live.cash(wallet)==100&&live.cash("A")==0&&live.wage_arrears().empty()&&
+        daily::SnapshotCodec::encode(world)==daily::SnapshotCodec::encode(again),
+        "later incorporation must not tax pre-incorporation wage debt");
+}
+static void bond_buyer_preserves_funded_payroll() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("BIDDER",50);
+    core.seed_government("A","HEAD","PM",5,3);core.seed_country_income_tax("A",0);
+    const auto worker=people(gh,"R",1,"worker");
+    core.seed_population().hire(worker,1,"BIDDER","worker",310,{});
+    p0::Policies p;
+    p.daily_food_units_per_person=p.monthly_clothing_units_per_person=0;
+    p.sovereign_financing.push_back({"A","BIDDER",50,0,50,50,100'000,90});
+    p0::DailyGame game(daily::World::adopt(std::move(gh),12),p);
+    game.advance_day();
+    const auto& live=c(game);
+    require_test(live.sovereign_bond_principal("A")==40&&live.cash("BIDDER")==0&&
+        live.outstanding_worker_wages("BIDDER")==0&&live.cash("A")==40&&live.financial().balanced(),
+        "a bond subscription spent today's earned payroll");
+}
+static void protect_today_coupon_from_discretionary_spending() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    geo.seed_province(1,"R","A");geo.seed_unit(1,"A","R");geo.seed_assignment(1,1);
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("BUYER",365);
+    core.seed_actor("WORKS",0);core.seed_actor("PROGRAM",0);
+    core.seed_government("A","HEAD","PM",5,3);
+    auto world=daily::World::adopt(std::move(gh),143);
+    phasegh::World::Plan issue;
+    issue[1].push_back([day=world.day_index()](phasegh::Stage& s){
+        s.phase_c().issue_sovereign_bond("ONE","A","PM","BUYER",365,1'000'000,day,day+365);
+    });
+    issue[5].push_back([](phasegh::Stage& s){s.phase_c().pay("A","WORKS",364);});
+    world.advance_day(issue);
+    p0::Policies rules;
+    rules.public_budget.push_back({"A","PROGRAM",10,0});
+    p0::DailyGame game(std::move(world),rules);
+    require_test(c(game).sovereign_service_due("A",game.world().day_index())==1,
+                 "unissued or already-paid interest entered today's forecast");
+    game.advance_day();
+    require_test(c(game).cash("PROGRAM")==0&&c(game).cash("BUYER")==1&&
+                 c(game).country_fiscal("A").unpaid_coupons==0&&c(game).financial().balanced(),
+                 "optional service consumed a due coupon");
+    game.advance_day();
+    require_test(c(game).country_fiscal("A").unpaid_coupons==1&&
+                 c(game).sovereign_service_due("A",game.world().day_index())==2,
+                 "treasury shortfall must retain prior debt plus today's accrual once");
+}
 static void small_public_wages_reduce_expense_without_recording_tax_revenue() {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -4769,6 +4887,10 @@ int main(){
         fitting_purchase_requires_wages_and_consumes_real_stock();
         independent_workshop_must_pay_for_its_real_inputs();
         public_employment_pays_net_without_self_tax_revenue();
+        actual_living_conditions_use_complete_weeks();
+        wage_origin_survives_late_payment();
+        bond_buyer_preserves_funded_payroll();
+        protect_today_coupon_from_discretionary_spending();
         small_public_wages_reduce_expense_without_recording_tax_revenue();
         automatic_wage_withholding_rereads_office_funding();
         civilian_payroll_changes_actual_prestige();

@@ -1,0 +1,659 @@
+#pragma once
+#include "vic25/aggregate_campaign.hpp"
+#include <iostream>
+#include "test_aggregate_balance.hpp"
+#include "test_aggregate_social.hpp"
+static const aggregate::Nation& economy_of(const daily::World& w) {
+    return w.engine().base().core().core().national_economy().value();
+}
+static void check_factory_staffing(const daily::World& opening){
+    namespace ag=vic25::aggregate;
+    const auto run=[&](bool mechanized,bool electricity){
+        auto n=economy_of(opening);
+        auto people=opening.engine().base().core().core().people();
+        const auto before=n.money();
+        ag::Rules law;
+        law.civil_wage=32;law.mechanized=mechanized;
+        auto& r=n.states[1];
+        r.market[ag::power].price=1;
+        r.market[ag::power].sell=electricity?500:0;
+        ag::labor(n,people,1,law);
+        check(people.population()==4934&&n.money()==before,"factory change moved population or created cash");
+        ag::Book book;
+        ag::produce(n,people,book,1,law);
+        ag::Q payroll=0;
+        for(int i=ag::mill;i<=ag::bakery;++i){
+            const auto& s=r.sites[i];
+            const auto staff=ag::jobs_per_level(i,s.advanced);
+            const auto& recipe=ag::recipes.at(i);
+            check(s.advanced==(mechanized&&electricity)&&staff<32&&
+                  n.jobs(people,1,i)==staff*s.levels&&s.cost==ag::payroll(r,people,i),
+                  "factory method did not change hiring and payroll together");
+            check(s.produced>=s.levels*recipe.volume&&
+                  book.inputs[i][recipe.input]==s.levels*recipe.need&&
+                  book.inputs[i][ag::power]==(s.advanced?24*s.levels:0),
+                  "factory cut output or primary inputs along with staff");
+            check(ag::output_at(i,s.advanced,staff/2)<=ag::output_at(i,s.advanced,staff)/2&&
+                  ag::input_orders(i,s.advanced,staff/2)[recipe.input]==(recipe.need+1)/2,
+                  "partial crew produced a full level");
+            payroll+=s.cost;
+        }
+        return payroll;
+    };
+    const auto basic=run(false,true);
+    check(run(true,true)<basic&&run(true,false)==basic,"factory labour saving without power");
+    check(ag::jobs_per_level(ag::mine,true)==32&&ag::jobs_per_level(ag::construction)==32&&
+          ag::jobs_per_level(ag::office)==16,"factory rules leaked into other sectors");
+}
+static void promulgate_service_law(daily::World& world,std::string domain,std::string choice){
+    const auto today=world.day_index();
+    phasegh::World::Plan plan;
+    plan[9].push_back([today,domain,choice](phasegh::Stage& s){
+        auto& state=s.phase_c();
+        phasec::P2Bill bill;
+        bill.id="service-test:"+choice;bill.country="A";bill.proposer="HEAD";
+        bill.legal_basis="valley:charter";bill.effective_day=today+1;
+        bill.proposed_base={"service-statute:"+choice,"A",domain,"national",choice,"valley:charter"};
+        state.p2_submit_bill(bill,today);
+        state.p2_approve_bill(bill.id,{});
+        state.p2_promulgate_bill(bill.id,"HEAD",today);
+    });
+    world.advance_day(plan);
+}
+
+// The law takes effect on the following day, before paid school operation.
+static void check_school_enactment(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+    world.advance_day();
+    const auto& before=economy_of(world);
+    const auto buildings=before.states[0].sites[ag::school].levels;
+    const auto money=core().cash("A")+core().cash("SECTOR");
+    check(buildings>0&&before.states[0].education>0&&before.jobs(core().people(),0,ag::school)>0,
+          "school law fixture needs an operating public school");
+    promulgate_service_law(world,"education_system","no_schools");
+    const auto& pending=economy_of(world);
+    check(core().p2_selected_law("A","education_system")=="public_schools"&&
+          pending.jobs(core().people(),0,ag::school)>0,
+          "promulgation closed the school before the law took effect");
+    world.advance_day();
+    const auto& after=economy_of(world);
+    check(core().p2_selected_law("A","education_system")=="no_schools",
+          "school law fixture did not enact abolition");
+    check(after.states[0].sites[ag::school].levels==buildings&&
+          after.jobs(core().people(),0,ag::office)>0&&
+          core().cash("A")+core().cash("SECTOR")==money&&
+          core().people().population()==after.population_at_start+after.births-after.deaths,
+          "closing education affected unrelated services, buildings, cash or people");
+    for(int k=0;k<2;++k)
+        check(!after.jobs(core().people(),k,ag::school)&&!after.states[k].education,
+              "abolished school still employed staff or delivered education");
+
+    promulgate_service_law(world,"education_system","public_schools");
+    check(core().p2_selected_law("A","education_system")=="no_schools"&&
+          !economy_of(world).jobs(core().people(),0,ag::school),
+          "the school reopened before the new public school law took effect");
+    world.advance_day();
+    check(core().p2_selected_law("A","education_system")=="public_schools",
+          "school law fixture did not restore public schooling");
+    for(int i=0;i<6&&!economy_of(world).states[0].education;++i)world.advance_day();
+    const auto& restored=economy_of(world);
+    check(restored.states[0].sites[ag::school].levels==buildings&&
+          restored.jobs(core().people(),0,ag::school)>0&&restored.states[0].education>0&&
+          core().cash("A")+core().cash("SECTOR")==money&&
+          core().people().population()==restored.population_at_start+restored.births-restored.deaths,
+          "restored public school did not resume staffed service with the existing building");
+}
+// Exercise the default campaign and treasury, not only the services helper.
+static void check_independent_public_payroll(){
+    namespace ag=vic25::aggregate;
+    const auto run=[](int policy){
+        auto world=ag::start();
+        const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+        const auto total=core().cash("A")+core().cash("SECTOR");
+        const auto record=[&](){
+            const auto& n=economy_of(world);
+            ag::Q civil=0,army=0;
+            for(const auto& region:n.states){
+                for(int site=ag::office;site<ag::barracks;++site)
+                    civil+=ag::payroll(region,core().people(),site);
+                army+=ag::payroll(region,core().people(),ag::barracks);
+            }
+            check(civil>0&&army>0&&n.flow.civil==civil&&n.flow.army==army&&
+                  core().cash("A")+core().cash("SECTOR")==total,
+                  "public wage policy fixture did not settle both payrolls");
+            return std::array<ag::Q,2>{civil,army};
+        };
+        phasegh::World::Plan plan;
+        if(policy)plan[9].push_back([policy](phasegh::Stage& stage){
+            auto& state=stage.phase_c();
+            if(policy==1)
+                state.set_executive_government_wage_level("A","HEAD",phasec::GovernmentWageLevel::low);
+            else state.economic_order("HEAD","military-wage",4);
+        });
+        world.advance_day(plan);
+        const auto before=record();
+        world.advance_day();
+        return std::array{before,record()};
+    };
+    const auto base=run(0),civil=run(1),military=run(2);
+    check(civil[0]==base[0]&&military[0]==base[0],
+          "wage command changed a payroll already settled that day");
+    check(civil[1][0]<base[1][0]&&civil[1][1]==base[1][1]&&
+          military[1][1]>base[1][1]&&military[1][0]==base[1][0],
+          "public payroll policies did not affect their own workforce independently");
+}
+
+static void check_wage_support_enactment(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;
+    opening.welfare="no_social_security";
+    auto world=ag::start(opening);
+    const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+    const auto paid=[&](){return economy_of(world).flow.welfare;};
+    const auto money=[&](){return core().cash("A")+core().cash("SECTOR");};
+    const auto total=money();
+    world.advance_day();
+    check(!paid(),"no-social-security opening paid a wage subsidy");
+    promulgate_service_law(world,"welfare","wage_subsidies");
+    check(core().p2_selected_law("A","welfare")=="no_social_security"&&!paid(),
+          "wage subsidy paid before the welfare law took effect");
+    world.advance_day();
+    check(core().p2_selected_law("A","welfare")=="wage_subsidies",
+          "wage subsidy fixture did not enact the law");
+    check(paid()>0&&money()==total,
+          "effective wage subsidy did not pay through the aggregate fiscal ledger");
+    promulgate_service_law(world,"welfare","no_social_security");
+    check(core().p2_selected_law("A","welfare")=="wage_subsidies",
+          "wage subsidy repeal took effect on promulgation day");
+    world.advance_day();
+    check(core().p2_selected_law("A","welfare")=="no_social_security"&&!paid()&&money()==total,
+          "repealed wage subsidy still spent money or broke cash conservation");
+}
+
+// Follow the campaign's staffed school rates into the same month-end
+// calculation, using matched eligible groups rather than PORT's homeland.
+static void check_school_identity_effects(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto rates=[&](){
+        const auto& domain=world.engine().base().core();
+        return phasegh::domestic_rules(domain.core(),economy_of(world),domain.state(),true);
+    };
+    const auto verify_month=[&](const ag::Rules& policy,ag::Q assimilation,ag::Q conversion){
+        society_test::Fixture f;
+        f.law.participation=0;
+        // The second cohort is a no-seat control with identical legal rights.
+        f.law.assimilation[0]=policy.assimilation[0];
+        f.law.conversion[0]=policy.conversion[0];
+        check(f.law.assimilation[0]==assimilation&&f.law.conversion[0]==conversion,
+              "campaign did not deliver the expected local school modifiers");
+        std::array<phaseb::Id,2> ids{};
+        for(int k=0;k<2;++k){
+            ids[k]=f.seed(k,ag::dependents,12,true);
+            auto& rights=f.law.rights[{k,"coastal","tide"}];
+            rights.known=true;rights.assimilate=true;rights.convert=true;
+            rights.assimilation_ppm=rights.conversion_ppm=1'000'000;
+        }
+        ag::population_close(f.n,f.b,f.law);
+        for(int k=0;k<2;++k)
+            for(const auto& cell:f.n.states[k].pop)if(cell.id==ids[k]){
+                check(cell.assimilate_credit==12*(1'000'000+(k?0:assimilation))/500&&
+                      cell.convert_credit==12*(1'000'000+(k?0:conversion))/500,
+                      "local school modifier reached the wrong monthly POP transition");
+            }
+        f.verify();
+    };
+    world.advance_day();
+    const auto public_rates=rates();
+    check(economy_of(world).states[0].education>0&&public_rates.assimilation[0]>0&&
+          public_rates.conversion[0]==0,"public school failed to provide only assimilation");
+    verify_month(public_rates,public_rates.assimilation[0],0);
+    promulgate_service_law(world,"education_system","no_schools");
+    world.advance_day();
+    const auto closed=rates();
+    for(int k=0;k<2;++k)
+        check(!economy_of(world).states[k].education&&!closed.assimilation[k]&&
+              !closed.conversion[k],"zero-seat region received a school identity modifier");
+    verify_month(closed,0,0);
+    promulgate_service_law(world,"education_system","religious_schools");
+    world.advance_day();
+    for(int i=0;i<6&&!economy_of(world).states[0].education;++i)world.advance_day();
+    const auto religious=rates();
+    check(economy_of(world).states[0].education>0&&religious.conversion[0]>0&&
+          religious.assimilation[0]==0,"religious school failed to provide only conversion");
+    verify_month(religious,0,religious.conversion[0]);
+}
+
+static void check_tariff_authority_matches_effective_trade_law(){
+    namespace ag=vic25::aggregate;
+    const auto enact_trade=[](daily::World& world,std::string choice){
+        const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+        if(choice=="sakoku"){
+            // The catalog excludes open migration under sakoku. Start from
+            // compatible law before checking the actually effective trade policy.
+            promulgate_service_law(world,"migration","closed_borders");
+            world.advance_day();
+            check(core().p2_selected_law("A","migration")=="closed_borders",
+                  "trade law fixture failed to close migration before sakoku");
+            promulgate_service_law(world,"trade_policy","isolationism");
+            world.advance_day();
+        }
+        if(choice!="protectionism"){
+            promulgate_service_law(world,"trade_policy",choice);
+            world.advance_day();
+        }
+        check(core().p2_selected_law("A","trade_policy")==choice,
+              "trade law fixture did not enact the intended policy");
+    };
+    const auto order=[](daily::World& world,int rate){
+        const auto previous=economy_of(world).duty;
+        phasegh::World::Plan plan;
+        plan[9].push_back([rate](phasegh::Stage& stage){
+            stage.phase_c().economic_order("HEAD","tariff",rate);
+        });
+        try {
+            world.advance_day(plan);
+        } catch(const std::exception& error) {
+            if(std::string_view(error.what()).find("invalid tariff")==std::string_view::npos)throw;
+            check(economy_of(world).duty==previous,"rejected tariff changed the stored rate");
+            return false;
+        }
+        check(economy_of(world).duty==rate,"accepted tariff did not change the stored rate");
+        return true;
+    };
+    const auto allows=[&](std::string choice){
+        auto world=ag::start();
+        enact_trade(world,choice);
+        return order(world,20);
+    };
+    check(allows("protectionism")&&!allows("free_trade")&&!allows("isolationism"),
+          "existing trade-law tariff controls did not behave as expected");
+    // The superseded open-migration law remains in history. It must not
+    // retroactively conflict with the enacted law during validation or load.
+    auto closed=ag::start();
+    check(order(closed,20),"initial protectionist tariff was not accepted");
+    enact_trade(closed,"sakoku");
+    const auto saved=daily::SnapshotCodec::encode(closed);
+    auto reloaded=daily::SnapshotCodec::decode(saved);
+    closed.advance_day();
+    reloaded.advance_day();
+    check(daily::SnapshotCodec::encode(reloaded)==daily::SnapshotCodec::encode(closed),
+          "sakoku replay rejected a superseded migration law");
+    check(!order(closed,30),"sakoku accepted a tariff order while its market was closed");
+    promulgate_service_law(closed,"trade_policy","protectionism");
+    closed.advance_day();
+    check(closed.engine().base().core().core().p2_selected_law("A","trade_policy")=="protectionism"&&
+          economy_of(closed).duty==20&&order(closed,30),
+          "reopening failed to preserve the old tariff or accept a new one");
+}
+
+static void check_health_enactment(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto core=[&]() -> const auto& {return world.engine().base().core().core();};
+    const auto hospital_pay=[&](int k){
+        ag::Q wages=0;
+        for(const auto& p:economy_of(world).states[k].pop)
+            if(p.id&&p.site==ag::hospital)wages+=p.income;
+        return wages;
+    };
+    world.advance_day();
+    const auto& before=economy_of(world);
+    const auto buildings=before.states[1].sites[ag::hospital].levels;
+    const auto money=core().cash("A")+core().cash("SECTOR");
+    check(buildings>0&&before.states[1].health>0&&before.jobs(core().people(),1,ag::hospital)>0&&
+          hospital_pay(1)>0,"health law fixture needs a funded public hospital");
+    promulgate_service_law(world,"health_system","no_health_system");
+    check(core().p2_selected_law("A","health_system")=="public_health_insurance"&&hospital_pay(1)>0,
+          "promulgation cut public hospital payroll before the law took effect");
+    world.advance_day();
+    const auto& after=economy_of(world);
+    check(core().p2_selected_law("A","health_system")=="no_health_system",
+          "health law fixture did not enact abolition");
+    check(after.states[1].sites[ag::hospital].levels==buildings&&
+          after.jobs(core().people(),0,ag::office)>0&&
+          after.jobs(core().people(),0,ag::school)>0&&
+          core().cash("A")+core().cash("SECTOR")==money&&
+          core().people().population()==after.population_at_start+after.births-after.deaths,
+          "closing public healthcare affected unrelated services, buildings, cash or people");
+    for(int k=0;k<2;++k){
+        check(!after.jobs(core().people(),k,ag::hospital)&&!hospital_pay(k)&&!after.states[k].health,
+              "abolished public healthcare still employed staff, paid wages or delivered care");
+        check(!core().regional_effect_ppm("A",phasec::P1InstitutionKind::healthcare,
+                                         "state_mortality_mult",ag::regions[k]),
+              "abolished public healthcare retained a mortality effect");
+    }
+}
+static void check_aggregate_consumption_tax_order(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;
+    opening.taxation="consumption_based_taxation";
+    auto taxed=ag::start(opening);
+    auto untaxed=ag::start(opening);
+    taxed.advance_day();
+    untaxed.advance_day();
+    const auto core=[](const daily::World& w)->const auto& {
+        return w.engine().base().core().core();
+    };
+    // Under the standard opening law grain is traded, but costs 500
+    // Authority and the government only has 450. The whole day rolls back.
+    auto denied=ag::start();
+    denied.advance_day();
+    const auto choices=core(denied).p1_consumption_tax_choices("A");
+    const auto available=core(denied).p1_authority_budget("A").available;
+    check(choices.contains("grain")&&available>=0&&
+          core(denied).p1_consumption_tax_authority_cost("A","grain")>available,
+          "consumption tax rejection fixture lacks traded, unaffordable grain");
+    const auto before_denial=daily::SnapshotCodec::encode(denied);
+    phasegh::World::Plan rejected_order;
+    const auto rejected_day=denied.day_index();
+    rejected_order[9].push_back([rejected_day](phasegh::Stage& stage) {
+        stage.phase_c().set_executive_consumption_tax("A","HEAD","grain",true,rejected_day);
+    });
+    bool refused=false;
+    try { denied.advance_day(rejected_order); }
+    catch(const std::exception& error) {
+        if(std::string_view(error.what()).find("insufficient unreserved national authority")==std::string_view::npos)
+            throw;
+        refused=true;
+    }
+    check(refused&&daily::SnapshotCodec::encode(denied)==before_denial,
+          "unaffordable consumption tax changed the national day");
+    const auto option=core(taxed).p1_consumption_tax_choices("A").at("food");
+    const auto budget=core(taxed).p1_authority_budget("A");
+    check(!option.active&&budget.available>=150&&
+          core(taxed).p1_consumption_tax_authority_cost("A","food")==150&&
+          economy_of(taxed).market[ag::food].taken>0,
+          "consumption tax fixture needs an affordable, traded aggregate food");
+    const auto money=core(taxed).cash("A")+core(taxed).cash("SECTOR");
+    const auto advance=[](daily::World& w,bool active) {
+        const auto today=w.day_index();
+        phasegh::World::Plan plan;
+        plan[9].push_back([today,active](phasegh::Stage& stage) {
+            stage.phase_c().set_executive_consumption_tax("A","HEAD","food",active,today);
+        });
+        w.advance_day(plan);
+    };
+    advance(taxed,true);
+    untaxed.advance_day();
+    check(core(taxed).p1_consumption_tax_choices("A").at("food").active&&
+          core(taxed).p1_authority_budget("A").reserved==budget.reserved+150&&
+          economy_of(taxed).flow.consumption==0&&
+          core(taxed).cash("A")==core(untaxed).cash("A"),
+          "aggregate consumption tax failed to reserve authority or taxed settled purchases retroactively");
+    const auto opening_treasury=core(taxed).cash("A");
+    taxed.advance_day();
+    untaxed.advance_day();
+    const auto& flow=economy_of(taxed).flow;
+    check(flow.consumption>0&&economy_of(untaxed).flow.consumption==0&&
+          core(taxed).cash("A")==opening_treasury+flow.receipts()-flow.expenses()+flow.raised-flow.redeemed&&
+          core(taxed).cash("A")+core(taxed).cash("SECTOR")==money,
+          "effective aggregate food tax did not settle real consumption into treasury");
+    advance(taxed,false);
+    check(!core(taxed).p1_consumption_tax_choices("A").at("food").active&&
+          core(taxed).p1_authority_budget("A").reserved==budget.reserved&&
+          economy_of(taxed).flow.consumption>0,
+          "consumption tax repeal failed to release authority or reversed settled purchases");
+    taxed.advance_day();
+    check(economy_of(taxed).flow.consumption==0&&
+          core(taxed).cash("A")+core(taxed).cash("SECTOR")==money,
+          "repealed consumption tax still collected from later purchases");
+
+    // Allocate the same food to a business, public procurement and a
+    // household, with only half of each order delivered. Tax just the
+    // household's five paid units, not the full order or the other buyers.
+    society_test::Fixture f;
+    auto& region=f.n.states[0];
+    const auto buyer=f.seed(0,ag::seekers,10,false);
+    auto it=std::find_if(region.pop.begin(),region.pop.end(),
+                         [buyer](const auto& p){return p.id==buyer;});
+    check(it!=region.pop.end(),"missing consumption tax fixture household");
+    const auto initial_cash=it->cash;
+    ag::Book book;
+    book.needs.resize(region.pop.size());
+    book.next_cost.resize(region.pop.size());
+    book.needs[static_cast<std::size_t>(it-region.pop.begin())][ag::food]=10;
+    book.inputs[ag::bakery][ag::food]=10;
+    book.civil[ag::food]=book.civil_requested[ag::food]=10;
+    auto& quote=region.market[ag::food];
+    quote.price=10;quote.buy=30;quote.taken=15;
+    region.collection=100;
+    f.law.taxable[ag::food]=true;
+    f.law.goods_tax=250'000;
+    ag::Observation today;
+    ag::Q treasury=1000;
+    ag::settle(f.n,f.b,book,0,f.law,treasury,today);
+    check(region.sites[ag::bakery].cost==50&&f.n.flow.procurement==50&&
+          it->spent==50&&it->cash==initial_cash-50-12&&f.n.flow.consumption==12,
+          "aggregate consumption tax included non-household or undelivered food");
+}
+
+
+static void check_aggregate(){
+    namespace ag=vic25::aggregate;
+    check(ag::policy::private_allocation("laissez_faire")==75&&
+          ag::policy::private_allocation("interventionism")==50&&
+          ag::policy::private_allocation("traditionalism")==25,"law allocations");
+    check(ag::price(20,20,10)==35&&ag::price(20,10,20)==5&&ag::price(20,0,0)==20&&
+          ag::policy::throughput(100,0)==25&&ag::policy::throughput(95,40)==94,"price or shortage");
+    check_aggregate_society();
+    check_school_enactment();
+    check_health_enactment();
+    check_wage_support_enactment();
+    check_independent_public_payroll();
+    check_tariff_authority_matches_effective_trade_law();
+    check_aggregate_consumption_tax_order();
+    check_school_identity_effects();
+    auto world=aggregate::start();
+    check_factory_staffing(world);
+    const auto& opening=world.engine().base().core().core();
+    const auto cash=opening.cash("A")+opening.cash("SECTOR");
+    const auto population=opening.people().population();
+    std::string checkpoint;
+    balance_test::Annual first;
+    ag::Q automated_days=0;
+    for(int d=1;d<=366;++d){
+        world.advance_day();
+        const auto& c=world.engine().base().core().core();
+        const auto& n=economy_of(world);
+        first.add(n);
+        check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money(),"lost sector cash");
+        check(c.people().population()==population+n.births-n.deaths,"lost population");
+        for(int k=0;k<2;++k)for(int i=ag::mill;i<=ag::bakery;++i){
+            const auto& s=n.states[k].sites[i];
+            const auto capacity=ag::job_capacity(i,s);
+            check(n.jobs(c.people(),k,i)<=capacity,"factory has too many workers");
+            if(s.advanced&&s.produced)++automated_days;
+        }
+        check(c.physical_inventory().empty()&&c.facilities().empty(),"detailed path ran");
+        check(c.p3_attitudes().size()==c.people().slices().size(),"POP political projection");
+        ag::Q imports=0;
+        for(int i=0;i<ag::goods;++i)imports+=n.market[i].imports*n.trade_price(i);
+        check(world.engine().trade_influence("B","A").bilateral_imports==imports,
+              "unsettled foreign exposure");
+        check(n.market[ag::power].imports==0&&n.market[ag::power].exports==0,"nonlocal electricity");
+        if(d==1){
+            check(n.states[0].health==0&&n.states[1].health>0&&n.states[0].education>0,
+                  "public services need local staff and supplies");
+            check(n.states[0].sites[ag::subsistence].levels==n.states[0].arable-n.states[0].used(),
+                  "subsistence must only use free land");
+        }
+        if(d==47)checkpoint=daily::SnapshotCodec::encode(world);
+        if(d==53){
+            auto copy=daily::SnapshotCodec::decode(checkpoint);
+            for(int i=0;i<6;++i)copy.advance_day();
+            check(daily::SnapshotCodec::encode(copy)==daily::SnapshotCodec::encode(world),"aggregate replay");
+        }
+        if(d==1||d==30||d==62||d==90||d==180||d==366){
+            for(int i=0;i<aggregate::companies;++i){
+                const auto& f=n.firms[i];
+                if(f.generation)std::cerr<<"  "<<aggregate::firm_names[i]<<" cash "<<f.cash
+                    <<" profit "<<f.profit<<" debt "<<f.debt<<" dividend "<<f.dividend<<'\n';
+            }
+            std::cerr<<"national day "<<d<<" foreign "<<n.foreign<<" bank "<<n.liquidity<<" cash "<<c.cash("A")<<" debt "<<n.debt()<<" default "<<n.defaults
+                     <<" output "<<n.value_added<<" private "<<n.completed<<" public "<<n.public_done
+                     <<" firms "<<n.founded<<" failures "<<n.failed<<" tech "<<n.study
+                     <<" unemployment "<<n.jobless(c.people(),0)+n.jobless(c.people(),1)
+                     <<" trade "<<n.sea.used<<" freight "<<n.inland.used<<" pool "<<n.pool
+                     <<" income "<<n.flow.receipts()<<" costs "<<n.flow.expenses()<<'\n';
+        }
+    }
+    const auto& end=economy_of(world);
+    balance_test::project(world,first);
+    {
+        ag::Nation test;
+        test.public_work={0,ag::mill,ag::state,0};
+        test.firms[ag::state].active=true;
+        ag::Q grant=5000;
+        ag::finish(test,test.public_work,true,ag::work_required,grant);
+        check(test.firms[ag::state].cash==4000&&grant==1000&&
+              test.flow.construction_paid==4000&&test.states[0].sites[ag::mill].levels==1,
+              "public plant needs funded operating capital");
+    }
+    check(end.firms[ag::industrial].generation&&end.debt()==world.engine().base().core().core().country_fiscal("A").total_debt(),
+          "national debt mismatch");
+    auto fixture=ag::start();
+    fixture.advance_day();
+    const auto& b=fixture.engine().base().core().core().people();
+    for(const auto& state:economy_of(fixture).states){
+        ag::Q owners=0;
+        for(auto culture:{"valley","coastal"}){
+            std::array<ag::Q,2> roles{};
+            for(const auto& p:state.pop)if(p.id&&p.site==ag::owners&&ag::identity(b,p.id).culture==culture)
+                roles.at(p.role)+=b.slice(p.id).count;
+            check(roles[0]>0&&roles[1]>0,"culture determined the occupation of every owner");
+            owners+=roles[0]+roles[1];
+        }
+        check(owners==45,"opening diversity changed the number of property owners");
+    }
+    balance_test::check_recovery(fixture);
+    ag::Opening legacy;legacy.diverse=false;
+    auto old=ag::start(legacy);
+    balance_test::check_history(economy_of(old),old.engine().base().core().core().people(),true);
+    balance_test::check_tax_choice();
+    {
+        auto pensions=economy_of(fixture);
+        pensions.flow={};
+        pensions.flow.raised=100;
+        ag::Q available=110;
+        pensions.states[0].relief=2;pensions.states[1].relief=3;
+        const auto household_cash=[&](int k){
+            ag::Q amount=0;
+            for(const auto& p:pensions.states[k].pop)if(p.id&&p.site==ag::dependents)amount+=p.cash;
+            return amount;
+        };
+        const auto first=household_cash(0),second=household_cash(1);
+        ag::pensions(pensions,b,available);
+        check(available==100&&pensions.flow.welfare==10&&pensions.flow.unfunded==10&&
+              household_cash(0)-first==4&&
+              household_cash(1)-second==6,"loan-funded or uneven pensions");
+        ag::Opening lean;lean.cash=0;
+        auto pension=ag::start(lean);
+        lean.welfare="no_social_security";
+        auto control=ag::start(lean);
+        pension.advance_day();control.advance_day();
+        check(!economy_of(pension).flow.welfare&&economy_of(pension).flow.raised>0&&
+              economy_of(pension).flow.raised==economy_of(control).flow.raised,
+              "pension demand raised borrowing");
+    }
+    const auto route_test=[&](bool rail,bool closed,bool blockade){
+        auto n=economy_of(fixture);
+        for(auto& r:n.states)for(auto& q:r.market)q={};
+        n.states[0].market[ag::ore].sell=500;
+        n.states[0].market[ag::ore].price=10;
+        n.states[1].market[ag::ore].buy=500;
+        n.states[1].market[ag::ore].price=35;
+        n.inland.cut=closed;
+        n.states[0].rail=rail?2:0;
+        ag::Rules rules;
+        rules.blockade=blockade;
+        ag::clear(n,rules,b);
+        return n;
+    };
+    const auto road=route_test(false,false,true);
+    const auto rail=route_test(true,false,true);
+    const auto sea=route_test(false,true,false);
+    const auto isolated=route_test(false,true,true);
+    check(rail.inland.used>road.inland.used&&rail.inland.freight<road.inland.freight&&
+          rail.states[1].access>road.states[1].access&&sea.sea.used>0&&
+          !isolated.market[ag::ore].taken&&!isolated.sea.used,"capacity or blockade bypass");
+    {
+        ag::Opening rural;rural.taxation="land_based_taxation";rural.land="homesteading";
+        rural.economic_system="laissez_faire";rural.welfare="no_social_security";
+        auto contrasting=ag::start(rural);
+        contrasting.advance_day();
+        const auto& other=economy_of(contrasting);
+        check(other.flow.land>0&&!other.flow.poll&&!other.flow.wages_tax&&!other.flow.welfare&&
+              other.share==75&&other.firms[ag::estates].worker_pct==65,"policy or land-tax base");
+        const auto before=daily::SnapshotCodec::encode(contrasting);
+        phasegh::World::Plan bad;
+        bad[9].push_back([](phasegh::Stage& s){s.phase_c().economic_order("HEAD","tariff",51);});
+        bool rejected=false;
+        try{contrasting.advance_day(bad);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected&&daily::SnapshotCodec::encode(contrasting)==before,"national day rollback");
+    }
+    ag::Opening failure;failure.failure=true;
+    failure.scarcity=true;failure.blockade=true;failure.disconnected=true;
+    auto shocked=ag::start(failure);
+    for(int i=0;i<8;++i)shocked.advance_day();
+    const auto& shock=economy_of(shocked);
+    check(shock.failed>0&&!shock.firms[ag::consumer].active&&
+          shock.jobless(shocked.engine().base().core().core().people(),1)>0&&
+          shock.states[1].sites[ag::mill].efficiency<100,"industrial shock failed");
+    ag::Nation borrower;
+    borrower.liquidity=10000;borrower.foreign=30000;
+    ag::Q treasury=0;
+    ag::finance(borrower,treasury,{},27000);
+    check(treasury==27000&&borrower.domestic==10000&&borrower.external==17000&&
+          !borrower.defaulted&&!borrower.flow.receipts(),"credit funding or tax double count");
+    borrower.days=29;borrower.flow={};treasury=0;
+    ag::Rules blocked;blocked.blockade=true;
+    ag::finance(borrower,treasury,blocked,0);
+    check(borrower.defaulted&&borrower.crisis&&borrower.due>0&&borrower.flow.unfunded>0,
+          "unserviceable national debt");
+    check(automated_days>0,"factories never automated");
+    check(!first.stopped&&end.defaults==0&&end.value_added>0&&end.days==366&&end.completed>end.public_done&&end.public_done&&end.births&&end.deaths&&
+          end.mechanized&&end.prospecting&&end.states[0].survey>=100,"missing national activity");
+    const auto first_year_projects=end.completed;
+    balance_test::Annual late;
+    first.report("campaign",1,end,world.engine().base().core().core().cash("A"));
+    balance_test::Tail tail;
+    for(int y=2;y<=30;++y){
+        balance_test::Annual annual;
+        const int days=daily::leap(1999+y)?366:365;
+        for(int d=1;d<=days;++d){
+            world.advance_day();
+            const auto& c=world.engine().base().core().core();
+            const auto& n=economy_of(world);
+            check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money()&&
+                  c.people().population()==population+n.births-n.deaths,"long-run accounting");
+            annual.add(n);tail.observe(n,c.people());
+            if(y>=8&&y<=10)late.add(n);
+            if((y==8||y==25)&&d==120)checkpoint=daily::SnapshotCodec::encode(world);
+            if((y==8||y==25)&&d==127){
+                auto reloaded=daily::SnapshotCodec::decode(checkpoint);
+                for(int k=0;k<7;++k)reloaded.advance_day();
+                check(daily::SnapshotCodec::encode(reloaded)==daily::SnapshotCodec::encode(world),
+                      "late-campaign checkpoint changed weekly results");
+                checkpoint.clear();
+            }
+        }
+        const auto& n=economy_of(world);
+        annual.report("campaign",y,n,world.engine().base().core().core().cash("A"));
+        check(!annual.stopped,"national production stopped");
+        balance_test::diagnose(n,world.engine().base().core().core().people(),"campaign",y);
+        if(y>=26)tail.record(annual);
+        if(y==30)tail.report("campaign",first,n);
+        if(y!=10)continue;
+        std::cerr<<"campaign years 8-10 retention_bp "<<late.per_capita()*10'000/first.per_capita()
+                 <<" treasury_bp "<<world.engine().base().core().core().cash("A")*10'000/cash
+                 <<" real_per_person "<<late.per_capita()<<" unemployment_bp "
+                 <<late.jobless*10'000/late.workforce<<'\n';
+        check(late.invested>0&&economy_of(world).completed>first_year_projects,
+              "private development never resumed after the opening investment cycle");
+        check(!economy_of(world).defaults&&late.consumed*first.people*100>=85*first.consumed*late.people,
+              "unattended campaign failed to sustain first-year consumption");
+    }
+}

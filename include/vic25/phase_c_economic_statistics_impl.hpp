@@ -7,12 +7,15 @@ namespace vic25::phasec {
 inline void IntegratedWorld::p1_observe_value_added(
         const std::string& source,const std::string& region,
         const std::vector<std::pair<std::string,Quantity>>& inputs,
-        const std::vector<std::pair<std::string,Quantity>>& outputs) {
+        const std::vector<std::pair<std::string,Quantity>>& outputs,Money service_output) {
     require_stage({4,5});
     ensure(!source.empty()&&sovereignty_.contains(region)&&
-           !outputs.empty(),"GDP observation requires real production");
+           ((!outputs.empty()&&service_output==0)||
+            (outputs.empty()&&service_output>0&&!inputs.empty()&&source=="phase-d-power")),
+           "GDP observation requires real production");
     P1ValueAddedEvent row;
     row.source=source;
+    row.gross_output=service_output;
     row.region=region;
     row.country=sovereignty_.at(region);
     row.month=month();

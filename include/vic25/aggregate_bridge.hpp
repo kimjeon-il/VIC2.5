@@ -1,0 +1,155 @@
+#pragma once
+#include "vic25/phase_gh.hpp"
+#include "vic25/aggregate_cycle.hpp"
+
+namespace vic25::phasegh {
+inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const aggregate::Nation& n,
+                                       const phased::DomainState& knowledge,bool population_only){
+    const auto law=[&](const char* key){return c.p2_selected_law("A",key).value_or("");};
+    const auto taxation=law("taxation"),welfare=law("welfare"),system=law("economic_system");
+    const auto level=c.country_wage_tax_level("A").value_or(phasec::WageTaxLevel::medium);
+    aggregate::Rules rules;
+    rules.wage_tax=c.income_tax_ppm("A");
+    rules.dividend_tax=phasec::canonical_dividend_tax_ppm(taxation,level);
+    rules.goods_tax=phasec::canonical_consumption_tax_ppm(taxation,level);
+    for(const auto& [key,item]:c.p1_consumption_tax_choices("A"))if(item.active)
+        for(int g=0;g<aggregate::goods;++g)if(key==aggregate::labels[g])rules.taxable[g]=true;
+    const auto rate=aggregate::policy::head_tax.at(static_cast<std::size_t>(level));
+    rules.capitation=taxation=="per_capita_based_taxation"?rate:0;
+    rules.land_tax=taxation=="land_based_taxation"?rate:rules.capitation/2;
+    rules.civil_wage=32+phasec::government_wage_modifier_ppm[
+        static_cast<std::size_t>(c.country_government_wage_level("A"))]*32/1'000'000;
+    rules.homestead=law("land_reform")=="homesteading"||law("land_reform")=="peasant_proprietorship";
+    rules.serfdom=law("land_reform")=="serfdom";
+    rules.private_share=aggregate::policy::private_allocation(system);
+    rules.welfare=welfare=="old_age_pension"?1:welfare=="poor_laws"?2:welfare=="wage_subsidies"?3:0;
+    rules.participation=law("rights_of_women")=="womens_suffrage"?51:
+        law("rights_of_women")=="no_womens_rights"?39:law("rights_of_women")=="women_in_the_workplace"?49:45;
+    const auto children=law("childrens_rights");
+    if(children=="child_labor_allowed")rules.participation+=2;
+    if(children=="compulsory_primary_school")rules.participation-=2;
+    rules.faith=law("church_and_state")=="state_atheism"?"atheist":"local";
+    rules.anchors=c.resident_anchors();
+    rules.restricted_peasants=rules.serfdom;
+    for(const auto& [id,row]:c.people().slices()){
+        const auto& d=c.people().demographic(row.key.demographic);
+        for(int k=0;k<2;++k){
+            aggregate::Rules::Identity key{k,d.culture,d.religion};
+            if(!rules.rights.contains(key))
+                rules.rights.emplace(key,c.p2_social_rights("A",id,aggregate::regions[k]));
+        }
+    }
+    rules.school_open=law("education_system")!="no_schools";
+    rules.hospital_open=law("health_system")!="no_health_system";
+    rules.minimum_wage=law("labor_rights")=="worker_protections"?29:15;
+    rules.trade_rate=law("trade_policy")=="free_trade"?0:n.duty;
+    rules.closed=law("trade_policy")=="isolationism"||law("trade_policy")=="sakoku";
+    const auto admin=c.p1_bureaucracy("A");
+    rules.waste=admin.tax_waste_ppm;
+    rules.construction_bonus=admin.construction_bonus_ppm;
+    rules.office_bonus=c.finance_office_bonus_ppm("A");
+    rules.mechanized=knowledge.level("A","mechanization")==phased::KnowledgeLevel::usable;
+    rules.discovery=knowledge.level("A","surveying")==phased::KnowledgeLevel::usable;
+    using K=phasec::P1InstitutionKind;
+    for(int k=0;k<2;++k){
+        const auto region=aggregate::regions[k];
+        rules.education[k]=c.regional_effect_ppm("A",K::education,"state_education_access_add",region);
+        rules.health[k]=c.regional_effect_ppm("A",K::healthcare,"state_mortality_mult",region);
+        rules.welfare_effect[k]=c.regional_effect_ppm("A",K::welfare,"state_welfare_payments_add",region);
+        if(population_only){
+            rules.assimilation[k]=c.regional_effect_ppm("A",K::education,"state_assimilation_mult",region);
+            rules.conversion[k]=c.regional_effect_ppm("A",K::education,"state_conversion_mult",region);
+            for(const auto& p:n.states[k].pop)if(p.id&&p.site<=aggregate::seekers){
+                if(c.p2_migration_permitted(p.id,aggregate::regions[1-k]))rules.migration[k]=true;
+                else if(p.site==aggregate::subsistence)rules.restricted_peasants=true;
+            }
+        }
+    }
+    return rules;
+}
+
+// Called inside the same staged transaction as the cabinet, foreign policy
+// and Phase B. No secondary economic tick on load or month rollover.
+inline void Stage::national_cycle(bool population_only) {
+    auto& c=phase_c();
+    require(phase_==(population_only?10:8)&&c.aggregate_,"invalid national cycle");
+    auto& n=*c.aggregate_;
+    auto rules=domestic_rules(c,n,phase_d().state(),population_only);
+    rules.transfer_opinion=[&](phaseb::Id from,phaseb::Id to,aggregate::Q count,aggregate::Q before,aggregate::Q prior){
+        auto& opinions=c.p3_attitudes_;
+        if(auto it=opinions.find(from);it!=opinions.end()){
+            auto old=it->second;
+            auto& next=opinions[to];
+            if(!prior)next=old;
+            else{
+                const auto blend=[&](int a,int b){return static_cast<int>((prior*a+count*b)/(prior+count));};
+                next.radical_ppm=blend(next.radical_ppm,old.radical_ppm);
+                next.loyal_ppm=blend(next.loyal_ppm,old.loyal_ppm);
+                next.engagement_ppm=blend(next.engagement_ppm,old.engagement_ppm);
+            }
+            next.slice=to;
+            if(count==before)opinions.erase(it);
+        }
+        for(auto it=c.membership_.lower_bound({from,{}});it!=c.membership_.end()&&it->first.first==from;){
+            const auto share=it->second*count/before;
+            if(share)c.membership_[{to,it->first.second}]+=share;
+            it->second-=share;
+            if(!it->second)it=c.membership_.erase(it);else ++it;
+        }
+    };
+    if(population_only){aggregate::population_close(n,c.people_,rules);return;}
+    for(const auto& [id,war]:diplomacy_.wars){
+        (void)id;
+        if(!war.active||war.armistice||(war.attacker!="A"&&war.defender!="A"))continue;
+        rules.war=true;
+        if(war.attacker=="B"||war.defender=="B")rules.closed=true;
+    }
+    for(const auto& [id,edge]:trade_.transport_edges){
+        (void)id;
+        if((edge.from==2||edge.to==2)&&naval_blockaded_edge(edge))rules.blockade=true;
+    }
+    for(const auto& [id,pact]:diplomacy_.treaties){
+        (void)id;
+        if(!pact.active)continue;
+        for(const auto& clause:pact.clauses){
+            if(!((clause.obligor=="A"&&clause.beneficiary=="B")||
+                 (clause.obligor=="B"&&clause.beneficiary=="A"))||
+               clause.effective>c.month()||(clause.expires>=0&&clause.expires<c.month()))continue;
+            for(int g=0;g<aggregate::goods;++g)if(clause.good.empty()||clause.good==aggregate::labels[g]){
+                if(clause.kind==ClauseKind::trade_embargo)rules.embargo[g]=true;
+                if(clause.kind==ClauseKind::tariff_exemption)rules.free[g]=true;
+            }
+        }
+    }
+    const auto& treasury=c.country_treasury("A");
+    aggregate::day(n,c.people_,rules,c.cash(treasury));
+    // Only the aggregate boundary with the treasury is journaled. Fiscal
+    // income excludes new debt, and principal never enters spending.
+    const auto& x=n.flow;
+    const auto key=[&](const std::string& actor,const std::string& name,AccountType type){
+        const auto account=c.account(actor,name);
+        if(!c.money_.has_account(account))c.money_.add_account(account,actor,type);
+        return account;
+    };
+    std::vector<Posting> rows;
+    const auto transfer=[&](const std::string& from,const std::string& to,
+                            const std::string& debit,const std::string& credit,Money amount){
+        if(!amount)return;
+        rows.push_back({c.account(from,"cash"),0,amount});rows.push_back({debit,amount,0});
+        rows.push_back({c.account(to,"cash"),amount,0});rows.push_back({credit,0,amount});
+    };
+    const auto liability=key(treasury,"national_debt",AccountType::liability);
+    const auto asset=key("SECTOR","national_credit",AccountType::asset);
+    transfer("SECTOR",treasury,asset,liability,x.raised);
+    transfer(treasury,"SECTOR",liability,asset,x.redeemed);
+    const auto revenue=[&](const char* name,Money amount){
+        transfer("SECTOR",treasury,c.account("SECTOR","expense"),key(treasury,name,AccountType::revenue),amount);
+    };
+    revenue("revenue",x.receipts()-x.consumption-x.dividend_tax);
+    revenue("consumption_tax_revenue",x.consumption);
+    revenue("dividend_tax_revenue",x.dividend_tax);
+    transfer(treasury,"SECTOR",c.account(treasury,"expense"),c.account("SECTOR","revenue"),x.expenses());
+    if(!rows.empty())c.money_.post({c.unique("national"),"daily national clearing",std::move(rows)});
+    require(c.cash("SECTOR")==n.money()&&-c.money_.balance(liability)==n.debt(),"unbalanced national settlement");
+}
+} // namespace vic25::phasegh

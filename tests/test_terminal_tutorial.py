@@ -266,6 +266,130 @@ def main():
             require(len(replies) == len(commands), f"unexpected panel replies: {replies}")
             return replies
 
+        nomination = d / "각료 임명.sav"
+        actions = panel("new ECONOMY-A", "minister finance A-C9", "minister finance A-C11",
+                        f"save {nomination}", "step 1", f"load ECONOMY-A {nomination}", "step 1", "quit")
+        require(not actions[1]["ok"] and all(actions[i]["ok"] for i in (0, 2, 3, 4, 5, 6)),
+                "cabinet command or save failed")
+        government = actions[0]["status"]["politics"]
+        require(government["head"] == government["executive"] and not government["separate"] and
+                len(government["ministries"]) == 10 and
+                government["ministries"]["finance"]["holder"] == "A-C8" and
+                actions[2]["status"]["politics"]["ministries"]["finance"]["pending"] == "A-C11" and
+                actions[4]["status"]["politics"]["ministries"]["finance"]["holder"] == "A-C11" and
+                actions[2]["status"] == actions[5]["status"] and actions[4]["status"] == actions[6]["status"],
+                "pending cabinet identity, executive or replay mismatch")
+        organization = d / "사회부 설립.sav"
+        trial = panel("new ECONOMY-A", "form-ministry welfare", "step 62", "form-ministry welfare",
+                      f"save {organization}", "step 1", f"load ECONOMY-A {organization}", "step 1",
+                      "merge-ministry welfare", "step 1", "quit")
+        def welfare(index):
+            return trial[index]["status"]["politics"]["ministries"]["welfare"]
+        require(not trial[1]["ok"] and welfare(0)["owner"] == "interior" and
+                welfare(2)["can_organize"] and not welfare(2)["enabled"] and
+                welfare(3)["organization"] == "form" and welfare(5)["holder"] == "A-C5" and
+                trial[5]["status"] == trial[7]["status"] and welfare(9)["owner"] == "interior" and
+                not welfare(9)["holder"], "social insurance research or organization replay failed")
+        poll = panel("new LAW-A", "step 2", "minister finance A-C11", "confirm-cabinet", "step 1", "quit")
+        assembly = poll[1]["status"]["politics"]
+        require(assembly["separate"] and assembly["head"] != assembly["executive"] and
+                assembly["caretaker"] and assembly["can_confirm"] and
+                sum(assembly["seats"].values()) == 5 and len(assembly["polls"]) == 1 and
+                not poll[2]["ok"] and poll[3]["ok"] and not poll[4]["status"]["politics"]["caretaker"],
+                "election must precede a distinct confidence decision")
+        peer = panel("new CAMPAIGN-A", "inspect B", "minister finance B-C11", "quit")
+        require(peer[1]["status"]["politics"]["read_only"] and not peer[2]["ok"],
+                "foreign cabinet was editable")
+
+        # The aggregate monarchy has direct executive authority. Its population
+        # laws still require the normal P2 review, approval and promulgation.
+        social_save = d / "사회법 심의.sav"
+        social = panel("new ECONOMY-A", "society-introduce citizenship cultural_exclusion",
+                       "society-introduce citizenship multicultural",
+                       "society-introduce church_and_state state_religion",
+                       "society-introduce migration total_separation",
+                       "society-introduce church_and_state total_separation",
+                       "society-approve church_and_state", "society-promulgate church_and_state",
+                       "society-introduce church_and_state state_atheism", f"save {social_save}",
+                       "step 30", f"load ECONOMY-A {social_save}", "step 30", "quit")
+        require(all(not social[i]["ok"] and social[i]["status"] == social[0]["status"]
+                    for i in (1, 2, 3, 4)), "unlawful or duplicate social law accepted")
+        require(social[5]["ok"] and all(not social[i]["ok"] and social[i]["status"] == social[5]["status"]
+                    for i in (6, 7, 8)), "premature social approval or parallel replacement")
+        require(all(social[i]["ok"] for i in range(9, 13)) and social[10]["status"] == social[12]["status"],
+                "social review checkpoint lost pending law or population")
+        report = social[10]["status"]["national"]
+        groups = report["society"]
+        require(sum(p["people"] for p in groups) == report["population"] and
+                sum(p["employed"] for p in groups) == report["employed"] and
+                sum(p["unemployed"] for p in groups) == report["unemployed"] and
+                all(sum(p["people"] for p in groups if p["region"] == area) == item["population"]
+                    for area, item in report["regions"].items()), "social breakdown double counts residents")
+        review = report["social_laws"]["church_and_state"]
+        require(review["phase"] == "submitted" and review["current"] == "freedom_of_conscience" and
+                review["proposal"] == "total_separation" and review["next_review"] and
+                review["options"]["state_religion"] == "public_schools", "social law selection changed early")
+        alternatives = panel("new ECONOMY-A", "society-introduce migration migration_controls",
+                             "society-introduce citizenship national_supremacy", "quit")
+        require(all(item["ok"] for item in alternatives[:3]) and
+                all(alternatives[2]["status"]["national"]["social_laws"][field]["phase"] == "submitted"
+                    for field in ("migration", "citizenship")), "independent social measures blocked")
+        duty = panel("new ECONOMY-A", "step 2", "consumption-tax add meat", "step 2",
+                     "consumption-tax remove meat", "step 1", "quit")
+        require(all(row["ok"] for row in duty[:6]) and
+                duty[3]["status"]["national"]["fiscal"]["consumption"] > 0 and
+                duty[5]["status"]["national"]["fiscal"]["consumption"] == 0,
+                str([row.get("error") for row in duty]))
+        require(duty[0]["status"]["income_tax_ppm"] == 150000 and
+                not duty[0]["status"]["national"]["trend"] and
+                len(duty[1]["status"]["national"]["trend"]) == 2, "opening tax and economic observations")
+        factories = duty[1]["status"]["national"]["regions"]["PORT"]["groups"]
+        for plant, staff in (("mill", 28), ("workshop", 26), ("textile", 28), ("bakery", 24)):
+            site = factories[plant]
+            require(site["operation"] in ("running","inputs") and site["investment_review"] == "history" and
+                    site["factory"] and site["jobs_per_level"] == staff and
+                    site["jobs"] <= site["job_capacity"] == site["levels"] * staff,
+                    "invalid factory capacity shown by panel")
+        national = d / "집계 경제.sav"
+        run_a = panel("new ECONOMY-A", "tax-level high", "government-wages low", "military-wage 3",
+                      "priority hospital VALLEY", "focus mill", "subsidy 100", "tariff 20",
+                      "step 30", f"save {national}", "step 7", f"load ECONOMY-A {national}",
+                      "step 7", "priority port VALLEY", "tariff 51", f"load DETAILED-A {national}", "quit")
+        require(all(row["ok"] for row in run_a[:13]), str([row.get("error") for row in run_a]))
+        now = run_a[8]["status"]
+        series = now["national"]["trend"]
+        require(len(series) == 28 and series[-1]["day"] == now["national"]["days"] and
+                series[-1]["day"] - series[0]["day"] == 27 and
+                sum(item["added"] for item in series) // 28 == now["national"]["average_added"] and
+                all(item["consumption"] >= 0 and 0 <= item["jobless"] <= item["workforce"] <= item["population"]
+                    for item in series), "four-week history drift")
+        require(now["income_tax_ppm"] == 250000 and now["government_wage_level"] == "low" and
+                now["national"]["military"] == 3 and now["national"]["duty"] == 20 and
+                now["national"]["subsidy"] == 100 and now["national"]["private_paid"] >= 0 and
+                now["national"]["market"]["power"]["imports"] == 0 and
+                now["national"]["gold_reference"] == max(1000, now["national"]["average_added"] * 73) and
+                now == run_a[11]["status"] and run_a[10]["status"] == run_a[12]["status"] and
+                all(not row["ok"] and row["status"] == run_a[12]["status"] for row in run_a[13:16]),
+                "aggregate policy, invalid action or replay mismatch")
+
+        integrated = d / "통합 경제.sav"
+        year = panel("new DETAILED-A", "income-tax 15", "step 13", f"save {integrated}",
+                     "step 20", "tariff 5", "quit")
+        require(all(r["ok"] for r in year[:5]) and not year[5]["ok"], str(year))
+        early, late = year[2]["status"], year[4]["status"]
+        require(early["economy"]["living_bp"] is not None and early["economy"]["bond"] == 3650
+                and early["income_tax_ppm"] == 100000 and early["pending_income_tax_ppm"] == 150000,
+                str(early))
+        require(late["income_tax_ppm"] == 150000 and
+                all(r["batches"] > 0 for r in late["economy"]["lines"].values()), str(late))
+        meter = late["economy"]["power"]
+        require(meter["generated"] == meter["loss"] + meter["curtailed"] + meter["delivered"]
+                and meter["delivered"] <= meter["limit"]
+                and meter["total_paid"] == meter["total_delivered"] * meter["rate"]
+                and meter["total_delivered"] > 0, str(meter))
+        replay = panel(f"load STAPLES-A {integrated}", f"load ECONOMY-A {integrated}", "step 20", "quit")
+        require(not replay[0]["ok"] and replay[1]["status"] == early and replay[2]["status"] == late,
+                str(replay))
         # Private investment relies on earned sales, not free construction,
         # and the grown facility must pay a previously idle worker.
         private_work = d / "private paid work.sav"
@@ -670,8 +794,14 @@ def main():
                 actual["law_bill"]["phase"] == inactive["law_bill"]["phase"] == "effective" and
                 before["education"]["local_staff"] == actual["education"]["local_staff"] == 2 and
                 inactive["education"]["local_staff"] == 0 and
-                actual["education"]["usable_slots"] == 10 and
-                actual["education"]["school_primary"] > actual["education"]["comparison_primary"] > 0 and
+                actual["politics"]["caretaker"] and
+                actual["politics"]["ministries"]["education"]["holder"] == "" and
+                actual["education"]["usable_slots"] ==
+                    actual["politics"]["ministries"]["education"]["served"] == 10 and
+                actual["politics"]["ministries"]["education"]["owner"] == "interior" and
+                0 < actual["education"]["access_ppm"] < 125000 and
+                actual["education"]["comparison_access_ppm"] == inactive["education"]["access_ppm"] == 0 and
+                actual["education"]["school_primary"] >= actual["education"]["comparison_primary"] > 0 and
                 inactive["education"]["usable_slots"] == 0 and
                 inactive["education"]["school_primary"] == inactive["education"]["comparison_primary"] ==
                     actual["education"]["comparison_primary"] and
@@ -831,7 +961,8 @@ def main():
                           "public-build", "step 27", "step 29", "step 31", "step 30")
         late_timber = panel(*opening_months, *["step 1"] * 31, f"save {timber_close}",
                             *["step 1"] * 30, f"save {timber_final}", "quit")
-        require(all(row["ok"] for row in late_timber), "the ordinary timber campaign must run without intervention")
+        require(all(row["ok"] for row in late_timber),
+                f"ordinary timber campaign failed {[(i, r.get('error')) for i, r in enumerate(late_timber) if not r['ok']][:3]}")
         may_close_index = len(opening_months)-1+31
         june_close_index = may_close_index+1+30
         may_open, june_open, july_open = (

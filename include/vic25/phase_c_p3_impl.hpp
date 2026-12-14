@@ -618,12 +618,13 @@ inline P3MovementView IntegratedWorld::p3_movement_view(
         movement.radical_ppm,std::clamp<std::int64_t>(observed_radical,0,1'000'000));
     // The flat law affects this movement's derived score, not supporters'
     // POP attitudes or the persisted organizational floor.
-    std::int64_t radicalism_add=0;
+    std::int64_t radicalism_add=institutional_effect_ppm(movement.country,
+        P1InstitutionKind::interior,"political_movement_radicalism_add");
     if(p2_selected_law(movement.country,"internal_security")=="shinsengumi") {
         static const auto flat=static_cast<std::int64_t>(std::llround(
             p2_catalog_raw_modifier("law_shinsengumi","political_movement_radicalism_add")*
             1'000'000.0));
-        radicalism_add=flat;
+        radicalism_add=phaseb::add_checked(radicalism_add,flat);
     }
     view.radical_ppm=static_cast<std::int32_t>(std::clamp<std::int64_t>(
         phaseb::add_checked(underlying_radicalism,radicalism_add),0,1'000'000));
@@ -636,7 +637,7 @@ inline P3MovementView IntegratedWorld::p3_movement_view(
 }
 
 inline bool IntegratedWorld::p3_needs_daily_tick()const {
-    if(!p3_attitudes_.empty()||!p3_movements_.empty())return true;
+    if(aggregate_||!p3_attitudes_.empty()||!p3_movements_.empty())return true;
     if(p3_groups_.empty())return false;
     // Opt-in national group members have economically grounded attitudes
     // even without a food shortage; membership is a real POP reference.
@@ -661,6 +662,15 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
            "P3 political attitudes updated twice or out of calendar order");
     if(!p3_needs_daily_tick())return;
     std::set<Id> candidates;
+    // Aggregate occupational groups are already the political observation
+    // unit. Read the last funded basket, with no second consumption ledger.
+    std::map<Id,int> aggregate_gap,standard_change;
+    if(aggregate_)for(const auto& region:aggregate_->states)for(const auto& pop:region.pop){
+        if(!pop.id)continue;
+        candidates.insert(pop.id);
+        standard_change[pop.id]=static_cast<int>(pop.standard-pop.previous_standard);
+        aggregate_gap[pop.id]=static_cast<int>(100-aggregate::ratio(pop.spent,pop.needs))*10'000;
+    }
     for(const auto& [id,att]:p3_attitudes_) {
         (void)att;
         if(people_.has_slice(id))candidates.insert(id);
@@ -694,14 +704,15 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
     std::map<std::string,std::array<std::int64_t,3>> hostility;
     for(const auto& [country,government]:governments_) {
         (void)government;
-        if(p3_groups_.empty())break;
+        if(p3_groups_.empty()&&cabinets_.empty())break;
+        const auto hostility_modifier=[&](const char* key){
+            return phaseb::add_checked(p3_trait_modifier_ppm(country,key),
+                institutional_effect_ppm(country,P1InstitutionKind::policing,key));
+        };
         hostility.emplace(country,std::array<std::int64_t,3>{{
-            p3_trait_modifier_ppm(country,
-                "state_radicalism_increases_violent_hostility_mult"),
-            p3_trait_modifier_ppm(country,
-                "state_radicalism_increases_cultural_erasure_mult"),
-            p3_trait_modifier_ppm(country,
-                "state_radicalism_increases_open_prejudice_mult")}});
+            hostility_modifier("state_radicalism_increases_violent_hostility_mult"),
+            hostility_modifier("state_radicalism_increases_cultural_erasure_mult"),
+            hostility_modifier("state_radicalism_increases_open_prejudice_mult")}});
     }
     // Unaffiliated, unshocked POPs keep their aggregate existing profile.
     // One national movement cannot allocate millions of duplicate, mostly
@@ -719,18 +730,24 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
         const bool job_seeking=economic.labor_class=="employee" ||
                                economic.labor_class=="worker";
         const People employed=people_.employed(id);
-        const People unemployed=job_seeking?
-            row.count-employed:0;
+        const People unemployed=job_seeking?people_.unemployed_in_slice(id):0;
         const auto unemployment=unemployed>0?
              p3_fraction(unemployed,row.count):0;
         const People shortage=std::min(row.count,
              std::max<People>(0,food_grievance(dem.region)));
         const auto scarcity=shortage>0?
              p3_fraction(shortage,row.count):0;
+        // Count hardship once even when the staple gap is part of the basket.
+        const auto living=living_.find(row.key.household);
+        const int deprivation=aggregate_gap.contains(id)?aggregate_gap.at(id):
+            living==living_.end()||living->second.realized_bp<0?0:
+            std::max(0,10000-living->second.realized_bp)*100;
         // Both changes use actually observed economic conditions. Political
         // memory evolves gradually, not a fixed trait of religion/culture.
         std::int64_t pressure=static_cast<std::int64_t>(
-            unemployment)/400+scarcity/250;
+            unemployment)/400+std::max<std::int64_t>(scarcity,deprivation)/250;
+        const auto change=standard_change.contains(id)?standard_change.at(id):0;
+        if(change<0)pressure=std::max<std::int64_t>(pressure,-change*4'000);
         // An actual source-qualified discriminatory law/POP identity
         // increases *existing observed* hardship-driven radicalisation.
         // A missing culture/religion source is Unsupported rather than
@@ -757,12 +774,12 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
             }
         }
         const std::int64_t relief=(employed>0?900:250)+
-                                    (scarcity==0?200:0);
+                                    (scarcity==0&&deprivation==0?200:0);
         attitude.radical_ppm=static_cast<std::int32_t>(
             std::clamp<std::int64_t>(
                 static_cast<std::int64_t>(attitude.radical_ppm)+
                 pressure-relief,0,1'000'000));
-        const auto loyalty_delta=pressure>0?
+        const auto loyalty_delta=change>0&&pressure==0?change*4'000:pressure>0?
             -static_cast<std::int64_t>(pressure/2):
             static_cast<std::int64_t>(employed>0?500:100);
         attitude.loyal_ppm=static_cast<std::int32_t>(

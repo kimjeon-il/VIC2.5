@@ -9,6 +9,7 @@
 // The immutable-world no-op daily fast path intentionally avoids cloning a
 // 30k-Province / 1m-POP simulation on days without a due action.
 #include "vic25/phase_gh.hpp"
+#include "vic25/aggregate_bridge.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -416,7 +417,8 @@ private:
                 "TIME_ERR_GAME_DATE_OUT_OF_SYNC");
         const bool native_actions=std::any_of(native_day_plan.begin(),native_day_plan.end(),
             [](const auto& row){return !row.empty();});
-        if(commands.empty()&&!close&&!first_calendar_day&&
+        const bool aggregate_mode=engine_.base().core().core().national_economy().has_value();
+        if(!aggregate_mode&&commands.empty()&&!close&&!first_calendar_day&&
            !native_actions&&!cargo_due&&!treaty_due&&!construction_due &&
            !engine_.base().core().core().daily_auto_demography_enabled()&&
            !engine_.base().core().core().phase_time_known_birthday_labor_due(current.day)&&
@@ -430,6 +432,7 @@ private:
            !engine_.base().core().has_due_renewable_growth(
                current.day,days_in_month(current.year,current.month))&&
            !engine_.base().core().core().has_due_p1_government(day_)&&
+           !engine_.base().core().core().cabinet_due(day_)&&
            !engine_.base().core().core().has_due_p1_mandates(day_)&&
            !engine_.base().core().core().p4_has_due_amendment(day_)&&
            !engine_.base().core().core().p2_has_due(day_)&&
@@ -583,6 +586,7 @@ private:
                 gh.phase_c().phase_time_apply_p5_settlement(today);
                 gh.phase_c().phase_time_apply_p4_amendments(today);
                 gh.phase_c().phase_time_apply_p2(today);
+                gh.phase_c().open_cabinets(today);
                 gh.phase_c().phase_time_apply_p5_strikes(today);
                 gh.phase_c().phase_time_apply_p5_guerrilla_access(today);
                 gh.enforce_p2_tariff_ceiling();
@@ -600,6 +604,7 @@ private:
         real_actions[9].push_back([today=day_](phasegh::Stage& gh) {
             if(gh.phase_c().p1_has_character_work())
                 gh.phase_c().p1_advance_characters(today);
+            gh.phase_c().retire_ineligible_ministers();
         });
         // Registered national IGs and real contest dates determine party
         // formation and campaign momentum before today's ballots are counted.
@@ -612,6 +617,15 @@ private:
         for(std::size_t n=0;n<native_day_plan.size();++n)
             for(const auto& action:native_day_plan[n])
                 real_actions[n].push_back(action);
+        if(aggregate_mode){
+            real_actions[8].push_back([](phasegh::Stage& gh){gh.national_cycle(false);});
+            const auto opening=engine_.base().core().core().country_operating_totals("A");
+            real_actions[9].push_back([opening,today=day_](phasegh::Stage& gh){
+                gh.phase_d().review_public_study();
+                gh.phase_c().record_daily_country_operating_totals(today,{{"A",opening}});
+            });
+            if(close)real_actions[10].push_back([](phasegh::Stage& gh){gh.national_cycle(true);});
+        }
         // Native election fallback. P0 plans its contested election earlier
         // in Stage9 (after P3 political reactions); the due index is then
         // cleared, so the fallback does not count the same ballot twice.
@@ -651,6 +665,7 @@ private:
         // after P5 warning changes so crisis notifications are not missed.
         real_actions[9].push_back([today=day_](phasegh::Stage& gh) {
             gh.phase_c().p1_advance_political_policies(today);
+            gh.phase_c().advance_careers(today);
         });
         // Revolution readiness uses only actual unit manpower, arms and IG
         // support. A full clock without rebel assets cannot spawn an army.

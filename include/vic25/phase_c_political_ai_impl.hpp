@@ -25,7 +25,7 @@ inline void IntegratedWorld::p2_propose_catalogue_reform(
     bill.id="P2:auto:"+country+":"+domain+":"+
             std::to_string(today);
     bill.country=country;
-    bill.proposer=governments_.at(country).prime_minister;
+    bill.proposer=executive_head(country);
     bill.legal_basis=provenance;
     const P2BaseLaw* templ=nullptr;
     for(const auto& [id,law]:p2_laws_)
@@ -194,18 +194,35 @@ inline void IntegratedWorld::p1_autonomous_politics(std::int64_t today) {
                 if(!p1_lost_confidence_.contains(country)&&
                    coalition.ruling_parties==
                        p1_coalitions_.at(country).ruling_parties)
-                    successor=g.prime_minister;
+                    successor=executive_head(country);
                 if(successor.empty())
                     for(const auto& party:coalition.ruling_parties) {
                         const auto& candidate=p4_parties_.at(party).head_candidate;
-                        if(!candidate.empty()&&candidate!=g.prime_minister&&
+                        if(!candidate.empty()&&candidate!=executive_head(country)&&
+                           (!has_cabinet(country)||cabinet_candidate(country,candidate))&&
                            person_anchors_.contains(candidate)&&
                            p1_character_available(candidate)) {
                             successor=candidate;break;
                         }
                     }
+                if(has_cabinet(country)) {
+                    if(successor==state_head(country)||retired_candidates_.contains(successor))
+                        successor.clear();
+                    if(successor.empty()) {
+                        int best=-1'000'001;
+                        for(const auto& [id,profile]:cabinets_.at(country).candidates) {
+                            if(!cabinet_candidate(country,id)||std::find(
+                                coalition.ruling_parties.begin(),coalition.ruling_parties.end(),
+                                profile.party)==coalition.ruling_parties.end())continue;
+                            const auto popularity=p1_characters_.at(id).popularity_ppm;
+                            if(popularity>best){successor=id;best=popularity;}
+                        }
+                    }
+                    if(p2_austrian_enactment_modifier_ppm(country,
+                        "country_block_government_reform_bool")!=0)successor.clear();
+                }
                 if(!successor.empty()) {
-                    schedule_p1_cabinet_daily(country,g.head_of_state,
+                    schedule_p1_cabinet_daily(country,state_head(country),
                         successor,std::move(coalition),today+1,
                         "ai-lawful-confidence-coalition");
                     events_.push_back("p1-ai-parliamentary-coalition:"+country);

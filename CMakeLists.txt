@@ -13,7 +13,7 @@ endif()
 # in several unit-test translation units. Apply /bigobj uniformly through
 # the interface target instead of discovering each test failure separately.
 if(MSVC)
-    target_compile_options(vic25_core INTERFACE /bigobj)
+    target_compile_options(vic25_core INTERFACE /bigobj /utf-8)
 endif()
 
 add_executable(vic25_demo src/main.cpp)

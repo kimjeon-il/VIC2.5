@@ -27,6 +27,12 @@ enum class P2AcceptanceLevel :std::uint8_t {
     violent_hostility=0,cultural_erasure=1,open_prejudice=2,
     second_class=3,full=4
 };
+// Derived at the point of use. Unknown evidence preserves the existing
+// labour market and cannot authorize identity changes.
+struct P2SocialRights {
+    bool known{},government{true},military{true},assimilate{},convert{},homeland{},primary{},state_faith{};
+    int score{-1},wage_ppm{1'000'000},assimilation_ppm{1'000'000},conversion_ppm{1'000'000};
+};
 struct P2AcceptanceView {
     std::string country,culture,religion,region;
     std::int32_t score{};
