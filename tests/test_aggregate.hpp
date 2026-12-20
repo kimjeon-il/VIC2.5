@@ -431,7 +431,59 @@ static void check_aggregate_consumption_tax_order(){
 }
 
 
+static void check_construction_prices_and_work(){
+    namespace ag=vic25::aggregate;
+    using ag::Q;
+    auto fixture=ag::start();
+    fixture.advance_day();
+    const auto& economy=fixture.engine().base().core().core();
+    const auto& base=economy.national_economy().value();
+    const auto& pop=economy.people();
+    // Like-for-like quantities are physically identical; prices still
+    // determine the real expense and the unchanged escrow refund.
+    struct ConstructionQuote { Q work, paid, refund; };
+    const auto construct=[&](Q price,Q units,bool half_order){
+        auto n=base;
+        auto b=pop;
+        auto& r=n.states[0];
+        for(auto& market:r.market)market={};
+        for(auto& site:r.sites)site.produced=0;
+        n.capacity=0;n.private_paid=0;n.flow={};n.pool=0;
+        ag::Book book;
+        book.needs.resize(r.pop.size());
+        book.next_cost.resize(r.pop.size());
+        book.builders=32;book.private_budget=1600;
+        book.works[ag::steel]=half_order?5:10;
+        book.works[ag::tools]=half_order?2:5;
+        auto& steel=r.market[ag::steel];
+        steel.price=price;steel.buy=book.works[ag::steel];steel.taken=units;
+        auto& tools=r.market[ag::tools];
+        tools.price=33;tools.buy=book.works[ag::tools];tools.taken=units/2;
+        ag::Rules rules;rules.mechanized=true;
+        ag::Observation today;
+        Q treasury=0;
+        ag::settle(n,b,book,0,rules,treasury,today);
+        check(n.private_paid+n.pool==1600&&n.flow.construction_paid==0&&treasury==0,
+              "private construction escrow did not balance");
+        return ConstructionQuote{n.capacity,n.private_paid,n.pool};
+    };
+    const auto empty=construct(20,0,false);
+    const auto short_fill=construct(20,4,false);
+    const auto half_order=construct(20,5,true);
+    const auto full=construct(20,10,false);
+    for(Q units:{0,4,10}){
+        const auto low=construct(20,units,false);
+        const auto high=construct(21,units,false);
+        check(high.paid-low.paid==units&&low.refund-high.refund==units,
+              "construction prices did not change actual payment and refund");
+        check(low.work==high.work,"same delivered construction basket changed physical progress with price");
+    }
+    check(!empty.work&&short_fill.work>0&&half_order.work>0&&
+          short_fill.work<full.work&&half_order.work<full.work,
+          "short delivery or an affordable partial order granted full construction work");
+}
 static void check_aggregate(){
+    check_construction_prices_and_work();
     namespace ag=vic25::aggregate;
     check(ag::policy::private_allocation("laissez_faire")==75&&
           ag::policy::private_allocation("interventionism")==50&&

@@ -6,6 +6,19 @@ namespace vic25::aggregate {
 // A day is cleared against yesterday's posted prices. Only funded orders
 // enter the book. Short delivery affects the next production run. Nothing
 // in this scratch book is an inventory, receivable or persistent contract.
+inline Basket construction_recipe_units(Q builders,bool mechanized){
+    Basket recipe{};
+    if(mechanized){
+        recipe[steel]=builders/3;
+        recipe[tools]=builders/6;
+    }else{
+        recipe[wood]=builders/2;
+        recipe[fiber]=builders/5;
+        recipe[ore]=builders/5;
+        recipe[tools]=builders/10;
+    }
+    return recipe;
+}
 struct Book {
     std::vector<Basket> needs;
     std::vector<Q> next_cost,received,paid_direct_tax;
@@ -510,15 +523,7 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     book.public_budget=n.public_work.site<0||pending_capital?0:std::min(treasury,pct(desired,100-private_pct));
     const auto funds=book.private_budget+book.public_budget;
     book.builders=funds/44;
-    if(law.mechanized){
-        book.works[steel]=book.builders/3;
-        book.works[tools]=book.builders/6;
-    }else{
-        book.works[wood]=book.builders/2;
-        book.works[fiber]=book.builders/5;
-        book.works[ore]=book.builders/5;
-        book.works[tools]=book.builders/10;
-    }
+    book.works=construction_recipe_units(book.builders,law.mechanized);
     order(r,book.works,book.builders*14);
     // A crew too small to order a single unit cannot start a shift.
     // Leave its funds available instead of spending wages for zero work.
@@ -798,7 +803,8 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     const Q next_collection=pct(ratio(r.civil*160*(1'000'000+law.office_bonus)/1'000'000,n.population(b,k)),100-law.waste/10000);
     if(n.study<7)n.innovation+=r.civil*2+r.education/50;
     if(law.discovery&&r.survey<100)r.survey+=r.civil/4;
-    const Q materials=allocation.delivered(r,book.works,ignored);
+    Q material_units_at_base=0;
+    const Q materials=allocation.delivered(r,book.works,ignored,nullptr,&material_units_at_base);
     const Q funds=book.public_budget+book.private_budget;
     if(funds){
         const Q used=materials+book.builders*30;
@@ -806,7 +812,11 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         n.private_paid+=private_cost;n.flow.construction_paid+=used-private_cost;
         treasury+=book.public_budget-(used-private_cost);n.pool+=book.private_budget-private_cost;
         const Q per_crew=law.mechanized?2:1;
-        const Q work=pct(book.builders*per_crew,ratio(materials,book.builders*12))*
+        const auto full_recipe=construction_recipe_units(book.builders,law.mechanized);
+        Q recipe_quantity_at_base=0;
+        for(int g=0;g<goods;++g)recipe_quantity_at_base+=full_recipe[g]*base[g];
+        const auto filled_pct=recipe_quantity_at_base?ratio(material_units_at_base,recipe_quantity_at_base):Q{};
+        const Q work=pct(book.builders*per_crew,filled_pct)*
             (1'000'000+law.construction_bonus)/1'000'000;
         n.capacity+=work;
         // Credit the two queues once, after every state's material fills.
