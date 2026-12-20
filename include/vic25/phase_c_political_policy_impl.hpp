@@ -27,7 +27,9 @@ inline std::int32_t IntegratedWorld::p1_region_decree_bonus_ppm(
 }
 inline int IntegratedWorld::p1_consumption_tax_authority_cost(
         const std::string& country,const std::string& good)const {
-    const int base=canonical_consumption_tax_authority_cost(good);
+    const int base=canonical_consumption_tax_authority_cost(aggregate_&&good=="food"?"groceries":
+                    aggregate_&&good=="fiber"?"fabric":
+                    aggregate_&&good=="power"?"electricity":good);
     if(!base||!has_country_treasury(country))return 0;
     const auto law=p2_selected_law(country,"taxation");
     if(!law||!canonical_consumption_tax_ppm(*law,WageTaxLevel::medium))return 0;
@@ -45,6 +47,14 @@ IntegratedWorld::p1_consumption_tax_choices(const std::string& country)const {
     std::map<std::string,P1ConsumptionTaxOption> options;
     if(!p1_consumption_tax_rate(country))return options;
     const auto budget=p1_authority_budget(country);
+    if(aggregate_&&country=="A") {
+        for(auto good:{"grain","fish","meat","wood","oil","clothes","power","food","fiber"}) {
+            const auto index=std::find(aggregate::labels.begin(),aggregate::labels.end(),std::string_view(good));
+            if(index==aggregate::labels.end()||!aggregate_->market[index-aggregate::labels.begin()].buy)continue;
+            const int cost=p1_consumption_tax_authority_cost(country,good);
+            if(cost)options.emplace(good,P1ConsumptionTaxOption{cost,false,budget.available>=cost});
+        }
+    }
     for(const auto& [key,quote]:markets_) {
         if(quote.floor==quote.ceiling)continue;
         const auto region=sovereignty_.find(key.first);
@@ -65,7 +75,7 @@ inline void IntegratedWorld::set_executive_consumption_tax(
         bool active,std::int64_t today) {
     require_stage({9});
     ensure(has_country_treasury(country)&&country_tax_uses_direct_executive(country)&&
-           government(country).prime_minister==proposer,"unauthorized consumption tax order");
+           executive_head(country)==proposer,"unauthorized consumption tax order");
     if(active) {
         p1_activate_mandate({unique("executive-consumption-tax"),country,good,
             P1PoliticalMandateKind::consumption_tax,P1DecreeKind::construction_drive,
@@ -114,7 +124,8 @@ inline void IntegratedWorld::p1_activate_mandate(
         }
     } else if(mandate.kind==P1PoliticalMandateKind::consumption_tax) {
         const int cost=p1_consumption_tax_authority_cost(mandate.country,mandate.target);
-        const bool has_order=std::any_of(markets_.begin(),markets_.end(),[&](const auto& row) {
+        const bool has_order=(aggregate_&&p1_consumption_tax_choices(mandate.country).contains(mandate.target))||
+            std::any_of(markets_.begin(),markets_.end(),[&](const auto& row) {
             const auto& [key,quote]=row;
             return key.second==mandate.target&&quote.floor<quote.ceiling&&
                    quote.solvent_demand>0&&sovereignty_.contains(key.first)&&
@@ -182,6 +193,7 @@ inline void IntegratedWorld::p1_resolve_political_event(
             // procedural chances of the bill; no invented support points.
             if(const auto it=p2_negotiated_.find(event.source);
                it!=p2_negotiated_.end()&&!it->second.empty()) {
+                if(has_cabinet(event.country))change_trait(executive_head(event.country),"negotiator",true);
                 auto& process=p2_enactments_.at(event.source);
                 process.success_bonus_ppm=std::min(500'000,
                                         process.success_bonus_ppm+25'000);
@@ -248,6 +260,12 @@ inline void IntegratedWorld::p1_advance_political_policies(std::int64_t today) {
             continue;
         }
         const auto& movement=it->second;
+        const auto suppression=m.kind==P1PoliticalMandateKind::suppress_movement?
+            institutional_effect_ppm(m.country,P1InstitutionKind::interior,
+                                     "country_suppression_attraction_factor"):0;
+        const int direction=m.kind==P1PoliticalMandateKind::bolster_movement?
+            2'000:static_cast<int>(std::clamp<std::int64_t>(
+                -2'000+suppression/500,-4'000,0));
         // Apply persuasion to actual POP political opinions, not imaginary
         // protester headcount or an Interest Group's political power stock.
         for(const auto& [key,real_members]:membership_) {
@@ -261,8 +279,6 @@ inline void IntegratedWorld::p1_advance_political_policies(std::int64_t today) {
             auto& attitude=p3_attitudes_[key.first];
             attitude.slice=key.first;
             auto& stance=attitude.issues[movement.issue_domain];
-            const auto direction=m.kind==P1PoliticalMandateKind::bolster_movement?
-                2'000:-2'000;
             stance.preference_ppm=std::clamp(
                 stance.preference_ppm+direction,-1'000'000,1'000'000);
             stance.importance_ppm=std::max(stance.importance_ppm,100'000);

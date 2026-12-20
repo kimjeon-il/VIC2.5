@@ -33,7 +33,7 @@ inline void IntegratedWorld::p2_sign_bill(
     require_stage({9});
     const auto& b=p2_bills_.at(id);
     ensure(b.status==P2BillStatus::approved&&
-           governments_.at(b.country).head_of_state==head,
+           state_head(b.country)==head,
            "P2 invalid presidential signature");
     auto& a=p2_assents_.at(id);
     ensure(!a.vetoed&&!a.signed_by_head,"P2 already decided");
@@ -46,7 +46,7 @@ inline void IntegratedWorld::p2_veto_bill(
     require_stage({9});
     const auto& b=p2_bills_.at(id);
     ensure(b.status==P2BillStatus::approved&&
-           governments_.at(b.country).head_of_state==head&&
+           state_head(b.country)==head&&
            p1_legislative_powers(b.country).veto!=P1VetoRule::none,
            "P2 veto unavailable");
     auto& a=p2_assents_.at(id);

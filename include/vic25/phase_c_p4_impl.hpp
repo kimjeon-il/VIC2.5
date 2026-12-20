@@ -31,6 +31,22 @@ inline void IntegratedWorld::p4_set_group_affinity(
     events_.push_back("p4-nonexclusive-group-party-affinity:"+party);
 }
 
+inline void IntegratedWorld::p4_seed_general_election(std::string country,std::string id,
+        std::string legal_basis,std::int64_t first_day,std::int32_t turnout_ppm) {
+    const auto order=p1_authority(country);
+    ensure(order.legislature_exists,"cannot schedule an election without a chamber");
+    P4Contest contest;
+    contest.country=country;contest.id=std::move(id);contest.law_id=std::move(legal_basis);
+    contest.jurisdiction="national";
+    contest.seats=government(country).chamber_seats;
+    contest.next_poll_day=contest.regular_poll_day=first_day;
+    contest.method=contest.seats==1?P4BallotMethod::plurality:P4BallotMethod::list_dhondt;
+    contest.turnout_ppm=turnout_ppm;
+    contest.dissolution_authorized=order.assembly_confidence_required;
+    // P2 applies sourced term limits and amendments over these defaults.
+    p4_seed_contest(std::move(contest));
+}
+
 inline void IntegratedWorld::p4_seed_contest(P4Contest contest) {
     ensure(stage_==-1&&commit_id_==0&&
            p1_constitutions_.contains(contest.country)&&
@@ -55,8 +71,8 @@ inline void IntegratedWorld::p4_seed_contest(P4Contest contest) {
                (contest.jurisdiction.empty()||contest.jurisdiction=="national")&&
                contest.seats==governments_.at(contest.country).chamber_seats,
                "P4 national parliamentary contest must match real chamber");
-        // Current P1 is unicameral. Do not let two contests overwrite one
-        // authoritative C legislature; bicameral support needs P1/P4 expansion.
+        // There is exactly one lower chamber. Upper-house contests
+        // retain their own schedule and separate seat ledger.
         for(const auto& [id,existing]:p4_contests_) {
             (void)id;
             ensure(existing.country!=contest.country||
@@ -130,7 +146,7 @@ inline People IntegratedWorld::p4_eligible(
         const auto jurisdiction=sovereignty_.find(d.region);
         if(jurisdiction==sovereignty_.end()||
            jurisdiction->second!=contest.country||
-           (contest.office==P4Office::local&&
+           ((contest.office==P4Office::local||contest.office==P4Office::local_head)&&
             d.region!=contest.jurisdiction)||
            d.citizenship!="citizen"||
            d.service==phaseb::Service::active||
@@ -190,7 +206,7 @@ inline P4Ballot IntegratedWorld::p4_autonomous_ballot(
         const auto jurisdiction=sovereignty_.find(d.region);
         if(jurisdiction==sovereignty_.end()||
            jurisdiction->second!=contest.country||
-           (contest.office==P4Office::local&&
+           ((contest.office==P4Office::local||contest.office==P4Office::local_head)&&
             d.region!=contest.jurisdiction)||
            d.citizenship!="citizen"||
            d.service==phaseb::Service::active||
@@ -467,7 +483,7 @@ inline void IntegratedWorld::p4_dissolve(
            !legal_basis.empty()&&
            p1_constitutions_.contains(contest.country)&&
            p1_authority(contest.country).legislature_exists&&
-           governments_.at(contest.country).head_of_state==incumbent_head&&
+           state_head(contest.country)==incumbent_head&&
            today>=0&&early_poll_day>today&&
            early_poll_day<contest.next_poll_day,
            "P4 unlawful dissolution or election date");
@@ -512,7 +528,7 @@ inline void IntegratedWorld::p4_schedule_term_amendment(
            !law.law_id.empty()&&
            static_cast<unsigned>(law.term_mode)<=
                static_cast<unsigned>(P4TermMode::fixed_cycle)&&
-           governments_.at(contest.country).prime_minister==current_prime,
+           executive_head(contest.country)==current_prime,
            "P4 invalid constitutional term amendment");
     const auto formation=p1_authority(contest.country);
     if(!formation.direct_executive) {

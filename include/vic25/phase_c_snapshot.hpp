@@ -74,6 +74,16 @@ void fields(Archive& a,T& x) {
         V(holder_id);V(region_id);V(good_id);
     } else if constexpr(std::is_same_v<X,GovernmentState>){
         V(country);V(head_of_state);V(prime_minister);V(chamber_seats);V(quorum);V(revision);
+    } else if constexpr(std::is_same_v<X,MinisterProfile>){
+        V(specialty);V(party);
+    } else if constexpr(std::is_same_v<X,Cabinet>){
+        V(separate_appointee);V(candidates);V(ministers);
+    } else if constexpr(std::is_same_v<X,DepartmentOrder>){
+        V(executive);V(revision);V(establish);
+    } else if constexpr(std::is_same_v<X,Career>){
+        V(traits);V(days);
+    } else if constexpr(std::is_same_v<X,Appointment>){
+        V(executive);V(person);V(revision);
     } else if constexpr(std::is_same_v<X,P1Constitution>){
         V(governance);V(power);V(legislature);V(legal_basis);
     } else if constexpr(std::is_same_v<X,P1Coalition>){
@@ -251,6 +261,9 @@ void fields(Archive& a,T& x) {
         V(quantity);V(loss);V(arrival_month);V(delivered);
     } else if constexpr(std::is_same_v<X,DividendDue>){
         V(asset);V(payer);V(holder);V(amount);V(due);
+    } else if constexpr(std::is_same_v<X,HouseholdLiving>) {
+        V(population);V(last_day);V(days);V(grade);V(realized_bp);V(satisfaction_sum);
+        V(receipts);V(basket);V(next_basket);V(priced);V(upgrade_priced);
     } else if constexpr(std::is_same_v<X,WageArrearsClaim>) {
         V(id);V(employer);V(worker);V(treasury);V(country);
         V(accrued);V(outstanding);V(issued_day);
@@ -268,6 +281,69 @@ void fields(Archive& a,T& x) {
         V(drill_fee);V(repair_fee);
     } else if constexpr(std::is_same_v<X,PeacetimeMilitaryState>) {
         V(proficiency_ppm);V(worn_equipment);
+    } else if constexpr(std::is_same_v<X,aggregate::Quote>){
+        V(buy);V(sell);V(price);V(fill);V(sold);V(taken);
+        V(imports);V(exports);
+    } else if constexpr(std::is_same_v<X,aggregate::Cohort>){
+        V(id);V(cash);V(standard);V(income);V(spent);V(needs);
+        V(birth_credit);V(death_credit);V(education_credit);
+        if(a.aggregate_version>=3){V(week_income);V(week_spent);V(week_needs);V(week_next);}
+        if(a.aggregate_version>=4){
+            V(site);V(role);V(assimilate_credit);V(convert_credit);V(practice);V(previous_standard);V(pay);
+        }
+    } else if constexpr(std::is_same_v<X,aggregate::Building>){
+        V(owner);V(levels);V(wage);V(revenue);V(cost);
+        if(a.aggregate_version>=2){V(margin);}
+        V(loss_days);
+        V(produced);V(efficiency);V(advanced);
+        if(a.aggregate_version>=3){V(idle_days);}
+    } else if constexpr(std::is_same_v<X,aggregate::Region>){
+        if(a.aggregate_version>=4){
+            V(pop);V(births);V(deaths);V(incoming);V(outgoing);V(assimilated);V(converted);
+        }else for(int i=0;i<aggregate::groups;++i){
+            a(x.pop.at(i));
+            if constexpr(!std::is_const_v<T>){
+                x.pop[i].site=i;x.pop[i].previous_standard=x.pop[i].standard;
+            }
+        }
+        V(sites);V(market);V(arable);V(timber);V(iron);
+        V(petroleum);V(fishing);V(survey);V(rail);V(roads);V(ports);
+        V(ships);V(access);V(collection);V(civil);V(education);V(health);
+        V(relief);V(vacant);V(attraction);
+    } else if constexpr(std::is_same_v<X,aggregate::Firm>){
+        V(cash);V(debt);V(revenue);V(cost);V(profit);
+        if(a.aggregate_version>=2){V(retained);}
+        V(dividend);
+        V(interest);V(limit);V(distress);V(generation);V(parent);V(public_pct);
+        V(worker_pct);V(parent_pct);V(active);
+    } else if constexpr(std::is_same_v<X,aggregate::Project>){
+        V(region);V(site);V(firm);V(progress);
+    } else if constexpr(std::is_same_v<X,aggregate::Route>){
+        V(distance);V(capacity);V(wanted);V(used);V(freight);V(cut);
+    } else if constexpr(std::is_same_v<X,aggregate::Fiscal>){
+        V(wages_tax);V(dividend_tax);V(consumption);V(poll);V(land);V(tariff);
+        V(dividends);V(civil);V(army);V(welfare);V(procurement);V(construction_paid);
+        V(interest);V(subsidies);V(raised);V(redeemed);V(unfunded);
+    } else if constexpr(std::is_same_v<X,aggregate::Activity>){
+        V(made);V(sold);V(orders);V(revenue);V(expense);
+    } else if constexpr(std::is_same_v<X,aggregate::Observation>){
+        V(output);V(consumption);V(added);V(population);V(workforce);V(jobless);
+        V(investment);V(imports);V(exports);V(plants);
+    } else if constexpr(std::is_same_v<X,aggregate::Nation>){
+        // Two fixed regions on disk, even though the live storage is heap-backed.
+        for(auto& state:x.states)a(state);
+        V(firms);V(market);V(inland);V(sea);V(investment);
+        V(public_work);V(flow);V(pool);V(liquidity);V(foreign);V(domestic);
+        V(external);V(rate);V(coupon);V(due);V(limit);V(crisis);
+        V(days);V(defaults);V(failed);V(founded);V(completed);V(public_done);
+        V(capacity);V(share);V(private_paid);V(population_at_start);V(births);V(deaths);
+        V(migrated);V(innovation);V(study);V(savings);V(credit_losses);V(duty);
+        V(military);V(subsidy);V(value_added);V(transport_income);V(priority);V(location);
+        V(focus);V(defaulted);V(blockaded);V(mechanized);V(prospecting);
+        if(a.aggregate_version>=3){
+            V(observations);V(acquisitions);V(partner_index);
+            for(auto& row:x.history)a(row);
+        }
     } else {
         static_assert(sizeof(X)==0,"SnapshotCodec needs an explicit struct layout");
     }
@@ -276,6 +352,7 @@ void fields(Archive& a,T& x) {
 
 struct BinaryWriter {
     std::ostream& os;
+    int aggregate_version{4};
     template<class T>void operator()(const T& x){
         if constexpr(std::is_same_v<T,std::string>){
             (*this)(static_cast<std::uint64_t>(x.size()));
@@ -314,6 +391,7 @@ struct BinaryWriter {
 
 struct BinaryReader {
     std::istream& is;
+    int aggregate_version{4};
     template<class T>void operator()(T& x){
         if constexpr(std::is_same_v<T,std::string>){
             std::uint64_t count{};(*this)(count);
@@ -509,6 +587,14 @@ struct SnapshotCodec {
             ar(w.wage_arrears_);
             ar(w.bankrupt_firms_);
         }
+        if(!w.living_.empty()) {
+            ar(std::string("VIC25_PHASEC_LIVING_1"));
+            ar(w.living_);
+        }
+        if(!w.wage_sources_.empty()) {
+            ar(std::string("VIC25_PHASEC_WAGE_SOURCES_1"));
+            ar(w.wage_sources_);
+        }
         if(!w.wage_tax_fraction_.empty()) {
             ar(std::string("VIC25_PHASEC_WAGE_TAX_FRACTION_1"));
             ar(w.wage_tax_fraction_);
@@ -536,6 +622,20 @@ struct SnapshotCodec {
         if(!w.completed_liquidations_.empty()) {
             ar(std::string("VIC25_PHASEC_ESTATE_CLOSURES_1"));
             ar(w.completed_liquidations_);
+        }
+        if(w.aggregate_) {
+            ar(std::string("VIC25_PHASEC_AGGREGATE_4"));
+            ar(*w.aggregate_);
+        }
+        if(!w.cabinets_.empty()) {
+            ar(std::string("VIC25_PHASEC_MINISTRIES_1"));
+            ar(w.cabinets_);ar(w.appointments_);
+            ar(std::string("VIC25_PHASEC_DEPARTMENTS_1"));
+            ar(w.independent_);ar(w.department_orders_);ar(w.careers_);ar(w.last_career_day_);
+            if(!w.retired_candidates_.empty()) {
+                ar(std::string("VIC25_PHASEC_RETIRED_CANDIDATES_1"));
+                ar(w.retired_candidates_);
+            }
         }
         if(!w.p1_lost_confidence_.empty()) {
             ar(std::string("VIC25_PHASEC_P1_CONFIDENCE_1"));
@@ -726,7 +826,7 @@ struct SnapshotCodec {
         bool seen_elections=false,seen_fiscal=false,seen_interest=false,
              seen_civilian_spending=false,seen_wage_tax_levels=false,seen_base_minting=false,
              seen_government_wage_levels=false,seen_country_operating_samples=false,
-             seen_birth_days=false,seen_wages=false,seen_wage_tax=false,seen_bonds=false,
+             seen_birth_days=false,seen_wages=false,seen_living=false,seen_wage_sources=false,seen_wage_tax=false,seen_bonds=false,
              seen_armies=false,seen_estates=false,seen_p1=false,
              seen_p1_capacities=false,seen_p1_bureaucracy=false,
              seen_value_added=false,seen_military_standing=false,
@@ -737,12 +837,27 @@ struct SnapshotCodec {
              seen_enactment=false,seen_campaigns=false,
              seen_characters=false,seen_political_dynamics=false,
              seen_political_ai=false,seen_political_policies=false,
-             seen_separation=false,seen_confidence=false,
+             seen_separation=false,seen_confidence=false,seen_ministries=false,seen_departments=false,
              seen_peacetime_military=false,seen_daily_unmet=false,seen_occupational_education=false;
         while(is.peek()!=std::char_traits<char>::eof()) {
             std::string extension;
             ar(extension);
-            if(extension=="VIC25_PHASEC_COUNTRY_ELECTIONS_1"&&!seen_elections) {
+            if((extension=="VIC25_PHASEC_AGGREGATE_1"||extension=="VIC25_PHASEC_AGGREGATE_2"||
+                extension=="VIC25_PHASEC_AGGREGATE_3"||extension=="VIC25_PHASEC_AGGREGATE_4")&&!w.aggregate_){
+                ar.aggregate_version=extension.back()-'0';
+                ar(w.aggregate_.emplace());
+                ar.aggregate_version=4;
+            } else if(extension=="VIC25_PHASEC_LIVING_1"&&!seen_living) {
+                seen_living=true;
+                ar(w.living_);
+                if(w.living_.empty()||w.living_.size()>5'000'000)
+                    throw std::runtime_error("invalid living conditions extension");
+            } else if(extension=="VIC25_PHASEC_WAGE_SOURCES_1"&&!seen_wage_sources) {
+                seen_wage_sources=true;
+                ar(w.wage_sources_);
+                if(w.wage_sources_.empty()||w.wage_sources_.size()>5'000'000)
+                    throw std::runtime_error("invalid wage sources extension");
+            } else if(extension=="VIC25_PHASEC_COUNTRY_ELECTIONS_1"&&!seen_elections) {
                 seen_elections=true;
                 ar(w.country_elections_);
                 ar(w.country_election_months_);
@@ -863,6 +978,22 @@ struct SnapshotCodec {
                 ar(w.completed_liquidations_);
                 if(w.completed_liquidations_.size()>1'000'000)
                     throw std::runtime_error("oversized closed estate records");
+            } else if(extension=="VIC25_PHASEC_MINISTRIES_1"&&!seen_ministries) {
+                seen_ministries=true;
+                ar(w.cabinets_);ar(w.appointments_);
+                if(w.cabinets_.empty()||w.cabinets_.size()>100'000||w.appointments_.size()>100'000)
+                    throw std::runtime_error("invalid cabinet extension");
+            } else if(extension=="VIC25_PHASEC_DEPARTMENTS_1"&&seen_ministries&&!seen_departments) {
+                seen_departments=true;
+                ar(w.independent_);ar(w.department_orders_);ar(w.careers_);ar(w.last_career_day_);
+                if(w.independent_.size()>6*w.cabinets_.size()||w.department_orders_.size()>100'000||
+                   w.careers_.size()>1'000'000||w.last_career_day_<-1)
+                    throw std::runtime_error("invalid department extension");
+            } else if(extension=="VIC25_PHASEC_RETIRED_CANDIDATES_1"&&
+                      seen_ministries&&w.retired_candidates_.empty()) {
+                ar(w.retired_candidates_);
+                if(w.retired_candidates_.empty()||w.retired_candidates_.size()>1'000'000)
+                    throw std::runtime_error("invalid retired candidate history");
             } else if(extension=="VIC25_PHASEC_P1_CONFIDENCE_1"&&
                        !seen_confidence) {
                 seen_confidence=true;
@@ -1157,6 +1288,7 @@ struct SnapshotCodec {
         if(w.stage_!=-1)throw std::runtime_error("staged month cannot be loaded");
         // Negotiation's derived due index depends on the optional chamber
         // decisions trailer, which may appear AFTER the P2 base-law trailer.
+        if(seen_ministries&&!seen_departments)w.migrate_departments();
         if(seen_p2)w.p2_rebuild_due_index();
         if(seen_separation)w.p2_rebuild_assent_due_index();
         for(const auto& [id,carry]:w.p1_office_input_fraction_) {

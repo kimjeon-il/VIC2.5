@@ -1,5 +1,7 @@
 # Phase C-E1~E5 — 경제 시스템 설계 색인
 
+> 새 기본 캠페인에는 [현행 경제 정책 2.2](ECONOMIC_ADRS.md)을 먼저 적용한다. 아래 상세 설계와 인수 조건 중 변경된 부분은 구형 저장과 해당 특수 시나리오에 한정한다.
+
 - **상태: 설계 확정 / 통합 C++ 구현 전**
 - **경제 계약 버전:** `phase-c-economy/1.0` (2026-11-03)
 - **선행:** [C-D0 공통 설계](../C-D0_COMMON_CONTRACT.md) `phase-c-common/1.0`; [POP-D0~D3](../../pop/README.md) `pop-design/1.1`
