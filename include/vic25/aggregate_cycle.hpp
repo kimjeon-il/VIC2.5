@@ -370,6 +370,7 @@ inline void wages(Region& r,const phaseb::World& b,int i,Q pay,const Rules& law,
         [](auto& p,Q amount){p.income+=amount;p.cash+=amount;});
 }
 inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
+    const Q opening_debt=n.debt(), opening_external=n.external;
     const auto outstanding=n.credit();
     const auto pressure=ratio(outstanding,n.liquidity+outstanding);
     n.crisis=std::max<Q>(0,n.crisis-1);
@@ -395,8 +396,8 @@ inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
     }
     n.flow.interest=std::min(interest,treasury);treasury-=n.flow.interest;
     n.flow.redeemed=std::min(treasury,principal);treasury-=n.flow.redeemed;
-    const auto ext_interest=n.debt()?n.flow.interest*n.external/n.debt():0;
-    const auto ext_paid=n.debt()?n.flow.redeemed*n.external/n.debt():0;
+    const auto ext_interest=opening_debt?n.flow.interest*opening_external/opening_debt:0;
+    const auto ext_paid=opening_debt?n.flow.redeemed*opening_external/opening_debt:0;
     n.foreign+=ext_interest+ext_paid;n.external-=ext_paid;
     n.liquidity+=n.flow.interest-ext_interest+n.flow.redeemed-ext_paid;
     n.domestic-=n.flow.redeemed-ext_paid;

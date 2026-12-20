@@ -482,7 +482,27 @@ static void check_construction_prices_and_work(){
           short_fill.work<full.work&&half_order.work<full.work,
           "short delivery or an affordable partial order granted full construction work");
 }
+static void check_aggregate_debt_attribution(){
+ namespace a=vic25::aggregate;
+ bool ok=true;
+ for(int k=0;k<3;++k){
+  a::Nation n; n.days=29; n.coupon=3650;n.domestic=k==1?0:12000;n.external=k==1?12000:0;
+  n.liquidity=k==1?10000:0;n.foreign=k==1?0:10000;
+  a::Q cash=k==2?1012:0;
+  a::Rules law;law.blockade=k==2;
+  auto ledger=[&]{return cash+n.liquidity+n.foreign;};
+  auto before=ledger();
+  a::finance(n,cash,law,0);
+  ok &= ledger()==before && n.flow.interest==12 && n.flow.redeemed==1000 && cash==0;
+  if(k==0) ok &= n.flow.raised==1012 && n.domestic==11000 && n.external==1012 && n.liquidity==1012 && n.foreign==8988;
+  if(k==1) ok &= n.flow.raised==1012 && n.domestic==1012 && n.external==11000 && n.liquidity==8988 && n.foreign==1012;
+  if(k==2) ok &= n.flow.raised==0 && n.domestic==11000 && n.external==0 && n.liquidity==1012 && n.foreign==10000;
+ }
+ check(ok,"new sovereign lender received opening debt service or changed the ledger");
+}
+
 static void check_aggregate(){
+    check_aggregate_debt_attribution();
     check_construction_prices_and_work();
     namespace ag=vic25::aggregate;
     check(ag::policy::private_allocation("laissez_faire")==75&&
