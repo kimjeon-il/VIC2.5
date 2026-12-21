@@ -1686,7 +1686,51 @@ static void industrial_year() {
 }
 #include "test_cabinet.hpp"
 #include "test_aggregate.hpp"
+static void check_vacancy_ratio_inland_migration(aggregate::Q raw1,aggregate::Q expected_movers){
+    namespace ag=vic25::aggregate;
+    using ag::Q;
+    society_test::Fixture f;
+    f.law.participation=100;
+    f.law.migration[0]=f.law.migration[1]=true;
+    f.n.inland.capacity=6000;
+    f.n.firms[ag::estates].active=true;
+    for(int k=0;k<2;++k){
+        const Q workers=k?400:50;
+        const Q subs=k?590:765;
+        auto& r=f.n.states[k];
+        r.arable=r.sites[ag::farm].levels=workers/10+2;
+        const auto workers_id=f.seed(k,ag::farm,workers,false);
+        for(auto& p:r.pop)if(p.id==workers_id)p.pay=32;
+        f.b.hire(workers_id,workers,std::string(ag::regions[k])+":"+ag::names[ag::farm],
+                 ag::occupation(ag::farm,0),30*32,{});
+        f.seed(k,ag::seekers,20,true);
+        f.seed(k,ag::subsistence,subs,false);
+        f.seed(k,ag::subsistence,subs,true);
+        for(auto& p:r.pop)if(p.id)p.standard=25;
+        auto& rights=f.law.rights[{k,"coastal","tide"}];
+        rights.known=true;rights.score=80;rights.homeland=true;
+        r.attraction=k?raw1:160;
+        r.vacant=k?40:20;
+        check(f.n.population(f.b,k)==1600 && f.n.jobs(f.b,k,ag::farm)==workers,
+               "incorrect migration fixture population or employment");
+        check(f.count(k,ag::seekers,"coastal","tide")==20,"incorrect migration fixture seekers");
+    }
+    ag::population_close(f.n,f.b,f.law);
+    check(!f.n.births&&!f.n.deaths,"migration fixture experienced demography");
+    check(f.n.migrated==expected_movers&&f.n.states[0].outgoing==0
+           &&f.n.states[1].outgoing==expected_movers&&f.n.states[0].incoming==expected_movers,
+           "rank by regular job vacancy ratio, but admit only the legacy allowance");
+    check(f.count(0,ag::seekers,"coastal","tide")==20+expected_movers
+           &&f.count(1,ag::seekers,"coastal","tide")==20-expected_movers,
+           "migrants or matching identities were lost");
+    f.verify();
+}
+
 int main() {
+    // Direction follows the vacancy ratio, not a region's raw job count.
+    check_vacancy_ratio_inland_migration(160,0); // original admission allowance zero
+    check_vacancy_ratio_inland_migration(170,5); // reversed direction, original cap
+    check_vacancy_ratio_inland_migration(215,0); // tie after ranking adjustment
     check_aggregate();
     check_cabinet();
     method_catalogue();

@@ -1028,6 +1028,18 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
 // Keep fractional people on the originating population. At this campaign's
 // scale even one compulsory conversion per tiny cell would erase minorities.
 inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
+    // Rank destinations by regular-job openings relative to employment.
+    // Keep the pre-existing absolute score gap solely for the admission cap.
+    const std::array<Q,2> legacy{n.states[0].attraction,n.states[1].attraction};
+    auto destination_rank=legacy;
+    for(int k=0;k<2;++k){
+        Q employed=0;
+        for(int site=0;site<subsistence;++site)employed+=n.jobs(b,k,site);
+        const Q vacancies=n.states[k].vacant;
+        const Q vacancy_rate=vacancies<=0?0:vacancies>=employed?150:
+            phaseb::mul_checked(vacancies,150)/employed;
+        destination_rank[k]+=vacancy_rate-vacancies/2;
+    }
     for(int k=0;k<2;++k){
         auto& r=n.states[k];
         std::map<phaseb::Demographic,Q> births;
@@ -1121,14 +1133,15 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
             }
         }
     }
-    const int from=n.states[0].attraction<n.states[1].attraction?0:1;
+    const int from=destination_rank[0]<destination_rank[1]?0:1;
     auto& src=n.states[from];auto& dst=n.states[1-from];
-    if(!law.migration[from]||n.inland.cut||dst.attraction<=src.attraction)return;
+    if(!law.migration[from]||n.inland.cut||destination_rank[1-from]<=destination_rank[from])return;
+    const Q legacy_allowance=(std::max(legacy[0],legacy[1])-std::min(legacy[0],legacy[1]))/2;
     const Q population=n.population(b,from);
     // Destination unemployment reduces the route's monthly allowance before
     // either jobseekers or their dependants draw on that shared allowance.
     const Q receiving_room=std::max<Q>(0,n.inland.capacity/20-n.jobless(b,1-from)/20);
-    Q remaining=std::min({population-1,std::max<Q>(1,population/200),(dst.attraction-src.attraction)/2,
+    Q remaining=std::min({population-1,std::max<Q>(1,population/200),legacy_allowance,
                           receiving_room});
     Q job_slots=dst.vacant;
     for(int pass=0;pass<3&&remaining>0;++pass)for(std::size_t j=0;j<src.pop.size()&&remaining>0;++j){
