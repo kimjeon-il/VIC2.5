@@ -802,12 +802,12 @@ class PlayPanel:
         self.policy_action = ttk.Combobox(actions, width=34, values=tuple(options), state="readonly")
         self.policy_action.pack(side="left")
         self.policy_action.current(0)
-        self.policy_apply = ttk.Button(actions, text="결정 후 하루 진행",
+        self.policy_apply = ttk.Button(actions, text="하루 진행 및 결정 등록",
                                        command=lambda: self._send(options[self.policy_action.get()]))
         self.policy_apply.pack(side="left", padx=8)
         self.economic_step = ttk.Button(actions, text="7일 진행", command=lambda: self._send("step 7"))
         self.economic_step.pack(side="right")
-        explanation = ttk.Label(body, wraplength=680)
+        explanation = self.policy_explanation = ttk.Label(body, wraplength=680)
         explanation.pack(anchor="w")
         def preview(event=None):
             cmd = options[self.policy_action.get()].split()[0]
@@ -815,7 +815,7 @@ class PlayPanel:
                 "priority": "진행 중인 공사는 계속합니다. 다음 사업은 국고와 건설 자재를 사용하며 민간과 건설력을 나눕니다.",
                 "focus": "보조금을 받을 산업을 지정합니다. 지원 한도가 0이면 지출과 투자 유인이 없습니다.",
                 "subsidy": "선택한 산업의 당일 손실을 한도 내에서 지원합니다. 손실이 없으면 국고에서 지급하지 않습니다.",
-                "tariff": "관세가 오르면 거래당 세수가 늘지만 운임을 포함한 수익이 낮아져 교역이 줄 수 있습니다.",
+                "tariff": "관세가 오르면 거래당 세수가 늘지만 운임을 포함한 수익이 낮아져 교역이 줄 수 있습니다. 변경한 관세율은 다음 날 경제 정산부터 반영됩니다.",
                 "government-wages": "다음 급여부터 공무원의 소득과 정부 지출이 함께 바뀝니다. 자금이 부족하면 서비스가 줄어듭니다.",
                 "military-wage": "다음 급여부터 병영의 인건비와 군인 POP의 소득이 함께 바뀝니다.",
             }[cmd])

@@ -1,5 +1,7 @@
 """Drive real Tk controls linked to the native trial; needs a display (or Xvfb)."""
 import sys
+import json
+import subprocess
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,10 +48,31 @@ def run(exe):
         assert any(sites.set(item, "산업") == panel._sites["mill"] and
                    sites.set(item, "투자판단") == "실적 집계 중" and sites.set(item, "단계당정원") == "28" and sites.set(item, "정원") == "84"
                    for item in sites.get_children())
+        control = subprocess.run(
+            [str(Path(exe).resolve()), "--panel-stdio"],
+            input="new ECONOMY-A\nstep 1\nquit\n", text=True, encoding="utf-8",
+            capture_output=True, check=True, timeout=15,
+        )
+        control_day = json.loads(control.stdout.splitlines()[1])
+        assert control_day["ok"], control_day
+        assert panel.policy_apply.cget("text") == "하루 진행 및 결정 등록"
+        assert "다음 날 경제 정산" not in panel.policy_explanation.cget("text")
         panel.policy_action.set("보호 관세 20%")
+        panel.policy_action.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert "변경한 관세율은 다음 날 경제 정산부터 반영됩니다." in panel.policy_explanation.cget("text")
+        panel.policy_action.current(0)
+        panel.policy_action.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert "다음 날 경제 정산" not in panel.policy_explanation.cget("text")
+        panel.policy_action.set("보호 관세 20%")
+        panel.policy_action.event_generate("<<ComboboxSelected>>")
+        root.update()
         panel.policy_apply.invoke()
         wait(root, panel)
         assert panel.current["national"]["duty"] == 20, panel.notice.get()
+        assert panel.current["commit"] == control_day["status"]["commit"]
+        assert panel.current["national"]["fiscal"]["tariff"] == control_day["status"]["national"]["fiscal"]["tariff"]
         panel.tax_level.set("높음")
         panel.tax_button.invoke()
         wait(root, panel)
