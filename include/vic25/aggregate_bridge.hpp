@@ -198,10 +198,14 @@ inline void Stage::national_cycle(bool population_only) {
                clause.effective>c.month()||(clause.expires>=0&&clause.expires<c.month()))continue;
             for(int g=0;g<aggregate::goods;++g)if(clause.good.empty()||clause.good==aggregate::labels[g]){
                 if(clause.kind==ClauseKind::trade_embargo)rules.embargo[g]=true;
-                if(clause.kind==ClauseKind::tariff_exemption)rules.free[g]=true;
             }
         }
     }
+    // The existing reciprocal exemption predicate also understands
+    // daily ratified treaties and legacy single-good treaty records.
+    // Do not maintain a conflicting second legal projection.
+    for(int g=0;g<aggregate::goods;++g)
+        rules.free[g]=exempt("A","B",aggregate::labels[g]);
     // Use the same ratified monthly quota ledger as detailed trade. The
     // aggregate market settles accepted shipments here, not stage-1 requests.
     for(int g=0;g<aggregate::goods;++g){
