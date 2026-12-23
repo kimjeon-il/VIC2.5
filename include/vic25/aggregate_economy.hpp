@@ -252,6 +252,7 @@ struct Rules {
         return std::min(trade_rate,outward?export_tariff_cap:import_tariff_cap);
     }
     std::array<Q,2> education{},health{},welfare_effect{};
+    std::array<Q,2> subsistence_output_ppm{};
     std::array<bool,2> migration{};
     Q capitation{},land_tax{};
     bool homestead{},serfdom{},closed{},partner_trade_closed{},war{},blockade{},mechanized{},discovery{};

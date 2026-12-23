@@ -3,6 +3,17 @@
 #include "vic25/aggregate_cycle.hpp"
 
 namespace vic25::phasegh {
+// The own-account output limit is restricted to a verified unincorporated
+// region under the aggregate country's currently effective exploitation law.
+inline aggregate::Q colonial_subsistence_output_ppm(const phasec::IntegratedWorld& c,
+                                                     const std::string& region){
+    if(!c.is_sovereign_region(region,"A")||
+       c.p1_region_incorporated(region)!=std::optional<bool>{false}||
+       c.p2_selected_law("A","colonization")!="colonial_exploitation")return 0;
+    return static_cast<aggregate::Q>(std::llround(
+        phasec::p2_catalog_raw_modifier("law_colonial_exploitation",
+            "building_unincorporated_subsistence_output_mult")*1'000'000.0));
+}
 inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const aggregate::Nation& n,
                                        const phased::DomainState& knowledge,bool population_only){
     const auto law=[&](const char* key){return c.p2_selected_law("A",key).value_or("");};
@@ -104,6 +115,7 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     using K=phasec::P1InstitutionKind;
     for(int k=0;k<2;++k){
         const auto region=aggregate::regions[k];
+        rules.subsistence_output_ppm[k]=colonial_subsistence_output_ppm(c,region);
         rules.education[k]=c.regional_effect_ppm("A",K::education,"state_education_access_add",region);
         rules.health[k]=c.regional_effect_ppm("A",K::healthcare,"state_mortality_mult",region);
         rules.welfare_effect[k]=c.regional_effect_ppm("A",K::welfare,"state_welfare_payments_add",region);

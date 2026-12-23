@@ -85,6 +85,13 @@ inline std::int64_t IntegratedWorld::institutional_effect_ppm(
 }
 inline std::int64_t IntegratedWorld::regional_effect_ppm(const std::string& country,
         P1InstitutionKind kind,std::string_view key,const std::string& region)const {
+    // Aggregate school and medical operations remain physical paid services.
+    // Their regional institutional law bonuses, like the detailed path,
+    // affect only verified incorporated territory of the sovereign.
+    if(aggregate_&&country=="A"&&
+       (kind==P1InstitutionKind::education||kind==P1InstitutionKind::healthcare)&&
+       (!is_sovereign_region(region,country)||
+        p1_region_incorporated(region)!=std::optional<bool>{true}))return 0;
     const auto* p=service_portfolio(kind);
     if(!p||!has_cabinet(country)||!policy_active(country,*p))return 0;
     People capacity=0;
