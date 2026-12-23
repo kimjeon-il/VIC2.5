@@ -33,6 +33,17 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     rules.agricultural_yield_ppm[aggregate::farm]=c.p2_agricultural_throughput_ppm("A","building_group_bg_agriculture_throughput_add");
     rules.agricultural_yield_ppm[aggregate::plantation]=c.p2_agricultural_throughput_ppm("A","building_group_bg_plantations_throughput_add");
     rules.agricultural_yield_ppm[aggregate::ranch]=c.p2_agricultural_throughput_ppm("A","building_group_bg_ranching_throughput_add");
+    // Phase D explicitly aliases mining to extraction. Both iron mines
+    // and oil rigs carry the mining group in the building catalogue;
+    // logging and fishing are separate. Reuse the paid-yield convention
+    // without changing staffing, input baskets or the agricultural law.
+    if(system=="extraction_economy"){
+        static const auto extraction=static_cast<aggregate::Q>(std::llround(
+            phasec::p2_catalog_raw_modifier("law_extraction_economy",
+                "building_group_bg_extraction_throughput_add")*1'000'000.0));
+        rules.agricultural_yield_ppm[aggregate::mine]=extraction;
+        rules.agricultural_yield_ppm[aggregate::well]=extraction;
+    }
     rules.welfare=welfare=="old_age_pension"?1:welfare=="poor_laws"?2:welfare=="wage_subsidies"?3:0;
     // The aggregate campaign owns demography; detailed autonomous
     // demography is disabled here. Reuse its scoped canonical base-law

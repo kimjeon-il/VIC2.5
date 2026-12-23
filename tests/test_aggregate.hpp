@@ -1614,7 +1614,127 @@ static void check_aggregate_flat_national_mortality(){
     }
 }
 
+static void check_nonfactory_powered_method_requires_supply(){
+    namespace ag=vic25::aggregate;
+    // All seven nonfactory production methods also order electricity.
+    // A region with no prior electricity orders reports fill100, which
+    // must not be mistaken for a functioning generating market.
+    for(int site=ag::farm;site<=ag::fishery;++site)
+    for(const auto& scenario:std::array<std::array<ag::Q,3>,4>{{
+            {0,100,1},{185,60,1},{185,61,1},{185,100,0}}}){
+        const auto [power_supply,power_fill,research]=scenario;
+        society_test::Fixture f;auto& n=f.n;auto& b=f.b;auto& r=n.states[0];
+        n.priority=-1;f.law.mechanized=research;
+        r.arable=site<=ag::plantation?1:0;
+        r.timber=r.iron=r.petroleum=r.fishing=1;r.survey=100;
+        auto& building=r.sites[site];
+        building.levels=1;building.owner=ag::default_owners[site];
+        auto& owner=n.firms[building.owner];owner.active=true;owner.cash=20'000;
+        const auto product=ag::recipes[site].product;
+        r.market[product].price=ag::base[product]*175/100;
+        r.market[ag::power].price=1;
+        r.market[ag::power].sell=power_supply;r.market[ag::power].fill=power_fill;
+        f.seed(0,site,32,false);
+        if(power_supply){
+            auto& generator=r.sites[ag::generator];generator.levels=1;generator.owner=ag::utility;
+            n.firms[ag::utility].active=true;n.firms[ag::utility].cash=20'000;
+            f.seed(0,ag::generator,32,false);
+        }
+        f.seed(1,ag::dependents,4,false);
+        // Prices deliberately make the advanced recipe preferable, so
+        // failure to switch can only arise from the existing prerequisite.
+        check(ag::returns(r,site,true,f.law)>ag::returns(r,site,false,f.law),
+              "nonfactory power fixture does not prefer advanced output");
+        const bool advanced=power_supply>0&&power_fill>60&&research;
+        auto preview=n;auto roster=b;ag::Book book;
+        ag::labor(preview,roster,0,f.law);
+        ag::produce(preview,roster,book,0,f.law);
+        check(preview.states[0].sites[site].advanced==advanced&&
+              book.inputs[site][ag::power]==(advanced?24:0),
+              "nonfactory powered process ignored actual local electricity supply or research");
+        const auto before=n.money();
+        ag::day(n,b,f.law,0);
+        const auto cash=n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
+        check(building.advanced==advanced&&n.jobs(b,0,site)==32&&
+              building.produced==ag::output_at(site,advanced,32)&&
+              r.market[ag::power].sell==power_supply&&n.money()+cash==before,
+              "actual daily nonfactory method lost staffing, output, local power or cash");
+        if(advanced)check(r.market[ag::power].taken>=24,"supplied advanced shift could not obtain electricity");
+    }
+}
+
+static void check_aggregate_extraction_yield_law(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();world.advance_day();
+    const auto& opening=world.engine().base().core().core();
+    const auto money=opening.cash("A")+opening.cash("SECTOR");
+    std::array<ag::Q,5> neutral_inputs{};
+    std::array<ag::Q,5> neutral_wages{};
+    const std::array<int,5> sites{ag::mine,ag::well,ag::logging,ag::fishery,ag::workshop};
+    const auto verify=[&](ag::Q modifier,const std::array<ag::Q,2>& efficiency,bool fixture){
+        const auto& d=world.engine().base().core();
+        const auto& c=d.core();const auto& n=*c.national_economy();
+        const auto rules=phasegh::domestic_rules(c,n,d.state(),false);
+        check(rules.agricultural_yield_ppm[ag::mine]==modifier&&
+              rules.agricultural_yield_ppm[ag::well]==modifier&&
+              !rules.agricultural_yield_ppm[ag::logging]&&!rules.agricultural_yield_ppm[ag::fishery]&&
+              !rules.agricultural_yield_ppm[ag::workshop]&&
+              rules.agricultural_yield_ppm[ag::farm]==modifier&&
+              rules.agricultural_yield_ppm[ag::plantation]==modifier&&!rules.agricultural_yield_ppm[ag::ranch],
+              "extraction law failed exact mining group or duplicated agriculture");
+        ag::Q miners=0;
+        for(int k=0;k<2;++k){
+            const auto& mine=n.states[k].sites[ag::mine];
+            const auto jobs=n.jobs(c.people(),k,ag::mine);miners+=jobs;
+            check(mine.produced==ag::pct(ag::output_at(ag::mine,mine.advanced,jobs,modifier),efficiency[k]),
+                  "actual enacted mining output missed canonical extraction yield");
+        }
+        check(miners&&c.cash("A")+c.cash("SECTOR")==money,"actual mine fixture lost workers or cash");
+        if(!fixture)return;
+        // Exercise oil and ore together in one actual aggregate paid
+        // market with tool supply and unchanged logging/fishing controls.
+        // Use rules produced by the legally enacted national bridge.
+        society_test::Fixture f;auto& local=f.n;auto& b=f.b;auto& r=local.states[0];
+        f.law=rules;f.law.anchors.clear();
+        local.priority=-1;r.iron=r.petroleum=r.timber=r.fishing=1;r.survey=100;
+        for(const auto site:sites){
+            r.sites[site].levels=1;r.sites[site].owner=ag::default_owners[site];
+            auto& owner=local.firms[r.sites[site].owner];owner.active=true;owner.cash=50'000;
+            f.seed(0,site,ag::jobs_per_level(site),false);
+        }
+        f.seed(1,ag::dependents,4,false);
+        const auto before=local.money();
+        ag::day(local,b,f.law,0);
+        const auto treasury=local.flow.receipts()-local.flow.expenses()+local.flow.raised-local.flow.redeemed;
+        for(std::size_t j=0;j<sites.size();++j){
+            const auto site=sites[j];const auto& s=r.sites[site];
+            const auto crew=local.jobs(b,0,site);const auto wage=ag::payroll(r,b,site);
+            const auto inputs=s.cost-wage;
+            const auto yield=site==ag::mine||site==ag::well?modifier:0;
+            check(crew==ag::jobs_per_level(site)&&s.produced==ag::output_at(site,false,crew,yield),
+                  "paid oil, iron or non-extraction output changed the wrong group");
+            if(!modifier){neutral_inputs[j]=inputs;neutral_wages[j]=wage;}
+            else check(inputs==neutral_inputs[j]&&wage==neutral_wages[j],
+                       "extraction law changed actual paid materials or payroll");
+        }
+        check(neutral_inputs[0]==140&&neutral_inputs[1]==220&&local.money()+treasury==before,
+              "oil/ore fixture lost actual input settlement or cash");
+    };
+    const auto prior=[&](){
+        return std::array<ag::Q,2>{economy_of(world).states[0].sites[ag::mine].efficiency,
+                                   economy_of(world).states[1].sites[ag::mine].efficiency};
+    };
+    auto efficiency=prior();promulgate_service_law(world,"economic_system","extraction_economy");
+    verify(0,efficiency,true);
+    efficiency=prior();world.advance_day();verify(100'000,efficiency,true);
+    efficiency=prior();promulgate_service_law(world,"economic_system","interventionism");
+    verify(100'000,efficiency,false);
+    efficiency=prior();world.advance_day();verify(0,efficiency,false);
+}
+
 static void check_aggregate(){
+    check_aggregate_extraction_yield_law();
+    check_nonfactory_powered_method_requires_supply();
     check_aggregate_flat_national_mortality();
     check_aggregate_child_labor_mortality();
     check_aggregate_statutory_birth_multipliers();
