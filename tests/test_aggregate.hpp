@@ -2178,7 +2178,120 @@ static void check_colonial_paid_recipe_scope(){
           "colonial yield double-applied or changed existing national scope");
 }
 
+static void check_aggregate_tariff_treaty_forms(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;opening.diplomatic_counterpart=true;
+    auto base=ag::start(opening);
+    for(int d=0;d<3;++d)base.advance_day();
+    phasegh::World::Plan tariff;
+    tariff[9].push_back([](phasegh::Stage&s){
+        s.phase_c().economic_order("HEAD","tariff",10);
+    });
+    base.advance_day(tariff);base.advance_day();
+    const auto& initial=economy_of(base);
+    std::array<int,2> goods{-1,-1};
+    for(int g=0;g<ag::goods;++g){
+        if(initial.market[g].imports>0&&(goods[0]<0||initial.market[g].imports>initial.market[goods[0]].imports))goods[0]=g;
+        if(initial.market[g].exports>0&&(goods[1]<0||initial.market[g].exports>initial.market[goods[1]].exports))goods[1]=g;
+    }
+    check(goods[0]>=0&&goods[1]>=0&&goods[0]!=goods[1]&&initial.flow.tariff>0,
+          "tariff treaty fixture lacks actual paid import/export");
+    const auto cash=[](const daily::World& w){
+        const auto& c=w.engine().base().core().core();
+        return c.cash("A")+c.cash("SECTOR")+c.cash("B");
+    };
+    const auto total=cash(base);
+    // Fully ratified daily, late approval daily, fully ratified legacy,
+    // unratified legacy, and explicitly scoped monthly package with expiry.
+    for(int mode:{0,1,2,3,4}){
+        auto w=base;
+        const auto today=w.day_index();
+        const auto expiry=w.engine().base().core().month()+1;
+        phasegh::World::Plan request;
+        request[9].push_back([today,mode,goods,expiry](phasegh::Stage&s){
+            if(mode==4){
+                std::vector<phasegh::TreatyClause> clauses;
+                for(int k=0;k<2;++k){
+                    phasegh::TreatyClause clause;
+                    clause.id="exempt-"+std::to_string(k);
+                    clause.obligor=k?"B":"A";clause.beneficiary=k?"A":"B";
+                    clause.good=ag::labels[goods[k]];
+                    clause.kind=phasegh::ClauseKind::tariff_exemption;
+                    clause.expires=expiry;clauses.push_back(clause);
+                }
+                s.propose_treaty_package("PACKAGE",{"A","B"},clauses,"A","HEAD");
+                s.ratify_package_member("PACKAGE","B","PM_B");
+            }else for(int k=0;k<2;++k){
+                const auto id="EXEMPT-"+std::to_string(k);
+                if(mode<=1){
+                    s.propose_daily_treaty(id,"A","B",ag::labels[goods[k]],"HEAD",today,today+1);
+                    if(mode==0)s.ratify_daily_treaty(id,"B","PM_B");
+                }else{
+                    s.propose_tariff_treaty(id,"A","B",ag::labels[goods[k]],"HEAD");
+                    if(mode==2)s.ratify_treaty(id,"B","PM_B");
+                }
+            }
+        });
+        // Stage 8 settles against the month of the advancing day,
+        // before MonthClose advances the exposed campaign calendar.
+        auto settled_month=w.engine().base().core().month();
+        w.advance_day(request);
+        bool observed_pending=false,observed_active=false,observed_import=false,observed_export=false;
+        bool observed_other_tax=false,observed_expiry=false;
+        for(int d=0;d<75;++d){
+            const auto& e=w.engine();const auto& core=e.base().core().core();const auto& n=economy_of(w);
+            auto rules=phasegh::domestic_rules(core,n,e.base().core().state(),false);
+            ag::Q expected=0,ordinary=0;
+            for(int g=0;g<ag::goods;++g){
+                bool active=false;
+                for(int k=0;k<2;++k)if(g==goods[k]){
+                    if(mode<=1){
+                        const auto& treaty=e.diplomacy().daily_treaties.at("EXEMPT-"+std::to_string(k));
+                        active=treaty.active;
+                        if(mode==0)check(active==(d>0),"daily ratification effective date shifted");
+                        if(mode==1)check(active==(d>3),"late ratification applied before next day");
+                    }else if(mode==4){
+                        const auto& treaty=e.diplomacy().treaties.at("PACKAGE");
+                        active=treaty.active&&settled_month<=expiry;
+                        if(treaty.active&&settled_month>expiry&&
+                           (n.market[g].imports||n.market[g].exports))observed_expiry=true;
+                    }else{
+                        active=e.diplomacy().treaties.at("EXEMPT-"+std::to_string(k)).active;
+                        if(mode==3)check(!active,"unratified legacy treaty became effective");
+                    }
+                    if(!active)observed_pending=true;
+                    else{
+                        observed_active=true;observed_import|=n.market[g].imports>0;
+                        observed_export|=n.market[g].exports>0;
+                    }
+                }
+                const auto quote=n.trade_price(g);
+                const ag::Q normal=n.market[g].imports*((quote*rules.tariff_rate(false)+99)/100)+
+                                   n.market[g].exports*((quote*rules.tariff_rate(true)+99)/100);
+                ordinary+=normal;
+                if(!active){expected+=normal;if(g!=goods[0]&&g!=goods[1]&&normal>0)observed_other_tax=true;}
+            }
+            check(n.flow.tariff==expected&&n.flow.tariff<=ordinary&&cash(w)==total&&core.cash("SECTOR")==n.money(),
+                  "actual tariff payment disagrees with effective reciprocal exemption");
+            if(mode==3&&d>=35)break;
+            if(observed_active&&observed_import&&observed_export&&observed_other_tax&&
+               (mode!=4||observed_expiry))break;
+            phasegh::World::Plan next;
+            if(mode==1&&d==2)next[9].push_back([](phasegh::Stage&s){
+                for(int k=0;k<2;++k)s.ratify_daily_treaty("EXEMPT-"+std::to_string(k),"B","PM_B");
+            });
+            settled_month=w.engine().base().core().month();
+            w.advance_day(next);
+        }
+        check(observed_pending&&observed_other_tax,"tariff fixture did not exercise pending and unrelated paid goods");
+        if(mode!=3)check(observed_active&&observed_import&&observed_export,
+                         "effective tariff exemption fixture lacks actual imports and exports");
+        if(mode==4)check(observed_expiry,"package tariff exemption did not reach expiry");
+    }
+}
+
 static void check_aggregate(){
+    check_aggregate_tariff_treaty_forms();
     check_colonial_paid_recipe_scope();
     check_partner_isolationism_upkeep_parity();
     check_aggregate_production_research_evidence();
