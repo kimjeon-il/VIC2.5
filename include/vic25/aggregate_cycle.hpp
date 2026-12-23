@@ -105,7 +105,7 @@ inline Q incumbent_method_payroll(const Region& r,int k,int i,bool advanced,cons
 }
 inline bool best_method(const Region& r,int i,const Rules& law,const phaseb::World* people=nullptr,int k=0) {
     if(!law.mechanized||i==generator||r.market[power].fill<=60||
-       (factory(i)&&r.market[power].sell<=0))return false;
+       r.market[power].sell<=0)return false;
     const auto expected=[&](bool advanced){
         const auto neutral=returns(r,i,advanced,law);
         if(!people||!factory(i)||!r.sites[i].levels)return neutral;
