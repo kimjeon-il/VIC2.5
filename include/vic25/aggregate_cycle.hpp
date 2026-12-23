@@ -718,7 +718,7 @@ inline void upkeep(Nation& n,std::array<Book,2>& books,Q& treasury,const Rules& 
     const Q allowance=std::max<Q>(0,treasury-x.raised-reserve)/365;
     if(!allowance)return;
     const Q road=n.inland.cut?0:n.inland.used;
-    const Q sea=(n.sea.cut||law.blockade||law.closed)?0:n.sea.used;
+    const Q sea=(n.sea.cut||law.blockade||law.closed||law.partner_trade_closed)?0:n.sea.used;
     Q requested=0;
     for(int k=0;k<2;++k){
         auto& order=books[k].upkeep;

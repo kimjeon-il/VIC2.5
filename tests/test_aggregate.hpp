@@ -1943,7 +1943,79 @@ static void check_aggregate_regional_institution_scope(){
           "regional education fixture lacked weighted merge and untouched dependent");
 }
 
+static void check_partner_isolationism_upkeep_parity(){
+    namespace ag=vic25::aggregate;
+    for(bool disconnected:{false,true}){
+        ag::Opening opening;opening.diplomatic_counterpart=true;opening.disconnected=disconnected;
+        auto base=ag::start(opening);
+        for(int d=0;d<5;++d)base.advance_day();
+        const auto sum_cash=[](const daily::World& w){
+            const auto& c=w.engine().base().core().core();
+            return c.cash("A")+c.cash("SECTOR")+c.cash("B");
+        };
+        const auto total=sum_cash(base);
+        struct Actual {ag::Basket orders{};ag::Q procurement{},inland{};};
+        std::array<Actual,2> results{};
+        for(int side=0;side<2;++side){
+            auto w=base;const std::string country=side?"B":"A";
+            const auto enact=[&](const std::string& policy){
+                const auto today=w.day_index();phasegh::World::Plan p;
+                p[9].push_back([today,side,country,policy](phasegh::Stage& stage){
+                    auto& c=stage.phase_c();phasec::P2Bill bill;
+                    bill.id="upkeep-"+country+policy;bill.country=country;
+                    bill.proposer=side?"PM_B":"HEAD";
+                    bill.legal_basis=side?"foreign:charter":"valley:charter";
+                    bill.effective_day=today+1;
+                    bill.proposed_base={"upkeep-statute-"+country+policy,country,"trade_policy","national",
+                                        policy,bill.legal_basis};
+                    c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                    c.p2_promulgate_bill(bill.id,side?"HEAD_B":"HEAD",today);
+                });
+                w.advance_day(p);
+            };
+            enact("isolationism");
+            const auto& prev=economy_of(w);
+            check(prev.sea.used>0,"upkeep isolation fixture missing prior paid sea traffic");
+            // Identical actual last traffic with ample unborrowed cash;
+            // isolate the upkeep order itself before actual next-day settlement.
+            const auto orders=[&](int mode){
+                auto n=prev;n.flow={};ag::Rules law;
+                if(mode==1)law.closed=true;
+                if(mode==2)law.partner_trade_closed=true;
+                if(mode==3)n.sea.cut=true;
+                if(mode==4)law.blockade=true;
+                std::array<ag::Book,2> books{};ag::Q cash=1'000'000;
+                ag::upkeep(n,books,cash,law);
+                ag::Q cost=0;
+                for(int k=0;k<2;++k)cost+=ag::cost(n.states[k],books[k].upkeep);
+                check(cash+cost==1'000'000,"maintenance order over-reserved cash");
+                return std::array<ag::Basket,2>{books[0].upkeep,books[1].upkeep};
+            };
+            const auto open=orders(0),own=orders(1);
+            check(own==orders(2)&&own==orders(3)&&own==orders(4)&&
+                  open[0]==own[0]&&open[1][ag::wood]>own[1][ag::wood]&&
+                  open[1][ag::tools]>own[1][ag::tools],
+                  "sea route closure did not preserve domestic maintenance and suppress sea ordering equally");
+            w.advance_day();
+            const auto& c=w.engine().base().core().core();const auto& n=economy_of(w);
+            check(c.p2_selected_law(country,"trade_policy")=="isolationism"&&
+                  !n.sea.capacity&&!n.sea.used&&sum_cash(w)==total&&
+                  (disconnected?!n.inland.used:n.inland.used>0),
+                  "actual isolation upkeep altered domestic route, law timing or cash");
+            for(int g=0;g<ag::goods;++g)results[side].orders[g]=n.states[1].market[g].buy;
+            results[side].procurement=n.flow.procurement;results[side].inland=n.inland.used;
+            enact("protectionism");w.advance_day();
+            check(economy_of(w).sea.capacity>0&&economy_of(w).sea.used>0&&sum_cash(w)==total,
+                  "route reopening failed after legal closure");
+        }
+        check(results[0].orders==results[1].orders&&
+              results[0].procurement==results[1].procurement&&results[0].inland==results[1].inland,
+              "actual partner isolation procurement or orders differed from own isolation");
+    }
+}
+
 static void check_aggregate(){
+    check_partner_isolationism_upkeep_parity();
     check_colonial_subsistence_scope();
     check_aggregate_regional_institution_scope();
     check_aggregate_extraction_yield_law();
