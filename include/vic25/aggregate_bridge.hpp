@@ -76,8 +76,13 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
         rules.statutory_birth_rate_ppm=static_cast<aggregate::Q>(std::llround(
             phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*rights),
                                            "state_birth_rate_mult")*1'000'000.0));
-    rules.participation=law("rights_of_women")=="womens_suffrage"?51:
-        law("rights_of_women")=="no_womens_rights"?39:law("rights_of_women")=="women_in_the_workplace"?49:45;
+    // Retain this campaign's existing 39% no-rights workforce baseline
+    // and its default without an enacted law. The sourced direct effect
+    // is additive on the working-adult ratio, not an ordinal law ranking.
+    if(const auto rights=c.p2_selected_law("A","rights_of_women"))
+        rules.participation=39+static_cast<aggregate::Q>(std::llround(
+            phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*rights),
+                                           "state_working_adult_ratio_add")*100.0));
     const auto children=law("childrens_rights");
     // The aggregate month-end is the only demographic authority here.
     // Match the canonical child-labor occupation modifiers to the exact
