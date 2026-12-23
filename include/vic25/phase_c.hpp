@@ -1793,6 +1793,27 @@ public:
         f.owner=buyer;
         events_.push_back("bankrupt-real-factory-cash-sale");
     }
+    [[nodiscard]] std::int64_t p2_flat_national_mortality_ppm(
+            const std::string& country)const {
+        // There is one flat canonical mortality source. Old scenario
+        // overlays may record its ID without a compatible national law.
+        constexpr const char* amendment_id="amendment_draconian_blasphemy_laws";
+        if(!p2_active_amendments_.contains(amendment_id))return 0;
+        const auto& amendment=p2_amendments_.at(amendment_id);
+        const auto& parent=p2_laws_.at(amendment.law_id);
+        if(parent.country!=country||parent.tier==P2NormTier::local_ordinance||
+           (!parent.scope.empty()&&parent.scope!="national")||
+           !p2_is_active_base(amendment.law_id))return 0;
+        const auto* law=p2_catalog_law(parent.base_choice);
+        const auto* source=p2_catalog_amendment(amendment_id);
+        if(!law||law->group!=politics::bare_group(parent.domain)||
+           !source||!p2_catalog_amendment_applies(*source,law->id)||
+           (!source->possible_country_tags.empty()&&
+            !p2_catalog_list_contains(source->possible_country_tags,country)))return 0;
+        static const auto flat=static_cast<std::int64_t>(std::llround(
+            p2_catalog_raw_modifier(amendment_id,"state_mortality_mult")*1'000'000.0));
+        return flat;
+    }
     [[nodiscard]] std::int64_t p2_art_academy_throughput_ppm(
             const std::string& country)const {
         return p2_active_national_enactment_points(country,
@@ -5386,26 +5407,6 @@ public:
             return static_cast<std::int64_t>(std::llround(delta*1'000'000.0));
         };
         constexpr const char* mortality_key="state_mortality_mult";
-        const auto flat_mortality_ppm=[&](const std::string& country)->std::int64_t {
-            // There is one flat canonical mortality source. Old scenario
-            // overlays may record its ID without a compatible national law.
-            constexpr const char* amendment_id="amendment_draconian_blasphemy_laws";
-            if(!p2_active_amendments_.contains(amendment_id))return 0;
-            const auto& amendment=p2_amendments_.at(amendment_id);
-            const auto& parent=p2_laws_.at(amendment.law_id);
-            if(parent.country!=country||parent.tier==P2NormTier::local_ordinance||
-               (!parent.scope.empty()&&parent.scope!="national")||
-               !p2_is_active_base(amendment.law_id))return 0;
-            const auto* law=p2_catalog_law(parent.base_choice);
-            const auto* source=p2_catalog_amendment(amendment_id);
-            if(!law||law->group!=politics::bare_group(parent.domain)||
-               !source||!p2_catalog_amendment_applies(*source,law->id)||
-               (!source->possible_country_tags.empty()&&
-                !p2_catalog_list_contains(source->possible_country_tags,country)))return 0;
-            static const auto flat=static_cast<std::int64_t>(std::llround(
-                p2_catalog_raw_modifier(amendment_id,mortality_key)*1'000'000.0));
-            return flat;
-        };
         constexpr const char* school_key="state_education_access_add";
         // The profession-specific rows are flat national base-law effects.
         // They do not depend on projected school facilities or incorporation.
@@ -5466,7 +5467,7 @@ public:
                         active_attraction_amendment(country,
                             "amendment_nativist_labour_market","migration",flat_migration_key),
                         p3_trait_modifier_ppm(country,flat_migration_key)),
-                    flat_mortality_ppm(country),healthcare,school_institution,
+                    p2_flat_national_mortality_ppm(country),healthcare,school_institution,
                     unincorporated_attraction(country),
                     peasant_school_ppm.contains(country)?peasant_school_ppm.at(country):0,
                     occupation_mortality,

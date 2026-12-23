@@ -242,6 +242,9 @@ struct Rules {
     }
     Q wage_tax{},dividend_tax{},goods_tax{},civil_wage{},office_wage_adjustment{},waste{},office_bonus{},construction_bonus{};
     Q participation{45},private_share{50},welfare{},minimum_wage{},trade_rate{};
+    Q statutory_birth_rate_ppm{};
+    Q flat_national_mortality_ppm{};
+    std::map<std::string,Q> child_labor_mortality_ppm;
     // A single player-selected rate is limited separately for incoming and
     // outgoing goods by the active law. Preserve the nominal order on law changes.
     Q import_tariff_cap{50},export_tariff_cap{50};
