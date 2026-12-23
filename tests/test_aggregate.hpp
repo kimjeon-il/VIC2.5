@@ -2014,8 +2014,73 @@ static void check_partner_isolationism_upkeep_parity(){
     }
 }
 
+static void check_aggregate_production_research_evidence(){
+    namespace ag=vic25::aggregate;
+    auto base=ag::start();
+    for(int d=0;d<150;++d){
+        const auto& n=economy_of(base);
+        if(n.study==3&&n.innovation>=1000&&n.innovation<1200)break;
+        base.advance_day();
+    }
+    check(economy_of(base).study==3&&economy_of(base).innovation>=1000&&
+          economy_of(base).innovation<1200,"mechanization fixture missed partially earned innovation");
+    for(int mode:{0,1,2}){
+        auto world=base;
+        const auto& opening=world.engine().base().core().core();
+        const auto money=opening.cash("A")+opening.cash("SECTOR");
+        if(mode){
+            const auto today=world.day_index();
+            phasegh::World::Plan plan;
+            plan[9].push_back([today,mode](phasegh::Stage& stage){
+                auto& c=stage.phase_c();phasec::P2Bill bill;
+                bill.id="industry-research-test";bill.country="A";bill.proposer="HEAD";
+                bill.legal_basis="valley:charter";bill.effective_day=today+(mode==1?1:20);
+                bill.proposed_base={"industry-research-statute","A","economic_system","national",
+                                    "industry_banned","valley:charter"};
+                c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                c.p2_promulgate_bill(bill.id,"HEAD",today);
+            });
+            world.advance_day(plan);
+            check(world.engine().base().core().core().p2_selected_law("A","economic_system")=="interventionism",
+                  "pending industry restriction took effect on promulgation day");
+        }else world.advance_day();
+        bool completed=false,waited=false,surveyed=false;
+        for(int d=0;d<80&&!surveyed;++d){
+            ag::Q before_study=-1,before_innovation=-1;bool restricted=false;
+            phasegh::World::Plan plan;
+            plan[9].push_back([&](phasegh::Stage& stage){
+                const auto& c=stage.phase_c();const auto& n=*c.national_economy();
+                before_study=n.study;before_innovation=n.innovation;
+                restricted=c.p2_selected_law("A","economic_system")=="industry_banned";
+            });
+            world.advance_day(plan);
+            const auto& n=economy_of(world);const auto& c=world.engine().base().core().core();
+            check(c.cash("A")+c.cash("SECTOR")==money,
+                  "public research changed cash conservation");
+            const ag::Q required=before_study==3&&restricted?1867:1400;
+            if(n.study>before_study){
+                check(n.study==before_study+1&&before_innovation>=required&&
+                      before_innovation-n.innovation==required,
+                      "public study spent wrong innovation or applied production penalty to another topic");
+                if(before_study==3){
+                    check(restricted==(mode==1),"wrong effective/pending law at mechanization review");
+                    completed=true;
+                }
+                if(before_study==4)surveyed=true;
+            } else {
+                check(n.innovation==before_innovation,"unfinished public study lost innovation");
+                if(before_study==3&&restricted&&before_innovation>=1400&&before_innovation<1867)
+                    waited=true;
+            }
+        }
+        check(completed&&surveyed&&waited==(mode==1),
+              "active industry restriction did not delay only the mechanization threshold");
+    }
+}
+
 static void check_aggregate(){
     check_partner_isolationism_upkeep_parity();
+    check_aggregate_production_research_evidence();
     check_colonial_subsistence_scope();
     check_aggregate_regional_institution_scope();
     check_aggregate_extraction_yield_law();
