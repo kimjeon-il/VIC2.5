@@ -1732,7 +1732,220 @@ static void check_aggregate_extraction_yield_law(){
     efficiency=prior();world.advance_day();verify(0,efficiency,false);
 }
 
+static void check_colonial_subsistence_scope(){
+    namespace ag=vic25::aggregate;
+    auto seed=ag::start();
+    auto engine=seed.engine();
+    auto& d=engine.seed_geography().seed_core();
+    auto& setup=d.seed_core();
+    setup.p2_seed_base({"colonial:opening","A","colonization","national",
+        "law_no_colonial_affairs","valley:charter"});
+    d.seed_technology({"colonization",{},false});
+    d.seed_knowledge("A","colonization",phased::KnowledgeLevel::usable);
+    setup.p1_set_incorporation(ag::regions[0],false);
+    // Do not turn the aggregate's own regions into foreign-owned sites.
+    // Explicitly verified other sovereign territory is the negative scope control.
+    setup.seed_region("foreign-colonial-control","B");
+    setup.p1_set_incorporation("foreign-colonial-control",false);
+    auto world=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+    const auto initial=world.engine().base().core().core().cash("A")+
+                       world.engine().base().core().core().cash("SECTOR");
+    const auto verify=[&](bool active){
+        const auto& c=world.engine().base().core().core();
+        const auto& n=*c.national_economy();
+        check((c.p2_selected_law("A","colonization")=="colonial_exploitation")==active,
+              "unexpected effective colonial law");
+        check(phasegh::colonial_subsistence_output_ppm(c,"foreign-colonial-control")==0&&
+              phasegh::colonial_subsistence_output_ppm(c,"unknown-colonial-control")==0,
+              "colonial output restriction leaked outside owned unincorporated territory");
+        for(int k=0;k<2;++k){
+            const auto jobs=n.jobs(c.people(),k,ag::subsistence);
+            const auto expected=jobs*2*(active&&!k?90:100)/100;
+            const auto& r=n.states[k];
+            check(jobs>0&&r.sites[ag::subsistence].produced==expected&&
+                  phasegh::colonial_subsistence_output_ppm(c,ag::regions[k])==(active&&!k?-100000:0),
+                  "actual subsistence output ignored scoped effective colonial law");
+            check(r.sites[ag::subsistence].revenue>=0&&
+                  r.market[ag::grain].sell>=expected,
+                  "subsistence output was not offered to actual local market");
+        }
+        check(c.cash("A")+c.cash("SECTOR")==initial&&c.cash("SECTOR")==n.money(),
+              "colonial subsistence output created cash");
+    };
+    world.advance_day();verify(false);
+    promulgate_service_law(world,"colonization","colonial_exploitation");verify(false);
+    world.advance_day();verify(true);
+    promulgate_service_law(world,"colonization","no_colonial_affairs");verify(true);
+    world.advance_day();verify(false);
+}
+static void check_aggregate_regional_institution_scope(){
+    namespace ag=vic25::aggregate;
+    using K=phasec::P1InstitutionKind;
+    auto restored=ag::start();
+    const auto start_money=restored.engine().base().core().core().cash("A")+
+        restored.engine().base().core().core().cash("SECTOR");
+    restored.advance_day();
+    for(bool incorporated:{false,true}){
+        auto control=restored;
+        control.advance_day();
+        phasegh::World::Plan change;
+        change[9].push_back([incorporated](phasegh::Stage& s){
+            for(auto region:ag::regions)s.phase_c().p1_set_incorporation(region,incorporated);
+        });
+        restored.advance_day(change);
+        const auto& c=restored.engine().base().core().core();
+        const auto& n=*c.national_economy();
+        const auto& comparison=economy_of(control);
+        for(int k=0;k<2;++k){
+            const auto& r=n.states[k];
+            check(r.education==comparison.states[k].education&&
+                  r.health==comparison.states[k].health,
+                  "institution incorporation changed physical paid operation");
+            const auto ed=c.regional_effect_ppm("A",K::education,
+                "state_education_access_add",ag::regions[k]);
+            const auto health=c.regional_effect_ppm("A",K::healthcare,
+                "state_mortality_mult",ag::regions[k]);
+            check((incorporated&&r.education?ed>0:ed==0)&&
+                  (incorporated&&r.health?health<0:health==0),
+                  "institution scope did not follow actual incorporation/restoration");
+        }
+        check(n.flow.civil==comparison.flow.civil&&n.flow.procurement==comparison.flow.procurement&&
+              n.flow.expenses()==comparison.flow.expenses()&&
+              c.cash("A")+c.cash("SECTOR")==start_money,
+              "regional institution scope changed same-day costs or cash");
+    }
+
+    auto base=ag::start();
+    promulgate_service_law(base,"education_system","religious_schools");
+    base.advance_day();
+    promulgate_service_law(base,"church_and_state","state_religion");
+    while(base.date().day<daily::days_in_month(base.date().year,base.date().month)-1)
+        base.advance_day();
+    int education_merges=0,stable_dependents=0;
+    for(int mode:{0,1,2}){
+        auto waiting=base;
+        if(mode){
+            const auto today=waiting.day_index();
+            phasegh::World::Plan request;
+            request[9].push_back([today,mode](phasegh::Stage& s){
+                auto& c=s.phase_c();phasec::P2Bill bill;
+                bill.id="regional-institution-flat-mortality";bill.country="A";bill.proposer="HEAD";
+                bill.legal_basis="valley:charter";bill.action=phasec::P2BillAction::attach_amendment;
+                bill.effective_day=today+(mode==2?2:1);
+                bill.proposed_amendment={"amendment_draconian_blasphemy_laws",
+                    "service-statute:state_religion","valley:charter","",
+                    {{"civil-law","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+                c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                c.p2_promulgate_bill(bill.id,"HEAD",today);
+            });
+            waiting.advance_day(request);
+        }else waiting.advance_day();
+        for(int mask:{0,1,2,3}){
+            auto world=waiting;
+            const auto& before=world.engine().base().core().core();
+            const auto deaths=before.national_economy()->deaths;
+            const auto money=before.cash("A")+before.cash("SECTOR");
+            ag::Q expected_deaths=0,expected_death_credit=0;
+            struct Progress {ag::Q count{},credit{};bool dependent{};};
+            std::map<phaseb::Id,Progress> education;
+            std::set<phaseb::Id> untouched;
+            std::size_t event_start=0;
+            ag::Q civil=0,procurement=0;
+            std::array<ag::Q,2> school_slots{},hospital_slots{};
+            phasegh::World::Plan month;
+            month[9].push_back([mask](phasegh::Stage& s){
+                for(int k=0;k<2;++k)
+                    s.phase_c().p1_set_incorporation(ag::regions[k],(mask&(1<<k))!=0);
+            });
+            month[10].push_back([&](phasegh::Stage& s){
+                const auto& c=s.phase_c();const auto& n=*c.national_economy();
+                const auto rules=phasegh::domestic_rules(c,n,s.phase_d().state(),true);
+                const ag::Q flat=mode==1?20000:0;
+                check(c.p2_flat_national_mortality_ppm("A")==flat&&
+                      rules.flat_national_mortality_ppm==flat,
+                      "regional institutional scope suppressed effective flat national mortality");
+                civil=n.flow.civil;procurement=n.flow.procurement;
+                event_start=c.people().events().size();
+                for(int k=0;k<2;++k){
+                    const auto& r=n.states[k];
+                    const bool incorporated=(mask&(1<<k))!=0;
+                    school_slots[k]=r.education;hospital_slots[k]=r.health;
+                    check(r.education>0&&(k==0||r.health>0),
+                          "regional law test lacks physically operated school/clinic");
+                    check((incorporated?rules.education[k]>0:rules.education[k]==0)&&
+                          (incorporated&&r.health?rules.health[k]<0:rules.health[k]==0),
+                          "institutional legal scope leaked to unincorporated region");
+                    for(const auto& p:r.pop)if(p.id){
+                        const auto count=c.people().slice(p.id).count;
+                        const auto mortality=p.death_credit+count*ag::policy::mortality(p.standard)*
+                            std::max<ag::Q>(0,1'000'000+rules.health[k]+flat)/1'000'000;
+                        const auto lost=mortality/1'000'000;
+                        expected_deaths+=lost;expected_death_credit+=mortality%1'000'000;
+                        auto credit=p.education_credit;
+                        if(p.site==ag::dependents&&r.education)credit+=std::max<ag::Q>(0,rules.education[k]);
+                        education.emplace(p.id,Progress{count,credit%1'000'000,p.site==ag::dependents});
+                        untouched.insert(p.id);
+                    }
+                }
+            });
+            world.advance_day(month);
+            const auto& c=world.engine().base().core().core();const auto& n=*c.national_economy();
+            // Education progress is per cohort, not a population or cash
+            // quantity. Reconstruct weighted progress using actual Phase B
+            // transfers; no summing of unlike cohort progress values.
+            const auto& events=c.people().events();
+            check(events.size()>=event_start,"missing actual POP events");
+            for(std::size_t ei=event_start;ei<events.size();++ei){
+                const auto& e=events[ei];
+                if(e.kind==phaseb::EventKind::birth){
+                    education[e.to].count+=e.count;education[e.to].dependent=true;
+                    untouched.erase(e.to);
+                }else if(e.kind==phaseb::EventKind::death){
+                    auto& src=education.at(e.from);src.count-=e.count;
+                    if(!src.count)education.erase(e.from);
+                    untouched.erase(e.from);
+                }else if((e.kind==phaseb::EventKind::migration||e.kind==phaseb::EventKind::occupation)&&
+                         e.from&&e.to&&e.from!=e.to){
+                    auto& src=education.at(e.from);
+                    auto& dst=education[e.to];
+                    check(src.count>=e.count,"unexpected actual cohort movement count");
+                    const auto total=dst.count+e.count;
+                    if(dst.count&&src.credit!=dst.credit)++education_merges;
+                    dst.credit=(dst.count*dst.credit+e.count*src.credit+total/2)/total;
+                    dst.count=total;src.count-=e.count;
+                    if(!src.count)education.erase(e.from);
+                    untouched.erase(e.from);untouched.erase(e.to);
+                }
+            }
+            ag::Q actual_death_credit=0;
+            for(int k=0;k<2;++k){
+                check(n.states[k].education==school_slots[k]&&n.states[k].health==hospital_slots[k],
+                      "monthly regional legal effect modified physical capacity");
+                for(const auto& p:n.states[k].pop)if(p.id){
+                    actual_death_credit+=p.death_credit;
+                    const auto expected=education.at(p.id);
+                    check(expected.count==c.people().slice(p.id).count&&
+                          expected.credit==p.education_credit,
+                          "actual regional education progress/weighted merge mismatch");
+                    if(untouched.contains(p.id)&&expected.dependent)++stable_dependents;
+                    education.erase(p.id);
+                }
+            }
+            check(n.deaths-deaths==expected_deaths&&actual_death_credit==expected_death_credit&&
+                  education.empty()&&
+                  n.flow.civil==civil&&n.flow.procurement==procurement&&
+                  c.people().population()==n.population_at_start+n.births-n.deaths&&
+                  c.cash("A")+c.cash("SECTOR")==money,
+                  "regional institution scope changed credits, cost, population or cash");
+        }
+    }
+    check(education_merges>0&&stable_dependents>0,
+          "regional education fixture lacked weighted merge and untouched dependent");
+}
+
 static void check_aggregate(){
+    check_colonial_subsistence_scope();
+    check_aggregate_regional_institution_scope();
     check_aggregate_extraction_yield_law();
     check_nonfactory_powered_method_requires_supply();
     check_aggregate_flat_national_mortality();

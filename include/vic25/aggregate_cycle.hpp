@@ -543,7 +543,8 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         if(escrow<target)s.efficiency=policy::throughput(s.efficiency,ratio(escrow,target));
     }
     auto& peasants=r.sites[subsistence];
-    peasants.produced=n.jobs(b,k,subsistence)*2;
+    peasants.produced=phaseb::mul_checked(n.jobs(b,k,subsistence)*2,
+        1'000'000+law.subsistence_output_ppm[k])/1'000'000;
     r.market[grain].sell+=peasants.produced;
     auto& trade_site=r.sites[trade];
     trade_site.cost=trade_site.revenue=0;
