@@ -1164,12 +1164,26 @@ public:
         auto& n=*c_.aggregate_;
         constexpr std::array topics{"education_administration","social_insurance","public_health",
             "mechanization","surveying","modern_policing","colonial_administration"};
-        if(n.study<0||n.study>=static_cast<std::int64_t>(topics.size())||n.innovation<1400)return;
+        if(n.study<0||n.study>=static_cast<std::int64_t>(topics.size()))return;
         const std::string topic=topics[static_cast<std::size_t>(n.study)];
+        Quantity required=1400;
+        // Mechanization is the explicitly production-class aggregate
+        // study. The canonical Industry Banned law changes its evidence
+        // requirement with the same inverse speed as detailed research.
+        // Actual innovation from funded public services is not scaled again.
+        if(topic=="mechanization"&&c_.p2_selected_law("A","economic_system")=="industry_banned"){
+            constexpr std::int64_t scale=1'000'000;
+            static const auto speed=static_cast<std::int64_t>(std::llround(
+                phasec::p2_catalog_raw_modifier("law_industry_banned",
+                    "country_production_tech_research_speed_mult")*scale));
+            const auto multiplier=std::clamp<std::int64_t>(scale+speed,scale/4,scale*4);
+            required=(required*scale+multiplier-1)/multiplier;
+        }
+        if(n.innovation<required)return;
         const auto& tech=d_.technologies.at(topic);
         for(const auto& prior:tech.prerequisites)
             if(d_.level("A",prior)!=KnowledgeLevel::usable)return;
-        n.innovation-=1400;++n.study;
+        n.innovation-=required;++n.study;
         d_.promotions[d_.opening_month+1].push_back({"A",topic,KnowledgeLevel::usable});
         d_.append(c_.month(),"public-study-next-month",topic);
     }
