@@ -646,11 +646,27 @@ inline void upkeep(Nation& n,std::array<Book,2>& books,Q& treasury,const Rules& 
         treasury-=cost(r,basket);
     }
 }
-// Use yesterday's fill and today's price as relative weights. Round once,
-// then give the remainder to the other good so a small POP cannot buy twice.
+// Use yesterday's fill and today's buyer price as relative weights. Round
+// once, then give the remainder to the other good. Normalizing by their gcd
+// preserves the ratio without multiplying a large population by needless ppm.
+inline Q preferred_units(Q units,const Quote& a,const Quote& b,Q price_a,Q price_b){
+    Q wa=phaseb::mul_checked(policy::demand_weight(a.fill),price_b);
+    Q wb=phaseb::mul_checked(policy::demand_weight(b.fill),price_a);
+    const auto common=std::gcd(wa,wb);
+    check(common>0,"invalid substitute purchase prices");
+    wa/=common;wb/=common;
+    const Q total=phaseb::add_checked(wa,wb);
+    return phaseb::add_checked(phaseb::mul_checked(units,wa),total/2)/total;
+}
 inline Q preferred_units(Q units,const Quote& a,const Quote& b){
-    const Q wa=policy::demand_weight(a.fill)*b.price,wb=policy::demand_weight(b.fill)*a.price;
-    return (units*wa+(wa+wb)/2)/(wa+wb);
+    return preferred_units(units,a,b,a.price,b.price);
+}
+// Marginal household purchase price in ppm of the quoted currency unit.
+// Preserve seller quotes; actual consumption tax rounding is done on the
+// delivered basket, not by this substitution weight.
+inline Q household_price_weight(const Region& r,const Rules& law,Good good){
+    const Q tax=law.taxable[good]?phaseb::mul_checked(law.goods_tax,r.collection)/100:0;
+    return phaseb::mul_checked(r.market[good].price,1'000'000+tax);
 }
 inline void support_dependents(Region& r,const phaseb::World& b,Book& book,Q population){
     const auto share=ratio(r.persons(b,dependents),population);
@@ -675,6 +691,8 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     Basket fractions{};
     // 37 is coprime to every basket divisor. Rotate indivisible units.
     fractions.fill(n.days*37);
+    Basket buyer_price{};
+    for(int g=0;g<goods;++g)buyer_price[g]=household_price_weight(r,law,static_cast<Good>(g));
     for(std::size_t j=0;j<r.pop.size();++j){
         auto& p=r.pop[j];if(!p.id)continue;
         const int i=p.site;auto& needs=book.needs[j];
@@ -695,15 +713,17 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             };
             Basket items{};
             const auto split=[&](Q units,Good a,Good b){
-                const Q first=preferred_units(units,r.market[a],r.market[b]);
+                const Q first=preferred_units(units,r.market[a],r.market[b],buyer_price[a],buyer_price[b]);
                 items[a]+=first;items[b]+=units-first;
             };
             const Q staple=units_for(grain,count*(42+standard),100);
             const auto& g=r.market[grain];
             const auto& f=r.market[fish];
-            const auto& basic=g.price*policy::demand_weight(f.fill)<f.price*policy::demand_weight(g.fill)?g:f;
+            const auto basic=buyer_price[grain]*policy::demand_weight(f.fill)<
+                buyer_price[fish]*policy::demand_weight(g.fill)?grain:fish;
             const auto extra=standard>15?meat:food;
-            const Q variety=preferred_units(staple-staple*2/3,r.market[extra],basic);
+            const Q variety=preferred_units(staple-staple*2/3,r.market[extra],r.market[basic],
+                                             buyer_price[extra],buyer_price[basic]);
             items[extra]+=variety;
             split(staple-variety,grain,fish);
             const auto discretionary=count*(standard+std::max<Q>(0,standard-12)*5);
@@ -735,7 +755,7 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
             // Buy affordable essentials first, including consumption tax.
             const auto wanted=needs;
             needs={};
-            const auto staple=r.market[grain].price<=r.market[fish].price?grain:fish;
+            const auto staple=buyer_price[grain]<=buyer_price[fish]?grain:fish;
             for(auto good:{staple,staple==grain?fish:grain,food,wood,oil,fiber,clothes,meat,power,tools}){
                 if(!wanted[good])continue;
                 Q low=0,high=wanted[good];
@@ -866,10 +886,13 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     }
     for(std::size_t i=0;i<r.pop.size();++i) {
         auto& p=r.pop[i];if(!p.id)continue;Q taxable=0;
-        p.spent=allocation.delivered(r,book.needs[i],taxable,&law,&today.consumption);
+        const auto goods_paid=allocation.delivered(r,book.needs[i],taxable,&law,&today.consumption);
         const auto tax=collect(taxable,law.goods_tax,r.collection);
-        p.cash-=p.spent+tax;n.flow.consumption+=tax;
-        p.week_needs+=p.needs;p.week_spent+=p.spent+tax;p.week_next+=book.next_cost[i];
+        // Both daily need cost and expenditure are household gross values.
+        // Seller receipts and real consumption remain independent of the tax.
+        p.spent=phaseb::add_checked(goods_paid,tax);
+        p.cash-=p.spent;n.flow.consumption+=tax;
+        p.week_needs+=p.needs;p.week_spent+=p.spent;p.week_next+=book.next_cost[i];
     }
     r.collection=next_collection;
     for(int g=0;g<goods;++g){

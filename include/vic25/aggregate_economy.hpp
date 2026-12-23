@@ -68,6 +68,8 @@ struct Quote {
 };
 struct Cohort {
     phaseb::Id id{};
+    // spent and needs are actual and desired gross household purchase costs,
+    // inclusive of assessed consumption tax. Seller receipts are separate.
     Q cash{},standard{12},income{},spent{},needs{},birth_credit{},death_credit{},education_credit{};
     Q week_income{},week_spent{},week_needs{},week_next{};
     int site{},role{}; // workplace and occupational grade, never headcounts
