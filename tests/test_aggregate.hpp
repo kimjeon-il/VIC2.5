@@ -1180,7 +1180,120 @@ static void check_trade_site_receipts_and_payroll(){
     check(port.cost==0&&port.revenue==0,"idle trade site retained yesterday's paid ledger");
 }
 
+static void check_investment_respects_statutory_payroll(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto inspect=[&](ag::Q minimum,bool may_invest){
+        const auto& d=world.engine().base().core();const auto& c=d.core();
+        auto n=economy_of(world);auto people=c.people();
+        const auto law=phasegh::domestic_rules(c,n,d.state(),false);
+        check(law.minimum_wage==minimum,"investment forecast effective wage law");
+        n.days=n.observations=28;n.priority=-1;n.investment={};n.public_work={};
+        // Use existing capital, not a newly created investment subsidy.
+        check(n.pool>=100000,"investment wage fixture requires available capital");
+        n.savings=0;
+        for(auto& h:n.history)h={};
+        for(auto& r:n.states)for(auto& q:r.market){q={};q.price=10;}
+        auto& r=n.states[0];r.survey=100;
+        auto& site=r.sites[ag::well];site.wage=26;site.idle_days=site.levels=0;
+        r.market[ag::oil].price=10;r.market[ag::tools].price=3;
+        for(auto& h:n.history)h.plants[0][ag::well].orders=95;
+        const auto staff=ag::jobs_per_level(ag::well);
+        const auto projected=ag::returns(r,ag::well,false,law);
+        const auto expected=minimum==29?-11:85;
+        check(projected==expected&&ag::posted_pay(site,ag::well,false,staff,minimum)==staff*std::max<ag::Q>(26,minimum),
+              "factory or resource expected earnings omitted the wage floor");
+        // Review and actual investment use identical legal cost assumptions.
+        ag::InvestmentReview reasons{};auto copy=n;
+        ag::choose(copy,law,people,&reasons);
+        ag::choose(n,law,people);
+        check((n.investment.site==ag::well)==may_invest&&
+              std::string(reasons[0][ag::well])==(may_invest?"expand":"margin"),
+              "investment selected a guaranteed legally loss-making facility");
+        if(minimum==29){
+            // Force the same isolated site to hire, solely to observe the
+            // wages it would really have to pay after construction.
+            n.observations=0;site.levels=1;
+            ag::labor(n,people,0,law);
+            const auto hired=n.jobs(people,0,ag::well);
+            const auto paid=ag::payroll(r,people,ag::well);
+            check(hired==staff&&paid>=staff*minimum&&
+                  ag::output_at(ag::well,false,hired)*r.market[ag::oil].price-paid-
+                    ag::cost(r,ag::input_orders(ag::well,false,hired))<=projected,
+                  "actual recruited payroll contradicted the forecast floor");
+        }
+    };
+    inspect(15,true);
+    promulgate_service_law(world,"labor_rights","worker_protections");
+    inspect(15,true);
+    world.advance_day();
+    inspect(29,false);
+    promulgate_service_law(world,"labor_rights","no_workers_rights");
+    inspect(29,false);
+    world.advance_day();
+    inspect(15,true);
+}
+
+static void check_known_incumbent_method_payroll(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    promulgate_service_law(world,"labor_rights","worker_protections");
+    world.advance_day();
+    const auto& d=world.engine().base().core();const auto& c=d.core();
+    auto n=economy_of(world);auto people=c.people();
+    auto law=phasegh::domestic_rules(c,n,d.state(),false);law.mechanized=true;
+    constexpr int k=1,i=ag::workshop;
+    auto& r=n.states[k];auto& site=r.sites[i];
+    site.levels=1;site.wage=29;site.efficiency=100;n.days=1;n.observations=0;
+    for(auto& q:r.market){q={};q.price=10;}
+    r.market[ag::power].sell=1;r.market[ag::power].fill=100;
+    r.market[ag::tools].price=11;r.market[ag::steel].price=1;r.market[ag::power].price=27;
+    std::array<ag::Q,2> paid{},margin{};
+    for(bool advanced:{false,true}){
+        auto trial=n;auto roster=people;auto& area=trial.states[k];
+        area.sites[i].advanced=advanced;
+        ag::labor(trial,roster,k,law);
+        ag::Book book;ag::produce(trial,roster,book,k,law);
+        const auto& factory=area.sites[i];const auto staff=ag::jobs_per_level(i,advanced);
+        check(trial.jobs(roster,k,i)==staff&&book.inputs[i]==ag::input_orders(i,advanced,staff),
+              "method payroll fixture did not actually fund its full alternative shift");
+        paid[advanced]=factory.cost;
+        margin[advanced]=factory.produced*area.market[ag::tools].price-factory.cost-ag::cost(area,book.inputs[i]);
+    }
+    check(paid[0]==847&&paid[1]==481&&margin[0]==14&&margin[1]==40&&
+          !ag::best_method(r,i,law)&&ag::best_method(r,i,law,&people,k),
+          "known incumbent wages did not correct the method ranking");
+    auto chosen=n;auto hired=people;chosen.days=7;
+    const auto before=chosen.money();
+    ag::labor(chosen,hired,k,law);
+    check(chosen.states[k].sites[i].advanced&&chosen.jobs(hired,k,i)==14&&
+          chosen.money()==before&&hired.population()==people.population(),
+          "actual weekly method selection ignored projected retained wages");
+    // The original three-level factory has mixed known identities and exact total-grade
+    // targets. Do not select one arbitrary level or count the same person twice.
+    auto mixed=n;auto roster=people;auto& area=mixed.states[k];
+    auto& textile=area.sites[ag::textile];textile.levels=3;textile.wage=29;textile.advanced=false;
+    ag::labor(mixed,roster,k,law);
+    std::set<std::string> cultures;
+    for(const auto& p:area.pop)if(p.id&&p.site==ag::textile&&roster.employed(p.id))
+        cultures.insert(ag::identity(roster,p.id).culture);
+    const auto capacity=3*ag::jobs_per_level(ag::textile,false);
+    check(cultures.size()>1&&mixed.jobs(roster,k,ag::textile)==capacity&&
+          ag::incumbent_method_payroll(area,k,ag::textile,false,law,roster)==ag::payroll(area,roster,ag::textile),
+          "known multi-level mixed payroll did not match the settled roster");
+    auto vacant=roster;
+    ag::release_workers(area,vacant,ag::textile,vacant.population());
+    for(bool method:{false,true}){
+        const auto posts=3*ag::jobs_per_level(ag::textile,method);
+        check(ag::incumbent_method_payroll(area,k,ag::textile,method,law,vacant)==
+              ag::posted_pay(textile,ag::textile,method,posts,law.minimum_wage),
+              "vacant factory posts guessed a worker's identity");
+    }
+}
+
 static void check_aggregate(){
+    check_known_incumbent_method_payroll();
+    check_investment_respects_statutory_payroll();
     check_trade_site_receipts_and_payroll();
     check_trade_working_capital();
     check_consumption_tax_does_not_fake_deprivation();
