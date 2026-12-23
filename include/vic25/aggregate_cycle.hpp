@@ -56,9 +56,13 @@ inline Basket input_orders(int i,bool advanced,Q workers) {
     if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(policy::machine_parts);
     return inputs;
 }
-inline Q output_at(int i,bool advanced,Q workers) {
+inline Q output_at(int i,bool advanced,Q workers,Q yield_ppm=0) {
     const Q volume=recipes.at(i).volume*workers/jobs_per_level(i,advanced);
-    return advanced?pct(volume,135):volume;
+    const Q normal=advanced?pct(volume,135):volume;
+    // The detailed recipe path uses this same bounded fixed-point yield
+    // convention, leaving paid materials and staffing unchanged.
+    const auto multiplier=std::clamp<Q>(1'000'000+yield_ppm,0,2'000'000);
+    return phaseb::mul_checked(normal,multiplier)/1'000'000;
 }
 inline Q posted_pay(const Building& s,int i,bool advanced,Q count){
     Q bill=0;
@@ -66,16 +70,16 @@ inline Q posted_pay(const Building& s,int i,bool advanced,Q count){
         bill+=job_target(i,advanced,role,count)*pay_rate(s,i,role,{},1);
     return bill;
 }
-inline Q returns(const Region& r,int i,bool advanced) {
+inline Q returns(const Region& r,int i,bool advanced,const Rules& law) {
     const auto staff=jobs_per_level(i,advanced);
     const auto& m=r.market[recipes.at(i).product];
-    Q sales=output_at(i,advanced,staff)*m.price;
+    Q sales=output_at(i,advanced,staff,law.agricultural_yield_ppm[i])*m.price;
     if(m.sell)sales=pct(sales,std::min<Q>(100,15+ratio(m.sold,m.sell)));
     return sales-posted_pay(r.sites[i],i,advanced,staff)-cost(r,input_orders(i,advanced,staff));
 }
 inline bool best_method(const Region& r,int i,const Rules& law) {
     return law.mechanized&&i!=generator&&r.market[power].fill>60&&
-           (!factory(i)||r.market[power].sell>0)&&returns(r,i,true)>returns(r,i,false);
+           (!factory(i)||r.market[power].sell>0)&&returns(r,i,true,law)>returns(r,i,false,law);
 }
 inline Q investable(const Nation& n){
     // Liquidity is already net of loans. Protect near-term withdrawals.
@@ -99,19 +103,13 @@ inline void found(Nation& n,Firm& f,Q seed) {
     n.pool-=seed;f={};f.cash=seed;f.generation=generation;f.active=true;++n.founded;
 }
 inline Q trade_opportunity(const Nation& n,const Rules& law){
-    if(law.closed||law.blockade||n.sea.cut)return 0;
+    if(law.closed||law.partner_trade_closed||law.blockade||n.sea.cut)return 0;
     const auto& port_state=n.states[1];
-    Q units=0;
-    for(int g=0;g<goods;++g){
-        if(law.embargo[g]||g==power)continue;
-        const auto& q=port_state.market[g];
-        const auto price=n.trade_price(g);
-        const Q hurdle=n.sea.freight+(law.free[g]?0:(price*law.trade_rate+99)/100);
-        if(q.price>price+hurdle)units+=q.buy-q.taken;
-        if(price>q.price+hurdle)units+=std::min(q.sell-q.sold,n.foreign/price);
-    }
-    return std::min({units,port_state.ports*210,port_state.ships*180,jobs_per_level(trade)*26})*
-        n.sea.freight-jobs_per_level(trade)*port_state.sites[trade].wage;
+    const Q staff=jobs_per_level(trade);
+    const Q capacity=std::min({port_state.ports*210,port_state.ships*180,staff*26});
+    const Q freight=1+n.sea.distance/300;
+    const auto plan=plan_sea(n,law,capacity,freight,policy::trade_index(n.foreign));
+    return plan.revenue(freight)-staff*port_state.sites[trade].wage;
 }
 inline bool stalled(const Nation& n,const phaseb::World& b,int k,int i){
     const auto& s=n.states[k].sites[i];
@@ -156,7 +154,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b,InvestmentR
                 const auto& q=r.market[recipes[i].product];
                 reason("performance");
                 if(!idle&&s.levels&&(h.revenue<h.expense||ratio(h.sold,h.made)<85))continue;
-                const Q volume=output_at(i,method,staff);
+                const Q volume=output_at(i,method,staff,law.agricultural_yield_ppm[i]);
                 const Q orders=std::max<Q>(0,h.orders-h.made)/n.observations;
                 const Q additional=std::min(volume,orders);
                 reason("orders");
@@ -284,6 +282,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         if(i==subsistence)s.wage=1;
         else if(i==barracks)s.wage=20+n.military*4;
         else if(i==construction)s.wage=30;
+        else if(i==office)s.wage=law.civil_wage+law.office_wage_adjustment;
         else if(i>=office)s.wage=law.civil_wage;
         else if(i<=plantation)s.wage=law.serfdom?16:std::max<Q>(s.wage,law.homestead?25:19);
         Q wanted=job_capacity(i,s);
@@ -370,7 +369,8 @@ inline void wages(Region& r,const phaseb::World& b,int i,Q pay,const Rules& law,
         [](auto& p,Q amount){p.income+=amount;p.cash+=amount;});
 }
 inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
-    const Q opening_debt=n.debt(), opening_external=n.external;
+    const Q opening_debt=n.debt(), opening_external=n.external, opening_coupon=n.coupon;
+    Q new_interest_weight=0,borrowed=0;
     const auto outstanding=n.credit();
     const auto pressure=ratio(outstanding,n.liquidity+outstanding);
     n.crisis=std::max<Q>(0,n.crisis-1);
@@ -386,7 +386,8 @@ inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
         const Q outside=(rule.closed||rule.blockade)?0:std::min({ask-domestic,n.foreign,
             std::max<Q>(0,n.limit/3-n.external)});
         const Q amount=domestic+outside;
-        if(amount)n.coupon=(n.coupon*n.debt()+domestic*n.rate+outside*(n.rate+200))/(amount+n.debt());
+        borrowed=amount;
+        new_interest_weight=domestic*n.rate+outside*(n.rate+200);
         n.liquidity-=domestic;n.foreign-=outside;
         n.domestic+=domestic;n.external+=outside;n.flow.raised=amount;treasury+=amount;
     }
@@ -401,11 +402,16 @@ inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
     n.foreign+=ext_interest+ext_paid;n.external-=ext_paid;
     n.liquidity+=n.flow.interest-ext_interest+n.flow.redeemed-ext_paid;
     n.domestic-=n.flow.redeemed-ext_paid;
+    // Today's principal service belongs to the opening lenders. Weight
+    // new borrowing against only the opening principal still outstanding,
+    // rather than retaining the coupons on debt already extinguished.
+    if(!n.debt())n.coupon=0;
+    else if(borrowed)n.coupon=(opening_coupon*(opening_debt-n.flow.redeemed)+new_interest_weight)/n.debt();
     if(!n.debt()||(!n.crisis&&treasury>n.due+anticipated))n.defaulted=false;
 }
 // Protect a first shift in each viable plant, then fund incremental
 // production in descending order of expected return on working capital.
-inline void reserve_shifts(Nation& n,const phaseb::World& b,std::array<Book,2>& books){
+inline void reserve_shifts(Nation& n,const phaseb::World& b,std::array<Book,2>& books,const Rules& law={}){
     struct Shift {int k,i; Q amount,score;};
     std::array<Shift,2*construction> shifts{};
     std::array<Q,companies> needed{};
@@ -417,7 +423,7 @@ inline void reserve_shifts(Nation& n,const phaseb::World& b,std::array<Book,2>& 
         const Q cost_now=payroll(r,b,i)+cost(r,input_orders(i,s.advanced,jobs));
         if(!cost_now)continue;
         const auto h=n.activity(k,i);
-        const Q volume=output_at(i,s.advanced,jobs);
+        const Q volume=output_at(i,s.advanced,jobs,law.agricultural_yield_ppm[i]);
         const Q sales=std::min(volume,h.orders/std::max<Q>(1,n.observations))*r.market[recipes[i].product].price;
         needed[s.owner]+=cost_now;
         shifts[size++]={k,i,cost_now,sales*1000/cost_now};
@@ -461,7 +467,7 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         const auto funded=n.jobs(b,k,i);
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
         wages(r,b,i,payroll,law,n.flow);
-        s.produced=pct(output_at(i,s.advanced,funded),s.efficiency);s.revenue=0;
+        s.produced=pct(output_at(i,s.advanced,funded,law.agricultural_yield_ppm[i]),s.efficiency);s.revenue=0;
         r.market[rec.product].sell+=s.produced;
         auto& inputs=book.inputs[i];
         inputs=input_orders(i,s.advanced,funded);
@@ -481,6 +487,41 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     wages(r,b,trade,salary,law,n.flow);
 }
 
+inline Q wage_support_claim(Q employed,Q covered,Q income){
+    if(!covered)return 0;
+    const Q covered_income=(income/employed)*covered+(income%employed)*covered/employed;
+    return std::max<Q>(0,covered*25-covered_income);
+}
+// Estimate statutory claims under the funded staffing plan, not the count
+// of unrelated dependents. Actual benefits are still settled after payroll;
+// constrained funding can change employment and the amount ultimately paid.
+inline Q anticipated_welfare(const Nation& n,const phaseb::World& b,int k,const Rules& law){
+    const auto& r=n.states[k];
+    if(law.welfare==2)return std::min(n.jobless(b,k),r.relief)*6;
+    if(law.welfare!=3||!r.relief)return 0;
+    // Match the net wage distribution order used by wages(), without
+    // moving cash, paying tax or creating any employment.
+    std::array<Q,subsistence> gross{},net{},cumulative{},distributed{};
+    for(const auto& p:r.pop)if(p.id&&p.site<subsistence)
+        gross[p.site]+=b.employed(p.id)*p.pay;
+    for(int i=0;i<subsistence;++i)net[i]=gross[i]-collect(gross[i],law.wage_tax,r.collection);
+    Q cap=r.relief,claim=0;
+    for(const auto& p:r.pop)if(p.id&&p.site<=subsistence){
+        const Q employed=b.employed(p.id),covered=std::min(cap,employed);
+        if(!covered)continue;
+        Q income=0;
+        const int i=p.site;
+        if(i<subsistence&&gross[i]){
+            cumulative[i]+=employed*p.pay;
+            const Q target=phaseb::mul_checked(net[i],cumulative[i])/gross[i];
+            income=target-distributed[i];distributed[i]=target;
+        }
+        // Subsistence sale income is settled after the wage-support phase.
+        claim+=wage_support_claim(employed,covered,income);cap-=covered;
+        if(!cap)break;
+    }
+    return claim;
+}
 inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law,Q& treasury){
     auto& r=n.states[k];auto& out=n.flow;
     const auto pay=[&](Q amount,Q& category){
@@ -555,8 +596,7 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
             const auto employed=b.employed(p.id);
             const Q covered=std::min(cap,employed);
             if(!covered)continue;
-            const Q covered_income=(p.income/employed)*covered+(p.income%employed)*covered/employed;
-            const Q amount=pay(std::max<Q>(0,covered*25-covered_income),out.welfare);
+            const Q amount=pay(wage_support_claim(employed,covered,p.income),out.welfare);
             p.cash+=amount;p.income+=amount;cap-=covered;
         }
     }
@@ -798,7 +838,9 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         const Q requested=value(book.civil_requested);
         return requested?ratio(value(civil_delivered),requested):Q{0};
     };
-    r.education=pct(n.jobs(b,k,school)*80,service_delivery(wood,tools));
+    // Schools share the civilian furnishing order with offices; do not
+    // let a barracks' separately intended tools change civilian capacity.
+    r.education=pct(n.jobs(b,k,school)*80,office_requested?ratio(office_delivered,office_requested):Q{0});
     r.health=pct(n.jobs(b,k,hospital)*240,service_delivery(food,clothes));
     r.relief=std::min(n.jobs(b,k,office)*40,r.civil*40*(1'000'000+law.welfare_effect[k])/1'000'000);
     const Q next_collection=pct(ratio(r.civil*160*(1'000'000+law.office_bonus)/1'000'000,n.population(b,k)),100-law.waste/10000);
@@ -967,7 +1009,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         labor(n,b,k,law);
         for(auto& p:r.pop)p.income=0;
         for(int i=office;i<=barracks;++i)anticipated+=payroll(r,b,i)+n.jobs(b,k,i)*9;
-        if(law.welfare>1)anticipated+=r.persons(b,dependents);
+        anticipated+=anticipated_welfare(n,b,k,law);
         if(n.public_work.site>=0)anticipated+=pct(n.jobs(b,k,construction)*44,100-law.private_share);
     }
     finance(n,treasury,law,anticipated);
@@ -979,7 +1021,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         f.cost=f.revenue=f.dividend=f.interest=0;
     }
     std::array<Book,2> books{};
-    reserve_shifts(n,b,books);
+    reserve_shifts(n,b,books,law);
     for(int k=0;k<2;++k){
         auto& r=n.states[k];
         for(auto& m:r.market){

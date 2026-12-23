@@ -11,6 +11,7 @@
 #include <string>
 #include <numeric>
 #include <optional>
+#include <limits>
 #include <stdexcept>
 
 namespace vic25::aggregate {
@@ -237,13 +238,24 @@ struct Rules {
     Q protected_people(phaseb::Id id)const{
         const auto it=anchors.find(id);return it==anchors.end()?0:it->second;
     }
-    Q wage_tax{},dividend_tax{},goods_tax{},civil_wage{},waste{},office_bonus{},construction_bonus{};
+    Q wage_tax{},dividend_tax{},goods_tax{},civil_wage{},office_wage_adjustment{},waste{},office_bonus{},construction_bonus{};
     Q participation{45},private_share{50},welfare{},minimum_wage{},trade_rate{};
+    // A single player-selected rate is limited separately for incoming and
+    // outgoing goods by the active law. Preserve the nominal order on law changes.
+    Q import_tariff_cap{50},export_tariff_cap{50};
+    Q tariff_rate(bool outward)const{
+        return std::min(trade_rate,outward?export_tariff_cap:import_tariff_cap);
+    }
     std::array<Q,2> education{},health{},welfare_effect{};
     std::array<bool,2> migration{};
     Q capitation{},land_tax{};
-    bool homestead{},serfdom{},closed{},war{},blockade{},mechanized{},discovery{};
+    bool homestead{},serfdom{},closed{},partner_trade_closed{},war{},blockade{},mechanized{},discovery{};
     std::array<bool,goods> embargo{},free{},taxable{};
+    std::array<Q,construction> agricultural_yield_ppm{};
+    static constexpr Basket unlimited_trade(){
+        Basket limits{};limits.fill(std::numeric_limits<Q>::max());return limits;
+    }
+    Basket import_quota=unlimited_trade(),export_quota=unlimited_trade();
 };
 inline void Nation::validate(const phaseb::World& b,Q balance)const {
     check(balance==money()&&balance>=0&&balance<=1'000'000'000'000LL,"aggregate funding mismatch");

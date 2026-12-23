@@ -10,6 +10,7 @@ struct Opening {
     bool blockade{},disconnected{},scarcity{},failure{};
     int rail{};
     bool diverse{true};
+    bool diplomatic_counterpart{};
     phasec::WageTaxLevel taxes{phasec::WageTaxLevel::low};
     std::string economic_system{"interventionism"},taxation{"proportional_taxation"},
                 land{"tenant_farmers"},welfare{"old_age_pension"};
@@ -23,8 +24,19 @@ inline daily::World start(const Opening& opening={}) {
         geo.seed_unit(k+1,"A",regions[k]);
         geo.seed_assignment(k+1,k+1);
     }
+    if(opening.diplomatic_counterpart){
+        geo.seed_province(3,"FOREIGN","B");
+        geo.seed_unit(3,"B","B-ROOT");geo.seed_assignment(3,3);
+    }
     auto& d=geo.seed_core();
     auto& c=d.seed_core();
+    if(opening.diplomatic_counterpart){
+        c.seed_actor("B",0);
+        c.seed_government("B","HEAD_B","PM_B",5,3);
+        c.seed_p1_constitution("B",{phasec::P1GovernancePrinciple::monarchy,
+            phasec::P1PowerDistribution::autocracy,phasec::P1LegislatureKind::none,"foreign:charter"});
+        c.p2_seed_base({"B:trade-policy","B","trade_policy","national","law_protectionism","foreign:charter"});
+    }
     c.seed_actor("A",opening.cash);
     c.seed_government("A","HEAD","HEAD",5,3);
     c.seed_p1_constitution("A",{phasec::P1GovernancePrinciple::monarchy,

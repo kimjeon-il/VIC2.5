@@ -289,6 +289,91 @@ static void check_tariff_authority_matches_effective_trade_law(){
           "reopening failed to preserve the old tariff or accept a new one");
 }
 
+// The same player order can reach different statutory maxima for exports
+// and imports. Exercise the enacted law, clearing and actual ledger together.
+static void check_directional_tariff_ceiling(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    promulgate_service_law(world,"trade_policy","mercantilism");
+    world.advance_day();
+    phasegh::World::Plan plan;
+    plan[9].push_back([](phasegh::Stage& s){s.phase_c().economic_order("HEAD","tariff",50);});
+    world.advance_day(plan);
+    const auto rules=[&](){
+        const auto& d=world.engine().base().core();
+        return phasegh::domestic_rules(d.core(),economy_of(world),d.state(),false);
+    };
+    check(world.engine().base().core().core().p2_selected_law("A","trade_policy")=="mercantilism"&&
+          economy_of(world).duty==50,"tariff fixture must enact mercantilism and accept the single rate");
+    const auto shipment=[&](ag::Rules law,ag::Q imp,ag::Q exp,bool exempt=false) {
+        society_test::Fixture f;f.law=law;auto& n=f.n;auto& r=n.states[1];n.foreign=900'000;
+        n.firms[ag::commerce].active=true;r.sites[ag::trade].owner=ag::commerce;
+        r.sites[ag::trade].wage=26;r.ships=r.ports=2;
+        f.seed(0,ag::dependents,4,false);
+        const auto buyer=f.seed(1,ag::dependents,20,false);
+        const auto hired=f.seed(1,ag::trade,12,false);
+        f.b.hire(hired,12,std::string(ag::regions[1])+":"+ag::names[ag::trade],ag::occupation(ag::trade,0),30*26,{});
+        auto& exporter=r.sites[ag::mine];exporter.owner=ag::industrial;
+        exporter.produced=40;n.firms[ag::industrial].active=true;
+        auto& offer=r.market[ag::ore];offer.sell=40;offer.price=1;
+        auto& order=r.market[ag::grain];order.buy=40;order.price=100;
+        f.law.free[ag::grain]=f.law.free[ag::ore]=exempt;
+        ag::Book a,b;a.needs.resize(n.states[0].pop.size());a.next_cost.resize(a.needs.size());
+        b.needs.resize(r.pop.size());b.next_cost.resize(b.needs.size());
+        for(std::size_t j=0;j<r.pop.size();++j)if(r.pop[j].id==buyer){
+            b.needs[j][ag::grain]=40;r.pop[j].cash=10'000;
+        }
+        const auto before=n.money(),foreign=n.foreign;
+        ag::clear(n,f.law,f.b);ag::Observation today;ag::Q treasury=0;
+        ag::settle(n,f.b,a,0,f.law,treasury,today);ag::settle(n,f.b,b,1,f.law,treasury,today);
+        treasury+=n.flow.tariff;
+        const auto ip=n.trade_price(ag::grain),ep=n.trade_price(ag::ore);
+        const auto expected=exempt?0:40*((ip*imp+99)/100+(ep*exp+99)/100);
+        check(order.imports==40&&offer.exports==40&&n.sea.used==80&&
+              n.foreign==foreign+40*(ip-ep),"directional tariff fixture trade incomplete");
+        check(treasury==expected,"statutory import/export ceilings not respected");
+        check(n.money()+treasury==before,"directional duties violate settlement conservation");
+    };
+    const auto forecast=[&](ag::Rules law){
+        society_test::Fixture f;auto& n=f.n;auto& r=n.states[1];
+        n.foreign=900'000;n.partner_index=ag::policy::trade_index(n.foreign);
+        n.sea.freight=2;r.ships=r.ports=2;r.sites[ag::trade].wage=26;
+        auto& q=r.market[ag::ore];q.sell=40;q.price=n.trade_price(ag::ore)-7;
+        return ag::trade_opportunity(n,law);
+    };
+    auto mercantilist=rules();
+    auto twenty=mercantilist;twenty.trade_rate=20;
+    check(forecast(mercantilist)==forecast(twenty),"export forecast ignored its law ceiling");
+    shipment(mercantilist,50,20);
+    shipment(mercantilist,0,0,true);
+    auto low=mercantilist;low.trade_rate=10;
+    shipment(low,10,10);
+    const auto decision_day=world.day_index();
+    phasegh::World::Plan statute;
+    statute[9].push_back([decision_day](phasegh::Stage& st){
+        auto& c=st.phase_c();phasec::P2Bill bill;
+        bill.id="explicit-import-ceiling";bill.country="A";bill.proposer="HEAD";
+        bill.legal_basis="valley:charter";bill.effective_day=decision_day+1;
+        bill.proposed_base={"explicit-import-ceiling-law","A","trade_policy","national","mercantilism","valley:charter"};
+        bill.proposed_base.clauses.push_back({"import-max","A",phasec::P2ClauseKind::maximum_import_tariff_ppm,250000});
+        c.p2_submit_bill(bill,decision_day);c.p2_approve_bill(bill.id,{});
+        c.p2_promulgate_bill(bill.id,"HEAD",decision_day);
+    });
+    world.advance_day(statute);world.advance_day();
+    check(economy_of(world).duty==50&&rules().tariff_rate(false)==25&&rules().tariff_rate(true)==20,
+          "explicit import ceiling must override the canonical policy limit");
+    shipment(rules(),25,20);
+    promulgate_service_law(world,"trade_policy","protectionism");world.advance_day();
+    check(economy_of(world).duty==50,"law change rewrote the nominal user rate");
+    const auto protection=rules();
+    auto protective_twenty=protection;protective_twenty.trade_rate=20;
+    check(forecast(protection)<forecast(protective_twenty),"law changes did not affect export opportunity");
+    shipment(protection,50,50);
+    promulgate_service_law(world,"trade_policy","free_trade");world.advance_day();
+    check(economy_of(world).duty==50,"free-trade interval destroyed nominal order history");
+    shipment(rules(),0,0);
+}
+
 static void check_health_enactment(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -501,7 +586,342 @@ static void check_aggregate_debt_attribution(){
  check(ok,"new sovereign lender received opening debt service or changed the ledger");
 }
 
+// A restart decision must price the same freight, trade premium, funded
+// export budget and capacity that the re-opened centre actually settles.
+static void check_trade_restart_forecast(){
+    namespace ag=vic25::aggregate;
+    for(int scenario=0;scenario<3;++scenario){
+        society_test::Fixture f;
+        auto& n=f.n;auto& r=n.states[1];
+        n.foreign=scenario==0?900'000:10'000;
+        n.firms[ag::commerce].active=true;
+        r.sites[ag::trade].owner=ag::commerce;
+        r.sites[ag::trade].wage=26;
+        r.ships=r.ports=2;
+        n.sea.freight=1+n.sea.distance/300;
+        const auto id=f.seed(1,ag::trade,12,false);
+        for(auto& p:r.pop)if(p.id==id)p.pay=26;
+        f.b.hire(id,12,std::string(ag::regions[1])+":"+ag::names[ag::trade],
+                 ag::occupation(ag::trade,0),30*26,{});
+        f.law.trade_rate=5;
+        if(scenario!=1){r.market[ag::ore].buy=scenario?200:40;r.market[ag::ore].price=35;}
+        if(scenario!=0){r.market[ag::wood].sell=300;r.market[ag::wood].price=1;}
+        const auto opening=n.foreign;
+        const auto expected=ag::trade_opportunity(n,f.law);
+        ag::clear(n,f.law,f.b);
+        const auto carrier=n.firms[ag::commerce].revenue;
+        const auto wage=ag::payroll(r,f.b,ag::trade);
+        ag::Q net=0;
+        for(int g=0;g<ag::goods;++g)net+=(r.market[g].imports-r.market[g].exports)*r.market[g].price;
+        check(net==(n.foreign-opening)+n.flow.tariff+carrier,
+              "international trade payment conservation");
+        check(expected==carrier-wage,"restart forecast did not match settled trade profit");
+        if(scenario==0)
+            check(r.market[ag::ore].imports==40&&carrier==640&&expected==328,
+                  "profitable low-volume import fixture");
+        if(scenario==1)
+            check(r.market[ag::wood].exports>0&&r.market[ag::wood].exports<300,
+                  "export cash limit did not bind");
+        if(scenario==2)
+            check(r.market[ag::ore].imports>0&&r.market[ag::wood].exports>0&&n.sea.used<=n.sea.capacity,
+                  "shared capacity and import-backed export fixture");
+    }
+}
+static void check_welfare_borrowing_uses_eligible_claims(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto& core=world.engine().base().core().core();
+    ag::Q baseline=0;
+    for(int mode:{0,2,3}){
+        auto n=*core.national_economy();
+        auto people=core.people();
+        ag::Rules law;
+        law.welfare=mode;law.civil_wage=32;law.minimum_wage=15;
+        for(auto& r:n.states)r.relief=0;
+        const auto initial=n.money();
+        ag::day(n,people,law,0);
+        const auto treasury=n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
+        check(treasury>=0&&n.money()+treasury==initial,"welfare borrowing cash conservation");
+        check(!n.flow.welfare,"uncovered welfare paid");
+        if(mode==0)baseline=n.flow.raised;
+        else check(n.flow.raised==baseline,"uncovered welfare caused borrowing");
+    }
+    {
+        society_test::Fixture f;
+        f.seed(0,ag::seekers,10,false);
+        f.n.states[0].relief=3;f.law.welfare=2;
+        check(ag::anticipated_welfare(f.n,f.b,0,f.law)==18,
+              "poor relief forecast ignored eligible claim cap");
+    }
+    {
+        society_test::Fixture f;
+        auto& r=f.n.states[0];
+        const auto id=f.seed(0,ag::farm,10,false);
+        for(auto& p:r.pop)if(p.id==id)p.pay=20;
+        f.b.hire(id,10,std::string(ag::regions[0])+":"+ag::names[ag::farm],
+                 ag::occupation(ag::farm,0),30*20,{});
+        f.law.welfare=3;f.law.wage_tax=200'000;r.relief=5;
+        const auto forecast=ag::anticipated_welfare(f.n,f.b,0,f.law);
+        ag::wages(r,f.b,ag::farm,200,f.law,f.n.flow);
+        ag::Q treasury=1000;ag::Book book;
+        ag::services(f.n,f.b,book,0,f.law,treasury);
+        check(forecast==43&&f.n.flow.welfare==forecast&&treasury==1000-forecast,
+              "wage support forecast disagreed with net wages and covered workers");
+    }
+}
+static void check_aggregate_refinancing_coupon(){
+    namespace ag=vic25::aggregate;
+    for(int scenario=0;scenario<4;++scenario){
+        ag::Nation n;
+        n.days=scenario==3?28:29;n.coupon=3650;
+        n.domestic=scenario==1?0:scenario==2?108'000:120'000;
+        n.external=120'000-n.domestic;
+        n.liquidity=scenario==1?100'000:scenario==2?5'000:0;
+        n.foreign=100'000;
+        ag::Q treasury=0;ag::Rules law;
+        const auto debt=n.debt(),coupon=n.coupon,ext=n.external;
+        const auto before=n.money()+treasury;
+        ag::finance(n,treasury,law,20'000);
+        const auto ext_paid=n.flow.redeemed*ext/debt;
+        const auto outside=n.external+ext_paid-ext;
+        const auto domestic=n.flow.raised-outside;
+        const auto expected=((debt-n.flow.redeemed)*coupon+domestic*n.rate+outside*(n.rate+200))/n.debt();
+        check(n.money()+treasury==before&&n.flow.raised>0&&outside>=0&&domestic>=0,
+              "refinancing coupon fixture broke funding");
+        check(n.coupon==expected,"refinancing coupon retained repaid principal");
+        if(scenario==0){
+            check(n.flow.redeemed==10'000&&n.flow.raised==30'000&&n.coupon==3060,
+                  "same-day external refinancing coupon fixture drift");
+            n.days=30;n.flow={};ag::finance(n,treasury,law,0);
+            check(n.flow.interest==118&&n.money()+treasury==before,
+                  "next-day interest did not use remaining weighted principal");
+        }
+    }
+    {
+        ag::Nation n;n.days=29;n.domestic=1;n.coupon=3650;
+        ag::Q treasury=2;ag::Rules law;
+        const auto before=n.money()+treasury;
+        ag::finance(n,treasury,law,0);
+        check(!n.debt()&&!n.coupon&&n.flow.redeemed==1&&n.flow.interest==1&&
+              n.money()+treasury==before,"fully repaid debt retained a coupon or lost lender cash");
+        n.days=30;n.flow={};
+        ag::finance(n,treasury,law,2);
+        check(n.debt()==2&&n.coupon==n.rate&&n.flow.interest==0&&
+              n.money()+treasury==before,"new borrowing after full repayment inherited old coupon");
+    }
+}
+static void check_statutory_office_payroll(){
+    namespace ag=vic25::aggregate;
+    auto w=ag::start();
+    const auto cash=w.engine().base().core().core().cash("A")+
+                    w.engine().base().core().core().cash("SECTOR");
+    std::array<ag::Q,4> opening{};
+    const auto verify=[&](ag::Q office_wage,ag::Q other_wage,ag::Q legal_modifier){
+        const auto& c=w.engine().base().core().core();
+        const auto& n=economy_of(w);
+        check(c.p2_government_office_wage_modifier_ppm("A")==legal_modifier,"office statute not active as expected");
+        std::array<ag::Q,4> paid{};
+        for(int k=0;k<2;++k){
+            const auto& r=n.states[k];
+            for(int i=ag::office;i<=ag::barracks;++i){
+                const auto expected=i==ag::office?office_wage:i==ag::barracks?28:other_wage;
+                check(r.sites[i].wage==expected,"office statute changed the wrong posted wage");
+                for(const auto& p:r.pop)if(p.id&&p.site==i){
+                    auto rights=c.p2_social_rights("A",p.id,ag::regions[k]);
+                    const auto exact=ag::pay_rate(r.sites[i],i,p.role,rights,15);
+                    check(p.pay==exact&&(!c.people().employed(p.id)||
+                          c.people().job(p.id)->wage_per_month==30*exact),
+                          "paid office contract did not use the legal posted wage");
+                }
+                paid[i-ag::office]+=ag::payroll(r,c.people(),i);
+            }
+        }
+        check(paid[0]>0&&paid[1]>0&&paid[2]>0&&paid[3]>0&&
+              n.flow.civil==paid[0]+paid[1]+paid[2]&&n.flow.army==paid[3]&&
+              c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money(),
+              "office payroll cash or gross settlement drift");
+        return paid;
+    };
+    w.advance_day();opening=verify(32,32,0);
+    promulgate_service_law(w,"bureaucracy","communal_administration");
+    check(verify(32,32,0)==opening,"pending office law changed payroll");
+    w.advance_day();
+    auto changed=verify(28,32,-150'000);
+    check(changed[0]<opening[0]&&changed[1]==opening[1]&&changed[2]==opening[2]&&changed[3]==opening[3],
+          "office-only statute did not change actual payroll");
+    phasegh::World::Plan wage;
+    wage[9].push_back([](phasegh::Stage& s){
+        s.phase_c().set_executive_government_wage_level("A","HEAD",phasec::GovernmentWageLevel::low);
+    });
+    w.advance_day(wage);verify(28,32,-150'000);
+    w.advance_day();verify(23,28,-150'000);
+    promulgate_service_law(w,"bureaucracy","appointed_bureaucrats");
+    verify(23,28,-150'000);
+    w.advance_day();verify(28,28,0);
+}
+
+static void check_partner_isolationism(){
+    namespace ag=vic25::aggregate;
+    ag::Opening o;o.diplomatic_counterpart=true;auto w=ag::start(o);
+    const auto cash=w.engine().base().core().core().cash("A")+
+                    w.engine().base().core().core().cash("SECTOR")+
+                    w.engine().base().core().core().cash("B");
+    const auto enact=[&](std::string choice){
+        const auto today=w.day_index();phasegh::World::Plan p;
+        p[9].push_back([today,choice](phasegh::Stage& s){
+            auto& c=s.phase_c();phasec::P2Bill bill;
+            bill.id="B:trade-bill:"+choice;bill.country="B";bill.proposer="PM_B";
+            bill.legal_basis="foreign:charter";bill.effective_day=today+1;
+            bill.proposed_base={"B:trade-statute:"+choice,"B","trade_policy","national",choice,"foreign:charter"};
+            c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+            c.p2_promulgate_bill(bill.id,"HEAD_B",today);
+        });
+        w.advance_day(p);
+    };
+    const auto verify=[&](bool closed){
+        const auto& c=w.engine().base().core().core();const auto& n=economy_of(w);
+        check(c.p2_selected_law("A","trade_policy")=="protectionism"&&
+              c.p2_selected_law("B","trade_policy")==
+                  (closed?"isolationism":"protectionism"),"partner law timing changed");
+        ag::Q im=0,ex=0;for(const auto& m:n.market){im+=m.imports;ex+=m.exports;}
+        check(closed?(!im&&!ex&&!n.sea.capacity&&!n.sea.used&&!n.flow.tariff):
+              (im>0&&ex>0&&n.sea.used>0),"partner isolationism did not restrict the actual trade");
+        check(n.inland.used>0&&!n.blockaded&&
+              c.cash("A")+c.cash("SECTOR")+c.cash("B")==cash&&c.cash("SECTOR")==n.money(),
+              "partner isolationism blocked domestic transport, set false blockade or lost cash");
+    };
+    for(int d=0;d<5;++d)w.advance_day();
+    verify(false);
+    enact("isolationism");verify(false);
+    for(int d=0;d<4;++d){w.advance_day();verify(true);}
+    enact("protectionism");verify(true);
+    w.advance_day();verify(false);
+    // Ordinary trade closure is narrower than foreign financial access.
+    ag::Nation n;n.foreign=100'000;ag::Q treasury=0;
+    ag::Rules law;law.partner_trade_closed=true;
+    const auto before=n.money();
+    ag::finance(n,treasury,law,2'000);
+    check(n.external==2'000&&treasury==2'000&&n.money()+treasury==before,
+          "partner commodity restriction also closed external credit");
+}
+
+static void check_aggregate_monthly_trade_quota(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;opening.diplomatic_counterpart=true;
+    auto w=ag::start(opening);w.advance_day();
+    const auto cash=w.engine().base().core().core().cash("A")+
+                    w.engine().base().core().core().cash("SECTOR");
+    phasegh::World::Plan plan;
+    plan[9].push_back([](phasegh::Stage& s){
+        std::vector<phasegh::TreatyClause> clauses;
+        for(int g=0;g<ag::goods;++g)if(g!=ag::power&&g!=ag::grain){
+            phasegh::TreatyClause c;
+            c.id="quota-"+std::to_string(g);c.obligor="A";c.beneficiary="B";
+            c.good=ag::labels[g];c.kind=phasegh::ClauseKind::trade_quota;
+            c.amount=g==ag::fiber?10000:1;clauses.push_back(c);
+        }
+        s.propose_treaty_package("Q",{"A","B"},clauses,"A","HEAD");
+        s.ratify_package_member("Q","B","PM_B");
+    });
+    w.advance_day(plan);
+    check(!w.engine().diplomacy().treaties.at("Q").active&&
+          w.engine().diplomacy().quota_used.empty(),"pending quota applied");
+    bool pending_trade=false;
+    for(int d=0;d<60&&!w.engine().diplomacy().treaties.at("Q").active;++d){
+        const auto& n=economy_of(w);
+        pending_trade|=n.market[ag::fish].imports>1||n.market[ag::steel].exports>1;
+        w.advance_day();
+    }
+    check(pending_trade&&w.engine().diplomacy().treaties.at("Q").active,
+          "quota fixture has no pending trade or activation");
+    const auto first=w.engine().month();
+    std::array<ag::Basket,2> used{};
+    auto month=first;
+    bool imported=false,exported=false,underfill=false,reset_trade=false;
+    for(int d=0;d<75;++d){
+        const auto& e=w.engine();const auto& n=economy_of(w);
+        const auto shipment_month=daily::legacy_month(daily::from_day_index(w.day_index()-1));
+        if(shipment_month!=month){used={};month=shipment_month;}
+        const auto& ledger=e.diplomacy().quota_used;
+        for(int g=0;g<ag::goods;++g)if(g!=ag::power&&g!=ag::grain){
+            used[0][g]+=n.market[g].imports;used[1][g]+=n.market[g].exports;
+            for(int side=0;side<2;++side){
+                auto key=std::make_tuple(std::string("Q"),"quota-"+std::to_string(g),
+                                         std::string(side?"B":"A"),month);
+                auto it=ledger.find(key);
+                const auto amount=used[side][g];const ag::Q cap=g==ag::fiber?10000:1;
+                check(amount<=cap&&(amount?it!=ledger.end()&&it->second==amount:it==ledger.end()),
+                      "quota ledger differs from accepted directional shipments");
+                if(g==ag::fiber&&amount>0&&amount<cap)underfill=true;
+                if(g!=ag::fiber&&amount>0){
+                    if(side)exported=true;else imported=true;
+                    if(month>first)reset_trade=true;
+                }
+            }
+        }
+        for(const auto& [key,amount]:ledger)
+            check(std::get<3>(key)==month&&amount>0,"old or empty quota usage retained");
+        const auto& c=e.base().core().core();
+        check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money(),"quota cash drift");
+        w.advance_day();
+    }
+    check(imported&&exported&&underfill&&reset_trade,"quota fixture missed trade/reset/underfill");
+}
+
+
+static void check_aggregate_agricultural_yield_law(){
+    namespace ag=vic25::aggregate;
+    for(const auto* enacted:{"industry_banned","extraction_economy"}){
+        auto w=ag::start(),control=ag::start();
+        const auto cash=w.engine().base().core().core().cash("A")+
+                        w.engine().base().core().core().cash("SECTOR");
+        const auto verify=[&](ag::Q modifier,const std::array<std::array<ag::Q,3>,2>& efficiency){
+            const auto& c=w.engine().base().core().core();const auto& n=economy_of(w);
+            check(c.p2_agricultural_throughput_ppm("A","building_group_bg_agriculture_throughput_add")==modifier&&
+                  c.p2_agricultural_throughput_ppm("A","building_group_bg_plantations_throughput_add")==modifier&&
+                  !c.p2_agricultural_throughput_ppm("A","building_group_bg_ranching_throughput_add"),
+                  "agricultural statute was not effective as expected");
+            for(int k=0;k<2;++k)for(int i=ag::farm;i<=ag::plantation;++i){
+                const auto& f=n.states[k].sites[i];
+                const auto base=ag::output_at(i,f.advanced,n.jobs(c.people(),k,i));
+                const auto output=ag::pct(base*(1'000'000+(i==ag::ranch?0:modifier))/1'000'000,efficiency[k][i]);
+                check(f.produced==output&&n.jobs(c.people(),k,i)>0,
+                      "output of actual paid agricultural crew missed scoped legal yield");
+            }
+            check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money(),"agricultural yield cash drift");
+        };
+        const auto before=[&](){
+            std::array<std::array<ag::Q,3>,2> r{};
+            for(int k=0;k<2;++k)for(int i=ag::farm;i<=ag::plantation;++i)
+                r[k][i]=economy_of(w).states[k].sites[i].efficiency;
+            return r;
+        };
+        w.advance_day();control.advance_day();
+        auto eff=before();promulgate_service_law(w,"economic_system",enacted);
+        control.advance_day();verify(0,eff);
+        eff=before();w.advance_day();control.advance_day();verify(100'000,eff);
+        for(int k=0;k<2;++k)for(int i=ag::farm;i<=ag::plantation;++i){
+            const auto& n=economy_of(w);const auto& baseline=economy_of(control);
+            check(n.jobs(w.engine().base().core().core().people(),k,i)==
+                  baseline.jobs(control.engine().base().core().core().people(),k,i),
+                  "legal yield altered staffing on same-day matched shift");
+            const auto actual=n.states[k].sites[i].produced,old=baseline.states[k].sites[i].produced;
+            check(i==ag::ranch?actual==old:actual>old,"yield law affected wrong product group");
+        }
+        eff=before();promulgate_service_law(w,"economic_system","interventionism");
+        verify(100'000,eff);
+        eff=before();w.advance_day();verify(0,eff);
+    }
+}
+
 static void check_aggregate(){
+    check_statutory_office_payroll();
+    check_partner_isolationism();
+    check_aggregate_monthly_trade_quota();
+    check_aggregate_agricultural_yield_law();
+    check_aggregate_refinancing_coupon();
+    check_welfare_borrowing_uses_eligible_claims();
+    check_trade_restart_forecast();
     check_aggregate_debt_attribution();
     check_construction_prices_and_work();
     namespace ag=vic25::aggregate;
@@ -516,6 +936,7 @@ static void check_aggregate(){
     check_wage_support_enactment();
     check_independent_public_payroll();
     check_tariff_authority_matches_effective_trade_law();
+    check_directional_tariff_ceiling();
     check_aggregate_consumption_tax_order();
     check_school_identity_effects();
     auto world=aggregate::start();
