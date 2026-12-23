@@ -148,8 +148,13 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     }
     check(paid<=opening+incoming&&sea.used<=sea.capacity,"unfunded international trade");
     n.foreign=opening+incoming-paid;
-    auto& carrier=n.firms[z.sites[trade].owner];
-    if(carrier.active&&!z.sites[trade].idle_days){carrier.cash+=n.transport_income;carrier.revenue+=n.transport_income;}
+    auto& trade_site=z.sites[trade];
+    auto& carrier=n.firms[trade_site.owner];
+    trade_site.revenue=0;
+    if(carrier.active&&!trade_site.idle_days){
+        carrier.cash+=n.transport_income;carrier.revenue+=n.transport_income;
+        trade_site.revenue=n.transport_income; // the same credited receipt
+    }
     else if(n.transport_income){
         // Road haulage still settles when the seaborne centre closes.
         for(auto& p:z.pop)if(p.id){p.cash+=n.transport_income;p.income+=n.transport_income;break;}
