@@ -592,6 +592,12 @@ class Stage {
     [[nodiscard]] Quantity lawful_trade_quantity(
         const std::string& seller_country,const std::string& buyer_country,
         const std::string& good,Quantity requested);
+    [[nodiscard]] Quantity remaining_trade_quota(
+        const std::string& seller_country,const std::string& buyer_country,
+        const std::string& good,Quantity requested);
+    void record_trade_quota_usage(const std::string& seller_country,
+                                  const std::string& buyer_country,
+                                  const std::string& good,Quantity amount);
     void reserve_trade_quota(const std::string& seller_country,
                             const std::string& buyer_country,
                             const std::string& good,Quantity amount);

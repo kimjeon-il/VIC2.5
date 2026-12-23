@@ -160,6 +160,12 @@ inline Quantity Stage::lawful_trade_quantity(
     require(requested>=0,"G_ERR_NEGATIVE_QUANTITY");
     if(!commercial_trade_allowed(seller_country,buyer_country)||
        !commercial_good_trade_allowed(seller_country,buyer_country,good))return 0;
+    return remaining_trade_quota(seller_country,buyer_country,good,requested);
+}
+inline Quantity Stage::remaining_trade_quota(
+            const std::string& seller_country,
+            const std::string& buyer_country,
+            const std::string& good,Quantity requested) {
     Quantity allowed=requested;
     for(const auto& [treaty_id,t]:diplomacy_.treaties) {
         if(!t.active)continue;
@@ -188,6 +194,11 @@ inline void Stage::reserve_trade_quota(const std::string& seller_country,
                  const std::string& buyer_country,
                  const std::string& good,Quantity amount) {
     at(1);
+    record_trade_quota_usage(seller_country,buyer_country,good,amount);
+}
+inline void Stage::record_trade_quota_usage(const std::string& seller_country,
+                 const std::string& buyer_country,
+                 const std::string& good,Quantity amount) {
     require(amount>0,"G_ERR_INVALID_QUOTA_RESERVATION");
     for(const auto& [treaty_id,t]:diplomacy_.treaties) {
         if(!t.active)continue;

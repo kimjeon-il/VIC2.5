@@ -46,11 +46,11 @@ inline SeaPlan plan_sea(const Nation& n,const Rules& law,Q capacity,Q freight,Q 
         if(g==power||law.embargo[g])continue;
         const auto& y=n.states[1].market[g];
         const Q quote=quoted(g);
-        duties[g]=law.free[g]?0:(quote*law.trade_rate+99)/100;
         const Q spread=y.price-quote;
+        duties[g]=law.free[g]?0:(quote*law.tariff_rate(spread<0)+99)/100;
         const Q hurdle=freight+duties[g];
-        if(spread>hurdle)inbound[g]=y.buy-y.taken;
-        if(-spread>hurdle)outbound[g]=y.sell-y.sold;
+        if(spread>hurdle)inbound[g]=std::min(y.buy-y.taken,law.import_quota[g]);
+        if(-spread>hurdle)outbound[g]=std::min(y.sell-y.sold,law.export_quota[g]);
         request[g]=inbound[g]+outbound[g];
         if(request[g])premium[g]=(spread>0?spread:-spread)-hurdle;
         wanted+=request[g];
@@ -93,7 +93,7 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     route.wanted=route.used=sea.wanted=sea.used=0;
     route.capacity=route.cut?0:100*std::min(a.roads,z.roads)+
         (a.rail+z.rail)*260+20*(a.roads+z.roads);
-    sea.capacity=sea.cut||law.closed||law.blockade?0:std::min({z.ships*180,z.ports*210,n.jobs(b,1,trade)*26});
+    sea.capacity=sea.cut||law.closed||law.partner_trade_closed||law.blockade?0:std::min({z.ships*180,z.ports*210,n.jobs(b,1,trade)*26});
     n.blockaded=sea.cut||law.blockade;
     n.transport_income=0;
     sea.freight=1+sea.distance/300;

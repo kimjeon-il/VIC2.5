@@ -17,11 +17,22 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     const auto rate=aggregate::policy::head_tax.at(static_cast<std::size_t>(level));
     rules.capitation=taxation=="per_capita_based_taxation"?rate:0;
     rules.land_tax=taxation=="land_based_taxation"?rate:rules.capitation/2;
-    rules.civil_wage=32+phasec::government_wage_modifier_ppm[
-        static_cast<std::size_t>(c.country_government_wage_level("A"))]*32/1'000'000;
+    const auto civil_modifier=phasec::government_wage_modifier_ppm[
+        static_cast<std::size_t>(c.country_government_wage_level("A"))];
+    rules.civil_wage=32+civil_modifier*32/1'000'000;
+    // Reuse the statutory scope of actual administrative offices. Keep
+    // other civil services and the independent military wage unchanged.
+    const auto office_modifier=std::clamp<std::int64_t>(
+        civil_modifier+c.p2_government_office_wage_modifier_ppm("A"),-1'000'000,1'000'000);
+    rules.office_wage_adjustment=32+office_modifier*32/1'000'000-rules.civil_wage;
     rules.homestead=law("land_reform")=="homesteading"||law("land_reform")=="peasant_proprietorship";
     rules.serfdom=law("land_reform")=="serfdom";
     rules.private_share=aggregate::policy::private_allocation(system);
+    // Match the explicit paid recipe classifications. These laws alter
+    // actual yield, not the input basket or the number of paid workers.
+    rules.agricultural_yield_ppm[aggregate::farm]=c.p2_agricultural_throughput_ppm("A","building_group_bg_agriculture_throughput_add");
+    rules.agricultural_yield_ppm[aggregate::plantation]=c.p2_agricultural_throughput_ppm("A","building_group_bg_plantations_throughput_add");
+    rules.agricultural_yield_ppm[aggregate::ranch]=c.p2_agricultural_throughput_ppm("A","building_group_bg_ranching_throughput_add");
     rules.welfare=welfare=="old_age_pension"?1:welfare=="poor_laws"?2:welfare=="wage_subsidies"?3:0;
     rules.participation=law("rights_of_women")=="womens_suffrage"?51:
         law("rights_of_women")=="no_womens_rights"?39:law("rights_of_women")=="women_in_the_workplace"?49:45;
@@ -42,8 +53,13 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     rules.school_open=law("education_system")!="no_schools";
     rules.hospital_open=law("health_system")!="no_health_system";
     rules.minimum_wage=law("labor_rights")=="worker_protections"?29:15;
-    rules.trade_rate=law("trade_policy")=="free_trade"?0:n.duty;
-    rules.closed=law("trade_policy")=="isolationism"||law("trade_policy")=="sakoku";
+    const auto trade_policy=law("trade_policy");
+    rules.trade_rate=trade_policy=="free_trade"?0:n.duty;
+    rules.import_tariff_cap=std::clamp<aggregate::Q>(c.p2_rule("A","A",
+        phasec::P2ClauseKind::maximum_import_tariff_ppm).value_or(500'000)/10'000,0,50);
+    if(const auto limit=phasec::politics::catalogue().modifier(trade_policy,"state_tariff_export_add"))
+        rules.export_tariff_cap=std::clamp<aggregate::Q>(limit->value_ppm/10'000,0,50);
+    rules.closed=trade_policy=="isolationism"||trade_policy=="sakoku";
     const auto admin=c.p1_bureaucracy("A");
     rules.waste=admin.tax_waste_ppm;
     rules.construction_bonus=admin.construction_bonus_ppm;
@@ -98,6 +114,9 @@ inline void Stage::national_cycle(bool population_only) {
         }
     };
     if(population_only){aggregate::population_close(n,c.people_,rules);return;}
+    // An isolated counterpart cannot accept ordinary new commodity orders.
+    // This is not a blockade or a prohibition on borrowing/paid old cargo.
+    rules.partner_trade_closed=!commercial_trade_allowed("A","B");
     for(const auto& [id,war]:diplomacy_.wars){
         (void)id;
         if(!war.active||war.armistice||(war.attacker!="A"&&war.defender!="A"))continue;
@@ -121,8 +140,20 @@ inline void Stage::national_cycle(bool population_only) {
             }
         }
     }
+    // Use the same ratified monthly quota ledger as detailed trade. The
+    // aggregate market settles accepted shipments here, not stage-1 requests.
+    for(int g=0;g<aggregate::goods;++g){
+        rules.import_quota[g]=remaining_trade_quota("B","A",aggregate::labels[g],rules.import_quota[g]);
+        rules.export_quota[g]=remaining_trade_quota("A","B",aggregate::labels[g],rules.export_quota[g]);
+    }
     const auto& treasury=c.country_treasury("A");
     aggregate::day(n,c.people_,rules,c.cash(treasury));
+    for(int g=0;g<aggregate::goods;++g){
+        if(n.market[g].imports)
+            record_trade_quota_usage("B","A",aggregate::labels[g],n.market[g].imports);
+        if(n.market[g].exports)
+            record_trade_quota_usage("A","B",aggregate::labels[g],n.market[g].exports);
+    }
     // Only the aggregate boundary with the treasury is journaled. Fiscal
     // income excludes new debt, and principal never enters spending.
     const auto& x=n.flow;
