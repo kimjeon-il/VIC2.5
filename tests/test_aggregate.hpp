@@ -2290,6 +2290,72 @@ static void check_aggregate_tariff_treaty_forms(){
     }
 }
 
+static aggregate::Q workforce_ratio_fixture_count(const aggregate::Nation& n,const phaseb::World& b,int k){
+    const auto& r=n.states[k];return n.population(b,k)-r.persons(b,aggregate::owners)-r.persons(b,aggregate::dependents);
+}
+static void check_aggregate_statutory_workforce_ratio(){
+  aggregate::Opening opening;opening.economic_system="traditionalism";opening.taxation="land_based_taxation";opening.disconnected=true;
+  auto base=aggregate::start(opening);
+  while(base.date().day<daily::days_in_month(base.date().year,base.date().month)-1)base.advance_day();
+  const auto& c0=base.engine().base().core().core();
+  auto common=*c0.national_economy();auto common_b=c0.people();
+  aggregate::Rules neutral;
+  for(int k=0;k<2;++k){
+    auto& r=common.states[k];aggregate::Q gap=aggregate::pct(common.population(common_b,k),47)-workforce_ratio_fixture_count(common,common_b,k);
+    for(std::size_t j=0;gap&&j<r.pop.size();++j){const auto p=r.pop[j];if(!p.id||p.site!=(gap>0?aggregate::dependents:aggregate::seekers))continue;
+      auto count=std::min(std::abs(gap),common_b.slice(p.id).count);if(!count)continue;
+      aggregate::relocate(common,common_b,neutral,k,j,k,gap>0?aggregate::seekers:aggregate::dependents,0,count,aggregate::identity(common_b,p.id));
+      gap+=gap>0?-count:count;
+    }
+    check(!gap,"fixture cannot achieve common 47% workforce");check(workforce_ratio_fixture_count(common,common_b,k)==aggregate::pct(common.population(common_b,k),47),"wrong common workforce");
+  }
+  check(common.inland.cut,"fixture requires no inter-state migration");
+  const auto original_population=common_b.population(),original_money=common.money();
+  struct Case {const char* right;const char* child;bool pending;aggregate::Q ratio;aggregate::Q modifier;};
+  const std::array<Case,9> choices{{
+    {"","",false,45,0},{"no_womens_rights","",false,39,0},
+    {"women_in_the_fields","",false,69,300000},{"women_own_property","",false,44,50000},
+    {"women_in_the_workplace","",false,49,100000},{"womens_suffrage","",false,54,150000},
+    {"women_in_the_fields","",true,45,0},{"women_in_the_fields","child_labor_allowed",false,71,300000},
+    {"women_own_property","compulsory_primary_school",false,42,50000}}};
+  int failures=0;
+  for(const auto& choice:choices){
+    auto world=base;const auto today=world.day_index();
+    phasegh::World::Plan plan;
+    for(const auto& [domain,name]:std::array<std::pair<const char*,const char*>,2>{{
+        {"rights_of_women",choice.right},{"childrens_rights",choice.child}}})if(*name){
+      plan[9].push_back([&,domain,name](phasegh::Stage& stage){auto& c=stage.phase_c();phasec::P2Bill bill;
+        bill.id=std::string("working-ratio:")+domain;bill.country="A";bill.proposer="HEAD";bill.legal_basis="valley:charter";bill.effective_day=today+(choice.pending?2:1);
+        bill.proposed_base={std::string("working-ratio-statute:")+domain,"A",domain,"national",name,"valley:charter"};
+        c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});c.p2_promulgate_bill(bill.id,"HEAD",today);
+      });
+    }
+    world.advance_day(plan);
+    check(!world.engine().base().core().core().p2_selected_law("A","rights_of_women"),"law effective too early");
+    phasegh::World::Plan close;
+    close[10].push_back([&](phasegh::Stage& stage){
+      const auto& c=stage.phase_c();const auto active=c.p2_selected_law("A","rights_of_women");check(choice.pending||!*choice.right?!active:active==std::string(choice.right),"wrong enacted law");
+      const auto child=c.p2_selected_law("A","childrens_rights");check(!*choice.child?!child:child==std::string(choice.child),"wrong enacted child law");
+      auto rules=phasegh::domestic_rules(c,*c.national_economy(),stage.phase_d().state(),true);
+      auto n=common;auto b=common_b;
+      const auto w0=workforce_ratio_fixture_count(n,b,0),p0=n.population(b,0),before_births=n.births,before_deaths=n.deaths;
+      check(b.population()==original_population&&n.money()==original_money,"nonidentical copied state");
+      const auto raw=active?phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*active),"state_working_adult_ratio_add"):0.0;
+      check(aggregate::Q(std::llround(raw*1'000'000.0))==choice.modifier,"wrong canonical workforce source");
+      aggregate::population_close(n,b,rules);
+      const auto w1=workforce_ratio_fixture_count(n,b,0);
+      check(b.population()==original_population+(n.births-before_births)-(n.deaths-before_deaths),"population accounting mismatch");
+      check(n.money()==original_money,"cash accounting mismatch");
+      check(n.migrated==common.migrated,"fixture migrated unexpectedly");
+      const bool expected_direction=choice.ratio>47?w1>w0:w1<w0;
+      if(rules.participation!=choice.ratio||!expected_direction)++failures;
+      std::cout<<choice.right<<"/"<<choice.child<<" pending="<<choice.pending<<" canonical_ppm="<<choice.modifier<<" expected_ratio="<<choice.ratio<<" actual_ratio="<<rules.participation<<" state_population_before="<<p0<<" workforce_before="<<w0<<" workforce_after="<<w1<<" workforce_delta="<<w1-w0<<" cash_delta="<<n.money()-original_money<<"\n";
+    });
+    world.advance_day(close);
+  }
+  check(!failures,"active canonical workforce ratio left incorrect targets or reversed worker participation");
+}
+
 static void check_aggregate(){
     check_aggregate_tariff_treaty_forms();
     check_colonial_paid_recipe_scope();
@@ -2302,6 +2368,7 @@ static void check_aggregate(){
     check_aggregate_flat_national_mortality();
     check_aggregate_child_labor_mortality();
     check_aggregate_statutory_birth_multipliers();
+    check_aggregate_statutory_workforce_ratio();
     check_public_construction_borrowing_share();
     check_civil_procurement_borrowing_forecast();
     check_public_procurement_financial_shortfall();
