@@ -1208,9 +1208,15 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
         for(auto& p:r.pop)if(p.id){
             const auto count=b.slice(p.id).count;
             const auto d=identity(b,p.id);
-            p.birth_credit+=count*policy::births(p.standard);
+            const Q birth_rate=phaseb::mul_checked(policy::births(p.standard),
+                std::clamp<Q>(1'000'000+law.statutory_birth_rate_ppm,0,2'000'000))/1'000'000;
+            p.birth_credit+=count*birth_rate;
             births[d]+=p.birth_credit/1'000'000;p.birth_credit%=1'000'000;
-            p.death_credit+=count*policy::mortality(p.standard)*std::max<Q>(0,1'000'000+law.health[k])/1'000'000;
+            Q mortality_factor=law.health[k]+law.flat_national_mortality_ppm;
+            const auto& profession=b.economic(b.slice(p.id).key.economic).profession;
+            if(const auto effect=law.child_labor_mortality_ppm.find(profession);
+               effect!=law.child_labor_mortality_ppm.end())mortality_factor+=effect->second;
+            p.death_credit+=count*policy::mortality(p.standard)*std::max<Q>(0,1'000'000+mortality_factor)/1'000'000;
             const auto lost=std::min({p.death_credit/1'000'000,count-law.protected_people(p.id),
                                       n.population(b,k)-1});
             p.death_credit%=1'000'000;

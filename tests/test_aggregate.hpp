@@ -1391,7 +1391,233 @@ static void check_public_construction_borrowing_share(){
     }
 }
 
+static void check_aggregate_statutory_birth_multipliers(){
+    namespace ag=vic25::aggregate;
+    struct Choice {const char* name;ag::Q modifier;bool pending;};
+    for(const auto& choice:std::array<Choice,7>{{
+        {"",0,false},{"no_womens_rights",50'000,false},{"women_own_property",0,false},
+        {"women_in_the_fields",-100'000,false},{"women_in_the_workplace",-50'000,false},
+        {"womens_suffrage",-50'000,false},{"no_womens_rights",0,true}}}){
+        ag::Opening opening;
+        // Women in the fields and interventionism are mutually exclusive.
+        // Use the compatible starting laws rather than bypassing P2.
+        if(std::string_view(choice.name)=="women_in_the_fields"){
+            opening.economic_system="traditionalism";opening.taxation="land_based_taxation";
+        }
+        auto world=ag::start(opening);
+        while(world.date().day<daily::days_in_month(world.date().year,world.date().month)-1)
+            world.advance_day();
+        if(*choice.name){
+            const auto today=world.day_index();
+            phasegh::World::Plan plan;
+            plan[9].push_back([today,choice](phasegh::Stage& stage){
+                auto& c=stage.phase_c();
+                phasec::P2Bill bill;
+                bill.id="birth-law-test";bill.country="A";bill.proposer="HEAD";
+                bill.legal_basis="valley:charter";bill.effective_day=today+(choice.pending?2:1);
+                bill.proposed_base={"birth-law-statute","A","rights_of_women","national",
+                                    choice.name,"valley:charter"};
+                c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                c.p2_promulgate_bill(bill.id,"HEAD",today);
+            });
+            world.advance_day(plan);
+            check(!world.engine().base().core().core().p2_selected_law("A","rights_of_women"),
+                  "rights law became effective on promulgation day");
+        } else world.advance_day();
+        const auto& before=world.engine().base().core().core();
+        const auto births=before.national_economy()->births;
+        const auto money=before.cash("A")+before.cash("SECTOR");
+        ag::Q expected_births=0,expected_credit=0;
+        phasegh::World::Plan plan;
+        plan[10].push_back([&](phasegh::Stage& stage){
+            const auto& c=stage.phase_c();const auto& n=*c.national_economy();
+            const auto law=c.p2_selected_law("A","rights_of_women");
+            check(choice.pending||!*choice.name?!law:law==std::string(choice.name),
+                  "birth fixture has wrong active legal scope");
+            for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id){
+                const auto count=c.people().slice(p.id).count;
+                const auto rate=ag::policy::births(p.standard)*(1'000'000+choice.modifier)/1'000'000;
+                const auto accumulated=p.birth_credit+count*rate;
+                expected_births+=accumulated/1'000'000;
+                expected_credit+=accumulated%1'000'000;
+            }
+        });
+        world.advance_day(plan);
+        const auto& after=world.engine().base().core().core();
+        const auto& n=*after.national_economy();
+        ag::Q actual_credit=0;
+        for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id)actual_credit+=p.birth_credit;
+        check(n.births-births==expected_births&&actual_credit==expected_credit&&
+              after.people().population()==n.population_at_start+n.births-n.deaths&&
+              after.cash("A")+after.cash("SECTOR")==money,
+              "active statutory birth law lost whole births, fractional credits or cash");
+    }
+}
+
+static void check_aggregate_child_labor_mortality(){
+    namespace ag=vic25::aggregate;
+    struct Choice {const char* name;ag::Q manual;ag::Q machinist;bool pending;};
+    for(const auto& choice:std::array<Choice,5>{{
+        {"",0,0,false},{"child_labor_allowed",50'000,50'000,false},
+        {"restricted_child_labor",20'000,0,false},
+        {"compulsory_primary_school",0,0,false},{"child_labor_allowed",0,0,true}}}){
+        auto world=ag::start();
+        while(world.date().day<daily::days_in_month(world.date().year,world.date().month)-1)
+            world.advance_day();
+        if(*choice.name){
+            const auto today=world.day_index();
+            phasegh::World::Plan plan;
+            plan[9].push_back([today,choice](phasegh::Stage& stage){
+                auto& c=stage.phase_c();phasec::P2Bill bill;
+                bill.id="child-mortality-test";bill.country="A";bill.proposer="HEAD";
+                bill.legal_basis="valley:charter";bill.effective_day=today+(choice.pending?2:1);
+                bill.proposed_base={"child-mortality-statute","A","childrens_rights","national",
+                                    choice.name,"valley:charter"};
+                c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                c.p2_promulgate_bill(bill.id,"HEAD",today);
+            });
+            world.advance_day(plan);
+            check(!world.engine().base().core().core().p2_selected_law("A","childrens_rights"),
+                  "child labor law applied on promulgation day");
+        } else world.advance_day();
+        const auto& before=world.engine().base().core().core();
+        const auto deaths=before.national_economy()->deaths;
+        const auto money=before.cash("A")+before.cash("SECTOR");
+        ag::Q expected_deaths=0,expected_credit=0;
+        phasegh::World::Plan plan;
+        plan[10].push_back([&](phasegh::Stage& stage){
+            const auto& c=stage.phase_c();const auto& n=*c.national_economy();
+            const auto law=c.p2_selected_law("A","childrens_rights");
+            check(choice.pending||!*choice.name?!law:law==std::string(choice.name),
+                  "child mortality fixture has wrong legal scope");
+            const auto rules=phasegh::domestic_rules(c,n,stage.phase_d().state(),true);
+            const auto expected=[&](const std::string& profession){
+                if(profession=="machinist")return choice.machinist;
+                if(profession=="laborer"||profession=="farmer"||profession=="peasant")return choice.manual;
+                return ag::Q{0};
+            };
+            std::map<std::string,ag::Q> seen;
+            for(int k=0;k<2;++k){
+                const auto health=c.regional_effect_ppm("A",phasec::P1InstitutionKind::healthcare,
+                    "state_mortality_mult",ag::regions[k]);
+                for(const auto& p:n.states[k].pop)if(p.id){
+                    const auto count=c.people().slice(p.id).count;
+                    const auto& profession=c.people().economic(c.people().slice(p.id).key.economic).profession;
+                    const auto modifier=expected(profession);
+                    seen[profession]+=count;
+                    const auto it=rules.child_labor_mortality_ppm.find(profession);
+                    check((it==rules.child_labor_mortality_ppm.end()?0:it->second)==modifier,
+                          "wrong canonical child labor occupation mortality");
+                    const auto accumulated=p.death_credit+count*ag::policy::mortality(p.standard)*
+                        std::max<ag::Q>(0,1'000'000+health+modifier)/1'000'000;
+                    expected_deaths+=accumulated/1'000'000;
+                    expected_credit+=accumulated%1'000'000;
+                }
+            }
+            for(const auto* profession:{"laborer","machinist","farmer","peasant","dependent","bureaucrat"})
+                check(seen[profession]>0,"missing actual covered or control occupational cohort");
+        });
+        world.advance_day(plan);
+        const auto& after=world.engine().base().core().core();
+        const auto& n=*after.national_economy();
+        ag::Q actual_credit=0;
+        for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id)actual_credit+=p.death_credit;
+        check(n.deaths-deaths==expected_deaths&&actual_credit==expected_credit&&
+              after.people().population()==n.population_at_start+n.births-n.deaths&&
+              after.cash("A")+after.cash("SECTOR")==money,
+              "occupation mortality changed healthcare, fractional carry, population or money");
+    }
+}
+
+static void check_aggregate_flat_national_mortality(){
+    namespace ag=vic25::aggregate;
+    auto base=ag::start();
+    // The initial public schools law conflicts with state religion.
+    // Enact compatible religious schools normally, then the parent law.
+    promulgate_service_law(base,"education_system","religious_schools");
+    base.advance_day();
+    promulgate_service_law(base,"church_and_state","state_religion");
+    while(base.date().day<daily::days_in_month(base.date().year,base.date().month)-1)
+        base.advance_day();
+    for(int mode:{0,1,2,3}){
+        auto world=base;
+        const auto& parent=world.engine().base().core().core();
+        check(parent.p2_selected_law("A","church_and_state")=="state_religion",
+              "flat mortality fixture lacks compatible active national parent");
+        if(mode){
+            const auto today=world.day_index();
+            phasegh::World::Plan plan;
+            plan[9].push_back([today,mode](phasegh::Stage& stage){
+                auto& c=stage.phase_c();phasec::P2Bill bill;
+                bill.id="blasphemy-mortality-test";bill.country="A";bill.proposer="HEAD";
+                bill.legal_basis="valley:charter";bill.effective_day=today+(mode==2?2:1);
+                bill.action=phasec::P2BillAction::attach_amendment;
+                bill.proposed_amendment={"amendment_draconian_blasphemy_laws",
+                    "service-statute:state_religion","valley:charter","",
+                    {{"civil-law","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+                c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                c.p2_promulgate_bill(bill.id,"HEAD",today);
+                if(mode==3){
+                    phasec::P2Bill labor;
+                    labor.id="combined-child-mortality";labor.country="A";labor.proposer="HEAD";
+                    labor.legal_basis="valley:charter";labor.effective_day=today+1;
+                    labor.proposed_base={"combined-child-statute","A","childrens_rights","national",
+                                         "child_labor_allowed","valley:charter"};
+                    c.p2_submit_bill(labor,today);c.p2_approve_bill(labor.id,{});
+                    c.p2_promulgate_bill(labor.id,"HEAD",today);
+                }
+            });
+            world.advance_day(plan);
+            check(!world.engine().base().core().core().p2_amendment_active("amendment_draconian_blasphemy_laws"),
+                  "national mortality amendment applied before effective date");
+        }else world.advance_day();
+        const auto& before=world.engine().base().core().core();
+        const auto deaths=before.national_economy()->deaths;
+        const auto money=before.cash("A")+before.cash("SECTOR");
+        ag::Q expected_deaths=0,expected_credit=0;
+        phasegh::World::Plan plan;
+        plan[10].push_back([&](phasegh::Stage& stage){
+            const auto& c=stage.phase_c();const auto& n=*c.national_economy();
+            const ag::Q modifier=mode==1||mode==3?20'000:0;
+            check(c.p2_amendment_active("amendment_draconian_blasphemy_laws")==(mode==1||mode==3)&&
+                  c.p2_flat_national_mortality_ppm("A")==modifier,
+                  "flat mortality amendment missed effective date/compatible parent");
+            const auto rules=phasegh::domestic_rules(c,n,stage.phase_d().state(),true);
+            check(rules.flat_national_mortality_ppm==modifier,
+                  "aggregate demographic rules omitted active national mortality");
+            for(int k=0;k<2;++k){
+                const auto health=c.regional_effect_ppm("A",phasec::P1InstitutionKind::healthcare,
+                    "state_mortality_mult",ag::regions[k]);
+                for(const auto& p:n.states[k].pop)if(p.id){
+                    const auto count=c.people().slice(p.id).count;
+                    const auto& profession=c.people().economic(c.people().slice(p.id).key.economic).profession;
+                    const ag::Q occupation=mode==3&&(profession=="laborer"||profession=="machinist"||
+                        profession=="farmer"||profession=="peasant")?50'000:0;
+                    if(mode==3)check(c.p2_selected_law("A","childrens_rights")=="child_labor_allowed",
+                                    "combined mortality fixture lacks active occupational law");
+                    const auto accumulated=p.death_credit+count*ag::policy::mortality(p.standard)*
+                        std::max<ag::Q>(0,1'000'000+health+modifier+occupation)/1'000'000;
+                    expected_deaths+=accumulated/1'000'000;
+                    expected_credit+=accumulated%1'000'000;
+                }
+            }
+        });
+        world.advance_day(plan);
+        const auto& after=world.engine().base().core().core();
+        const auto& n=*after.national_economy();
+        ag::Q actual_credit=0;
+        for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id)actual_credit+=p.death_credit;
+        check(n.deaths-deaths==expected_deaths&&actual_credit==expected_credit&&
+              after.people().population()==n.population_at_start+n.births-n.deaths&&
+              after.cash("A")+after.cash("SECTOR")==money,
+              "flat national mortality altered healthcare, fractional credits, population or cash");
+    }
+}
+
 static void check_aggregate(){
+    check_aggregate_flat_national_mortality();
+    check_aggregate_child_labor_mortality();
+    check_aggregate_statutory_birth_multipliers();
     check_public_construction_borrowing_share();
     check_civil_procurement_borrowing_forecast();
     check_public_procurement_financial_shortfall();

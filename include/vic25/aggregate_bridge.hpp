@@ -34,13 +34,37 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     rules.agricultural_yield_ppm[aggregate::plantation]=c.p2_agricultural_throughput_ppm("A","building_group_bg_plantations_throughput_add");
     rules.agricultural_yield_ppm[aggregate::ranch]=c.p2_agricultural_throughput_ppm("A","building_group_bg_ranching_throughput_add");
     rules.welfare=welfare=="old_age_pension"?1:welfare=="poor_laws"?2:welfare=="wage_subsidies"?3:0;
+    // The aggregate campaign owns demography; detailed autonomous
+    // demography is disabled here. Reuse its scoped canonical base-law
+    // birth modifier, without changing the participation or trait rules.
+    if(population_only)if(const auto rights=c.p2_selected_law("A","rights_of_women"))
+        rules.statutory_birth_rate_ppm=static_cast<aggregate::Q>(std::llround(
+            phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*rights),
+                                           "state_birth_rate_mult")*1'000'000.0));
     rules.participation=law("rights_of_women")=="womens_suffrage"?51:
         law("rights_of_women")=="no_womens_rights"?39:law("rights_of_women")=="women_in_the_workplace"?49:45;
     const auto children=law("childrens_rights");
+    // The aggregate month-end is the only demographic authority here.
+    // Match the canonical child-labor occupation modifiers to the exact
+    // singular Phase B profession IDs, as detailed demography does.
+    if(population_only&&(children=="child_labor_allowed"||children=="restricted_child_labor")){
+        const auto canonical=phasec::p2_catalog_canonical_choice(children);
+        for(const auto& [profession,key]:std::array{
+                std::pair{"laborer","state_laborers_mortality_mult"},
+                std::pair{"machinist","state_machinists_mortality_mult"},
+                std::pair{"farmer","state_farmers_mortality_mult"},
+                std::pair{"peasant","state_peasants_mortality_mult"}}){
+            const auto modifier=static_cast<aggregate::Q>(std::llround(
+                phasec::p2_catalog_raw_modifier(canonical,key)*1'000'000.0));
+            if(modifier)rules.child_labor_mortality_ppm.emplace(profession,modifier);
+        }
+    }
     if(children=="child_labor_allowed")rules.participation+=2;
     if(children=="compulsory_primary_school")rules.participation-=2;
     rules.faith=law("church_and_state")=="state_atheism"?"atheist":"local";
     rules.anchors=c.resident_anchors();
+    if(population_only)
+        rules.flat_national_mortality_ppm=c.p2_flat_national_mortality_ppm("A");
     rules.restricted_peasants=rules.serfdom;
     for(const auto& [id,row]:c.people().slices()){
         const auto& d=c.people().demographic(row.key.demographic);
