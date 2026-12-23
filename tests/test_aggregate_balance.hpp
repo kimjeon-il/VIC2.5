@@ -287,7 +287,7 @@ struct Tail {
             const auto& owner=n.firms[s.owner];
             const auto crew=ag::jobs_per_level(i,s.advanced);
             const auto units=std::min(history.orders/n.observations,ag::output_at(i,s.advanced,crew));
-            const auto bill=ag::posted_pay(s,i,s.advanced,crew)+ag::cost(r,ag::input_orders(i,s.advanced,crew));
+            const auto bill=ag::posted_pay(s,i,s.advanced,crew,1)+ag::cost(r,ag::input_orders(i,s.advanced,crew));
             const auto funds=owner.cash+std::min(n.liquidity,std::max<Q>(0,owner.limit-owner.debt));
             if(units*r.market[ag::recipes[i].product].price>bill&&
                n.jobless(b,k)+n.jobs(b,k,ag::subsistence)>=crew&&

@@ -64,10 +64,12 @@ inline Q output_at(int i,bool advanced,Q workers,Q yield_ppm=0) {
     const auto multiplier=std::clamp<Q>(1'000'000+yield_ppm,0,2'000'000);
     return phaseb::mul_checked(normal,multiplier)/1'000'000;
 }
-inline Q posted_pay(const Building& s,int i,bool advanced,Q count){
+// Future recruits' identities are unknown; the statutory minimum is
+// already known and cannot be omitted from the neutral posted payroll.
+inline Q posted_pay(const Building& s,int i,bool advanced,Q count,Q minimum){
     Q bill=0;
     for(int role=0;role<grade_count(i);++role)
-        bill+=job_target(i,advanced,role,count)*pay_rate(s,i,role,{},1);
+        bill+=job_target(i,advanced,role,count)*pay_rate(s,i,role,{},minimum);
     return bill;
 }
 inline Q returns(const Region& r,int i,bool advanced,const Rules& law) {
@@ -75,11 +77,47 @@ inline Q returns(const Region& r,int i,bool advanced,const Rules& law) {
     const auto& m=r.market[recipes.at(i).product];
     Q sales=output_at(i,advanced,staff,law.agricultural_yield_ppm[i])*m.price;
     if(m.sell)sales=pct(sales,std::min<Q>(100,15+ratio(m.sold,m.sell)));
-    return sales-posted_pay(r.sites[i],i,advanced,staff)-cost(r,input_orders(i,advanced,staff));
+    return sales-posted_pay(r.sites[i],i,advanced,staff,law.minimum_wage)-cost(r,input_orders(i,advanced,staff));
 }
-inline bool best_method(const Region& r,int i,const Rules& law) {
-    return law.mechanized&&i!=generator&&r.market[power].fill>60&&
-           (!factory(i)||r.market[power].sell>0)&&returns(r,i,true,law)>returns(r,i,false,law);
+// At an existing factory, the same-role incumbents can be priced under
+// today's rights before comparing methods. Follow labor's regional row
+// order and whole-facility grade limits; newly hired or promoted workers
+// keep the neutral statutory estimate, never an inferred identity.
+inline Q incumbent_method_payroll(const Region& r,int k,int i,bool advanced,const Rules& law,
+                                  const phaseb::World& people){
+    const auto& site=r.sites[i];
+    const Q total=site.levels*jobs_per_level(i,advanced);
+    std::array<Q,3> remaining{};
+    for(int grade=0;grade<grade_count(i);++grade)
+        remaining[grade]=job_target(i,advanced,grade,total);
+    Q bill=0;
+    for(const auto& p:r.pop)if(p.id&&p.site==i&&p.role<grade_count(i)&&
+           remaining[p.role]&&admitted(law,people,k,p,i,p.role)){
+        const Q target=std::min(remaining[p.role],people.slice(p.id).count);
+        const Q retained=std::min(target,people.employed(p.id));
+        bill+=retained*pay_rate(site,i,p.role,law.social(k,identity(people,p.id)),law.minimum_wage);
+        bill+=(target-retained)*pay_rate(site,i,p.role,{},law.minimum_wage);
+        remaining[p.role]-=target;
+    }
+    for(int grade=0;grade<grade_count(i);++grade)
+        bill+=remaining[grade]*pay_rate(site,i,grade,{},law.minimum_wage);
+    return bill;
+}
+inline bool best_method(const Region& r,int i,const Rules& law,const phaseb::World* people=nullptr,int k=0) {
+    if(!law.mechanized||i==generator||r.market[power].fill<=60||
+       (factory(i)&&r.market[power].sell<=0))return false;
+    const auto expected=[&](bool advanced){
+        const auto neutral=returns(r,i,advanced,law);
+        if(!people||!factory(i)||!r.sites[i].levels)return neutral;
+        // Preserve the existing per-level physical sales/input forecast.
+        // Only replace the repeated neutral payroll with exact retained
+        // wages and neutral vacant posts across all levels.
+        const auto& site=r.sites[i];
+        const auto staff=jobs_per_level(i,advanced);
+        return (neutral+posted_pay(site,i,advanced,staff,law.minimum_wage))*site.levels-
+            incumbent_method_payroll(r,k,i,advanced,law,*people);
+    };
+    return expected(true)>expected(false);
 }
 inline Q investable(const Nation& n){
     // Liquidity is already net of loans. Protect near-term withdrawals.
@@ -178,7 +216,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b,InvestmentR
                 const Q crew=(staff*additional+volume-1)/volume;
                 reason("workers");
                 if(crew>available&&!idle)continue;
-                operating=posted_pay(s,i,method,crew)+cost(r,input_orders(i,method,crew));
+                operating=posted_pay(s,i,method,crew,law.minimum_wage)+cost(r,input_orders(i,method,crew));
                 const Q expected=h.sold?(q.price+h.revenue/h.sold)/2:q.price;
                 // Orders are local and the quote already includes transport.
                 // Applying inland access again would block a local restart.
@@ -285,7 +323,7 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
         auto& f=n.firms[s.owner];
         const bool commercial=i<construction;
         if(commercial&&s.levels&&!s.idle_days&&n.days%7==0){
-            s.advanced=best_method(r,i,law);
+            s.advanced=best_method(r,i,law,&b,k);
             const auto h=n.activity(k,i);
             if(s.loss_days>=84&&h.revenue<h.expense&&s.levels>1){--s.levels;s.loss_days=0;}
             const Q profit=h.revenue-h.expense;
