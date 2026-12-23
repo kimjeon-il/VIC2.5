@@ -501,7 +501,134 @@ static void check_aggregate_debt_attribution(){
  check(ok,"new sovereign lender received opening debt service or changed the ledger");
 }
 
+// A restart decision must price the same freight, trade premium, funded
+// export budget and capacity that the re-opened centre actually settles.
+static void check_trade_restart_forecast(){
+    namespace ag=vic25::aggregate;
+    for(int scenario=0;scenario<3;++scenario){
+        society_test::Fixture f;
+        auto& n=f.n;auto& r=n.states[1];
+        n.foreign=scenario==0?900'000:10'000;
+        n.firms[ag::commerce].active=true;
+        r.sites[ag::trade].owner=ag::commerce;
+        r.sites[ag::trade].wage=26;
+        r.ships=r.ports=2;
+        n.sea.freight=1+n.sea.distance/300;
+        const auto id=f.seed(1,ag::trade,12,false);
+        for(auto& p:r.pop)if(p.id==id)p.pay=26;
+        f.b.hire(id,12,std::string(ag::regions[1])+":"+ag::names[ag::trade],
+                 ag::occupation(ag::trade,0),30*26,{});
+        f.law.trade_rate=5;
+        if(scenario!=1){r.market[ag::ore].buy=scenario?200:40;r.market[ag::ore].price=35;}
+        if(scenario!=0){r.market[ag::wood].sell=300;r.market[ag::wood].price=1;}
+        const auto opening=n.foreign;
+        const auto expected=ag::trade_opportunity(n,f.law);
+        ag::clear(n,f.law,f.b);
+        const auto carrier=n.firms[ag::commerce].revenue;
+        const auto wage=ag::payroll(r,f.b,ag::trade);
+        ag::Q net=0;
+        for(int g=0;g<ag::goods;++g)net+=(r.market[g].imports-r.market[g].exports)*r.market[g].price;
+        check(net==(n.foreign-opening)+n.flow.tariff+carrier,
+              "international trade payment conservation");
+        check(expected==carrier-wage,"restart forecast did not match settled trade profit");
+        if(scenario==0)
+            check(r.market[ag::ore].imports==40&&carrier==640&&expected==328,
+                  "profitable low-volume import fixture");
+        if(scenario==1)
+            check(r.market[ag::wood].exports>0&&r.market[ag::wood].exports<300,
+                  "export cash limit did not bind");
+        if(scenario==2)
+            check(r.market[ag::ore].imports>0&&r.market[ag::wood].exports>0&&n.sea.used<=n.sea.capacity,
+                  "shared capacity and import-backed export fixture");
+    }
+}
+static void check_welfare_borrowing_uses_eligible_claims(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto& core=world.engine().base().core().core();
+    ag::Q baseline=0;
+    for(int mode:{0,2,3}){
+        auto n=*core.national_economy();
+        auto people=core.people();
+        ag::Rules law;
+        law.welfare=mode;law.civil_wage=32;law.minimum_wage=15;
+        for(auto& r:n.states)r.relief=0;
+        const auto initial=n.money();
+        ag::day(n,people,law,0);
+        const auto treasury=n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
+        check(treasury>=0&&n.money()+treasury==initial,"welfare borrowing cash conservation");
+        check(!n.flow.welfare,"uncovered welfare paid");
+        if(mode==0)baseline=n.flow.raised;
+        else check(n.flow.raised==baseline,"uncovered welfare caused borrowing");
+    }
+    {
+        society_test::Fixture f;
+        f.seed(0,ag::seekers,10,false);
+        f.n.states[0].relief=3;f.law.welfare=2;
+        check(ag::anticipated_welfare(f.n,f.b,0,f.law)==18,
+              "poor relief forecast ignored eligible claim cap");
+    }
+    {
+        society_test::Fixture f;
+        auto& r=f.n.states[0];
+        const auto id=f.seed(0,ag::farm,10,false);
+        for(auto& p:r.pop)if(p.id==id)p.pay=20;
+        f.b.hire(id,10,std::string(ag::regions[0])+":"+ag::names[ag::farm],
+                 ag::occupation(ag::farm,0),30*20,{});
+        f.law.welfare=3;f.law.wage_tax=200'000;r.relief=5;
+        const auto forecast=ag::anticipated_welfare(f.n,f.b,0,f.law);
+        ag::wages(r,f.b,ag::farm,200,f.law,f.n.flow);
+        ag::Q treasury=1000;ag::Book book;
+        ag::services(f.n,f.b,book,0,f.law,treasury);
+        check(forecast==43&&f.n.flow.welfare==forecast&&treasury==1000-forecast,
+              "wage support forecast disagreed with net wages and covered workers");
+    }
+}
+static void check_aggregate_refinancing_coupon(){
+    namespace ag=vic25::aggregate;
+    for(int scenario=0;scenario<4;++scenario){
+        ag::Nation n;
+        n.days=scenario==3?28:29;n.coupon=3650;
+        n.domestic=scenario==1?0:scenario==2?108'000:120'000;
+        n.external=120'000-n.domestic;
+        n.liquidity=scenario==1?100'000:scenario==2?5'000:0;
+        n.foreign=100'000;
+        ag::Q treasury=0;ag::Rules law;
+        const auto debt=n.debt(),coupon=n.coupon,ext=n.external;
+        const auto before=n.money()+treasury;
+        ag::finance(n,treasury,law,20'000);
+        const auto ext_paid=n.flow.redeemed*ext/debt;
+        const auto outside=n.external+ext_paid-ext;
+        const auto domestic=n.flow.raised-outside;
+        const auto expected=((debt-n.flow.redeemed)*coupon+domestic*n.rate+outside*(n.rate+200))/n.debt();
+        check(n.money()+treasury==before&&n.flow.raised>0&&outside>=0&&domestic>=0,
+              "refinancing coupon fixture broke funding");
+        check(n.coupon==expected,"refinancing coupon retained repaid principal");
+        if(scenario==0){
+            check(n.flow.redeemed==10'000&&n.flow.raised==30'000&&n.coupon==3060,
+                  "same-day external refinancing coupon fixture drift");
+            n.days=30;n.flow={};ag::finance(n,treasury,law,0);
+            check(n.flow.interest==118&&n.money()+treasury==before,
+                  "next-day interest did not use remaining weighted principal");
+        }
+    }
+    {
+        ag::Nation n;n.days=29;n.domestic=1;n.coupon=3650;
+        ag::Q treasury=2;ag::Rules law;
+        const auto before=n.money()+treasury;
+        ag::finance(n,treasury,law,0);
+        check(!n.debt()&&!n.coupon&&n.flow.redeemed==1&&n.flow.interest==1&&
+              n.money()+treasury==before,"fully repaid debt retained a coupon or lost lender cash");
+        n.days=30;n.flow={};
+        ag::finance(n,treasury,law,2);
+        check(n.debt()==2&&n.coupon==n.rate&&n.flow.interest==0&&
+              n.money()+treasury==before,"new borrowing after full repayment inherited old coupon");
+    }
+}
 static void check_aggregate(){
+    check_aggregate_refinancing_coupon();
+    check_welfare_borrowing_uses_eligible_claims();
+    check_trade_restart_forecast();
     check_aggregate_debt_attribution();
     check_construction_prices_and_work();
     namespace ag=vic25::aggregate;

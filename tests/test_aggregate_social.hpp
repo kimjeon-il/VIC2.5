@@ -378,6 +378,44 @@ inline void public_service_inputs_are_local_to_each_service(){
               "school and hospital capacity responded to the other service's supplies");
 }
 
+inline void public_school_does_not_use_military_supplies(){
+    const auto run=[](Q soldiers,bool full){
+        Fixture f;
+        auto& r=f.n.states[0];
+        for(int site:{ag::school,ag::hospital,ag::barracks}){
+            const Q workers=site==ag::barracks?soldiers:2;
+            if(!workers)continue;
+            const auto id=f.seed(0,site,workers,false);
+            for(auto& p:r.pop)if(p.id==id)p.pay=32;
+            f.b.hire(id,workers,std::string(ag::regions[0])+":"+ag::names[site],
+                     ag::occupation(site,0),30*32,{});
+        }
+        Q treasury=100'000;
+        ag::Book book;
+        ag::services(f.n,f.b,book,0,f.law,treasury);
+        ag::check(f.n.jobs(f.b,0,ag::school)==2&&f.n.jobs(f.b,0,ag::hospital)==2&&
+                  book.military==soldiers,"military attribution fixture");
+        book.needs.resize(r.pop.size());
+        book.next_cost.resize(r.pop.size());
+        Q delivered=0;
+        for(int g=0;g<ag::goods;++g){
+            auto& q=r.market[g];
+            q.taken=(full||g==ag::tools||g==ag::clothes)?q.buy:0;
+            delivered+=q.taken*q.price;
+        }
+        ag::Observation today;
+        ag::settle(f.n,f.b,book,0,f.law,treasury,today);
+        ag::check(f.n.flow.procurement==delivered&&
+                  treasury==100'000-f.n.flow.civil-f.n.flow.army-delivered,
+                  "military procurement debits or refunds disagreed with delivery");
+        return r.education;
+    };
+    ag::check(run(0,true)==160&&run(80,true)==160,
+              "fully supplied school capacity changed with barracks demand");
+    ag::check(run(0,false)==80&&run(80,false)==80,
+              "military tools increased education despite unchanged civilian supplies");
+}
+
 inline void public_office_uses_its_own_supplies(){
     const auto run=[](bool staffed,bool office_supplies,bool other_supplies){
         Fixture f;
@@ -562,5 +600,6 @@ static void check_aggregate_society(){
     society_test::wage_support_after_payroll();
     society_test::poor_relief_reaches_actual_jobless();
     society_test::public_service_inputs_are_local_to_each_service();
+    society_test::public_school_does_not_use_military_supplies();
     society_test::public_office_uses_its_own_supplies();
 }

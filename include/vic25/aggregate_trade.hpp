@@ -27,6 +27,66 @@ inline Basket shipping_slots(const Basket& requested,const Basket& margin,Q capa
     }
     return result;
 }
+// Forecast and settle the same remaining trade orders, freight, tariffs,
+// credit cap and integer berths. This calculation never mutates the ledger.
+struct SeaPlan {
+    Basket imports{},purchases{},duties{},premium{};
+    Q wanted{},paid{};
+    Q revenue(Q freight)const {
+        Q result=0;
+        for(int g=0;g<goods;++g)result+=(imports[g]+purchases[g])*(freight+premium[g]);
+        return result;
+    }
+};
+inline SeaPlan plan_sea(const Nation& n,const Rules& law,Q capacity,Q freight,Q price_index){
+    const auto quoted=[&](int g){return std::max<Q>(1,(partner_price(g)*price_index+50)/100);};
+    Basket inbound{},outbound{},premium{},duties{},request{};
+    Q wanted=0;
+    for(int g=0;g<goods;++g){
+        if(g==power||law.embargo[g])continue;
+        const auto& y=n.states[1].market[g];
+        const Q quote=quoted(g);
+        duties[g]=law.free[g]?0:(quote*law.trade_rate+99)/100;
+        const Q spread=y.price-quote;
+        const Q hurdle=freight+duties[g];
+        if(spread>hurdle)inbound[g]=y.buy-y.taken;
+        if(-spread>hurdle)outbound[g]=y.sell-y.sold;
+        request[g]=inbound[g]+outbound[g];
+        if(request[g])premium[g]=(spread>0?spread:-spread)-hurdle;
+        wanted+=request[g];
+    }
+    const auto slots=shipping_slots(request,premium,capacity);
+    const Q opening=n.foreign;
+    Q proceeds=0,ask=0;
+    for(int g=0;g<goods;++g){
+        if(inbound[g])proceeds+=slots[g]*quoted(g);
+        if(outbound[g])ask+=slots[g]*quoted(g);
+    }
+    // The price-taking partner buys with today's receipts and a share
+    // of its remaining cash. Unspent funds still back foreign credit.
+    const Q budget=proceeds+std::min(opening,std::max<Q>(50,opening/180));
+    Basket purchases{};
+    Q paid=0,space=capacity;
+    for(int g=0;g<goods;++g)if(outbound[g]){
+        purchases[g]=ask>budget?phaseb::mul_checked(slots[g],budget)/ask:slots[g];
+        paid+=purchases[g]*quoted(g);space-=purchases[g];
+    }
+    // Redistribute both integer remainders and berths freed by the cash cap.
+    for(int pass=0;pass<goods;++pass){
+        int best=-1;
+        for(int g=0;g<goods;++g)if(purchases[g]<(outbound[g]?slots[g]:0)&&
+            quoted(g)<=budget-paid&&(best<0||premium[g]>premium[best]))best=g;
+        if(best<0)break;
+        const Q units=std::min(slots[best]-purchases[best],(budget-paid)/quoted(best));
+        purchases[best]+=units;space-=units;paid+=units*quoted(best);
+    }
+    Basket excess=inbound;
+    for(int g=0;g<goods;++g)if(inbound[g]){excess[g]-=slots[g];space-=slots[g];}
+    auto imports=shipping_slots(excess,premium,space);
+    for(int g=0;g<goods;++g)if(inbound[g])imports[g]+=slots[g];
+    return {imports,purchases,duties,premium,wanted,paid};
+}
+
 inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     auto& a=n.states[0];auto& z=n.states[1];
     auto& route=n.inland;auto& sea=n.sea;
@@ -63,49 +123,13 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     // Clear both sides from the same set of remaining, funded orders.
     // A trader cannot re-export an import or spend an unsettled export.
     n.partner_index=policy::trade_index(n.foreign);
-    Basket inbound{},outbound{},premium{},duties{},request{};
-    for(int g=0;g<goods;++g){
-        if(g==power||law.embargo[g])continue;
-        const auto& y=z.market[g];
-        const Q quote=n.trade_price(g);
-        duties[g]=law.free[g]?0:(quote*law.trade_rate+99)/100;
-        const Q spread=y.price-quote;
-        const Q hurdle=sea.freight+duties[g];
-        if(spread>hurdle)inbound[g]=y.buy-y.taken;
-        if(-spread>hurdle)outbound[g]=y.sell-y.sold;
-        request[g]=inbound[g]+outbound[g];
-        if(request[g])premium[g]=(spread>0?spread:-spread)-hurdle;
-        sea.wanted+=request[g];
-    }
-    const auto slots=shipping_slots(request,premium,sea.capacity);
-    const Q opening=n.foreign;
-    Q proceeds=0,ask=0;
-    for(int g=0;g<goods;++g){
-        if(inbound[g])proceeds+=slots[g]*n.trade_price(g);
-        if(outbound[g])ask+=slots[g]*n.trade_price(g);
-    }
-    // The price-taking partner buys with today's receipts and a share
-    // of its remaining cash. Unspent funds still back foreign credit.
-    const Q budget=proceeds+std::min(opening,std::max<Q>(50,opening/180));
-    Basket purchases{};
-    Q paid=0,space=sea.capacity;
-    for(int g=0;g<goods;++g)if(outbound[g]){
-        purchases[g]=ask>budget?phaseb::mul_checked(slots[g],budget)/ask:slots[g];
-        paid+=purchases[g]*n.trade_price(g);space-=purchases[g];
-    }
-    // Redistribute both integer remainders and berths freed by the cash cap.
-    for(int pass=0;pass<goods;++pass){
-        int best=-1;
-        for(int g=0;g<goods;++g)if(purchases[g]<(outbound[g]?slots[g]:0)&&
-            n.trade_price(g)<=budget-paid&&(best<0||premium[g]>premium[best]))best=g;
-        if(best<0)break;
-        const Q units=std::min(slots[best]-purchases[best],(budget-paid)/n.trade_price(best));
-        purchases[best]+=units;space-=units;paid+=units*n.trade_price(best);
-    }
-    Basket excess=inbound;
-    for(int g=0;g<goods;++g)if(inbound[g]){excess[g]-=slots[g];space-=slots[g];}
-    auto imports=shipping_slots(excess,premium,space);
-    for(int g=0;g<goods;++g)if(inbound[g])imports[g]+=slots[g];
+    const auto plan=plan_sea(n,law,sea.capacity,sea.freight,n.partner_index);
+    const auto& imports=plan.imports;
+    const auto& purchases=plan.purchases;
+    const auto& duties=plan.duties;
+    const auto& premium=plan.premium;
+    const Q opening=n.foreign,paid=plan.paid;
+    sea.wanted=plan.wanted;
     Q incoming=0;
     for(int g=0;g<goods;++g){
         auto& x=a.market[g];auto& y=z.market[g];auto& m=n.market[g];
