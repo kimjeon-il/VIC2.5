@@ -886,10 +886,13 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
     }
     for(std::size_t i=0;i<r.pop.size();++i) {
         auto& p=r.pop[i];if(!p.id)continue;Q taxable=0;
-        p.spent=allocation.delivered(r,book.needs[i],taxable,&law,&today.consumption);
+        const auto goods_paid=allocation.delivered(r,book.needs[i],taxable,&law,&today.consumption);
         const auto tax=collect(taxable,law.goods_tax,r.collection);
-        p.cash-=p.spent+tax;n.flow.consumption+=tax;
-        p.week_needs+=p.needs;p.week_spent+=p.spent+tax;p.week_next+=book.next_cost[i];
+        // Both daily need cost and expenditure are household gross values.
+        // Seller receipts and real consumption remain independent of the tax.
+        p.spent=phaseb::add_checked(goods_paid,tax);
+        p.cash-=p.spent;n.flow.consumption+=tax;
+        p.week_needs+=p.needs;p.week_spent+=p.spent;p.week_next+=book.next_cost[i];
     }
     r.collection=next_collection;
     for(int g=0;g<goods;++g){

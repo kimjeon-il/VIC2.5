@@ -511,8 +511,10 @@ static void check_aggregate_consumption_tax_order(){
     ag::Q treasury=1000;
     ag::settle(f.n,f.b,book,0,f.law,treasury,today);
     check(region.sites[ag::bakery].cost==50&&f.n.flow.procurement==50&&
-          it->spent==50&&it->cash==initial_cash-50-12&&f.n.flow.consumption==12,
-          "aggregate consumption tax included non-household or undelivered food");
+          it->spent==62&&it->spent-f.n.flow.consumption==50&&
+          it->cash==initial_cash-50-12&&f.n.flow.consumption==12&&
+          it->week_spent==it->spent,
+          "aggregate consumption tax or gross household expense includes non-household or undelivered food");
 }
 
 
@@ -972,7 +974,58 @@ static void check_aggregate_taxed_buyer_substitution(){
           "normalized fixed-point substitute weighting lost precision");
 }
 
+static void check_consumption_tax_does_not_fake_deprivation(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;opening.taxation="consumption_based_taxation";
+    opening.taxes=phasec::WageTaxLevel::very_high;
+    auto world=ag::start(opening);world.advance_day();
+    const auto day=world.day_index();phasegh::World::Plan plan;
+    plan[9].push_back([day](phasegh::Stage& s){
+        s.phase_c().set_executive_consumption_tax("A","HEAD","grain",true,day);
+    });
+    world.advance_day(plan);
+    const auto cash=world.engine().base().core().core().cash("A")+
+                    world.engine().base().core().core().cash("SECTOR");
+    struct Prior{ag::Q week_spent,count,standard;int radical,loyal,site;};
+    bool complete=false,incomplete=false;
+    for(int tick=0;tick<4;++tick){
+        std::map<phaseb::Id,Prior> prior;
+        const auto& c0=world.engine().base().core().core();
+        for(const auto& r:economy_of(world).states)for(const auto& p:r.pop)
+            if(p.id&&c0.p3_attitudes().contains(p.id)){
+                const auto a=c0.p3_attitudes().at(p.id);
+                prior[p.id]={p.week_spent,c0.people().slice(p.id).count,p.standard,a.radical_ppm,a.loyal_ppm,p.site};
+            }
+        world.advance_day();
+        const auto& c=world.engine().base().core().core();const auto& n=economy_of(world);
+        check(n.flow.consumption>0&&c.cash("A")+c.cash("SECTOR")==cash&&
+              c.cash("SECTOR")==n.money(),"taxed political observation lost actual collection or cash");
+        if(n.days%7==0)continue;
+        for(int k=0;k<2;++k)for(const auto& p:n.states[k].pop)
+            if(p.id&&prior.contains(p.id)&&c.p3_attitudes().contains(p.id)){
+                const auto old=prior.at(p.id);const auto a=c.p3_attitudes().at(p.id);
+                if(old.count!=c.people().slice(p.id).count||old.site!=p.site||
+                   old.standard!=p.standard||!p.needs||
+                   c.people().employed(p.id)!=old.count||c.food_grievance(ag::regions[k])!=0)continue;
+                const auto gross=p.week_spent-old.week_spent;
+                check(p.spent==gross,"daily expenditure differs from settled gross buyer payment");
+                if(gross==p.needs){
+                    const auto radical=std::max(0,old.radical-1100);
+                    const auto loyal=std::min(1'000'000-radical,old.loyal+500);
+                    check(a.radical_ppm==radical&&a.loyal_ppm==loyal,
+                          "fully supplied taxed household incurred false political deprivation");
+                    complete=true;
+                }else if(gross<p.needs){
+                    check(a.loyal_ppm<=old.loyal,"actual basket shortage no longer caused hardship");
+                    incomplete=true;
+                }
+            }
+    }
+    check(complete&&incomplete,"taxed political fixture lacks fully supplied and unsupplied employed cohorts");
+}
+
 static void check_aggregate(){
+    check_consumption_tax_does_not_fake_deprivation();
     check_aggregate_taxed_buyer_substitution();
     check_statutory_office_payroll();
     check_partner_isolationism();
