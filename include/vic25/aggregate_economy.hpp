@@ -258,6 +258,10 @@ struct Rules {
     bool homestead{},serfdom{},closed{},partner_trade_closed{},war{},blockade{},mechanized{},discovery{};
     std::array<bool,goods> embargo{},free{},taxable{};
     std::array<Q,construction> agricultural_yield_ppm{};
+    std::array<std::array<Q,construction>,2> colonial_recipe_yield_ppm{};
+    Q recipe_yield_ppm(int k,int site)const {
+        return agricultural_yield_ppm[site]+colonial_recipe_yield_ppm[k][site];
+    }
     static constexpr Basket unlimited_trade(){
         Basket limits{};limits.fill(std::numeric_limits<Q>::max());return limits;
     }

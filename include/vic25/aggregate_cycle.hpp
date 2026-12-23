@@ -56,13 +56,18 @@ inline Basket input_orders(int i,bool advanced,Q workers) {
     if(advanced&&i!=mill&&i!=workshop)inputs[steel]+=units(policy::machine_parts);
     return inputs;
 }
-inline Q output_at(int i,bool advanced,Q workers,Q yield_ppm=0) {
+inline Q output_at(int i,bool advanced,Q workers,Q yield_ppm=0,bool preserve_positive_unit=false) {
     const Q volume=recipes.at(i).volume*workers/jobs_per_level(i,advanced);
     const Q normal=advanced?pct(volume,135):volume;
     // The detailed recipe path uses this same bounded fixed-point yield
     // convention, leaving paid materials and staffing unchanged.
     const auto multiplier=std::clamp<Q>(1'000'000+yield_ppm,0,2'000'000);
-    return phaseb::mul_checked(normal,multiplier)/1'000'000;
+    const auto adjusted=phaseb::mul_checked(normal,multiplier)/1'000'000;
+    return preserve_positive_unit&&multiplier>0&&normal>0?std::max<Q>(1,adjusted):adjusted;
+}
+inline Q regional_recipe_output(const Rules& law,int k,int i,bool advanced,Q workers){
+    return output_at(i,advanced,workers,law.recipe_yield_ppm(k,i),
+                     law.colonial_recipe_yield_ppm[k][i]<0);
 }
 // Future recruits' identities are unknown; the statutory minimum is
 // already known and cannot be omitted from the neutral posted payroll.
@@ -72,10 +77,10 @@ inline Q posted_pay(const Building& s,int i,bool advanced,Q count,Q minimum){
         bill+=job_target(i,advanced,role,count)*pay_rate(s,i,role,{},minimum);
     return bill;
 }
-inline Q returns(const Region& r,int i,bool advanced,const Rules& law) {
+inline Q returns(const Region& r,int i,bool advanced,const Rules& law,int k=0) {
     const auto staff=jobs_per_level(i,advanced);
     const auto& m=r.market[recipes.at(i).product];
-    Q sales=output_at(i,advanced,staff,law.agricultural_yield_ppm[i])*m.price;
+    Q sales=regional_recipe_output(law,k,i,advanced,staff)*m.price;
     if(m.sell)sales=pct(sales,std::min<Q>(100,15+ratio(m.sold,m.sell)));
     return sales-posted_pay(r.sites[i],i,advanced,staff,law.minimum_wage)-cost(r,input_orders(i,advanced,staff));
 }
@@ -107,7 +112,7 @@ inline bool best_method(const Region& r,int i,const Rules& law,const phaseb::Wor
     if(!law.mechanized||i==generator||r.market[power].fill<=60||
        r.market[power].sell<=0)return false;
     const auto expected=[&](bool advanced){
-        const auto neutral=returns(r,i,advanced,law);
+        const auto neutral=returns(r,i,advanced,law,k);
         if(!people||!factory(i)||!r.sites[i].levels)return neutral;
         // Preserve the existing per-level physical sales/input forecast.
         // Only replace the repeated neutral payroll with exact retained
@@ -195,7 +200,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b,InvestmentR
                (n.public_work.region==k&&n.public_work.site==i)||
                (i<=plantation&&n.public_work.region==k&&n.public_work.site>=0&&
                 n.public_work.site<=plantation&&r.remaining(i)<2))continue;
-            const bool method=i!=trade&&best_method(r,i,law);
+            const bool method=i!=trade&&best_method(r,i,law,nullptr,k);
             const Q staff=jobs_per_level(i,method);
             reason("workers");
             if(!available||(i==trade&&available*2<staff))continue;
@@ -206,7 +211,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b,InvestmentR
                 const auto& q=r.market[recipes[i].product];
                 reason("performance");
                 if(!idle&&s.levels&&(h.revenue<h.expense||ratio(h.sold,h.made)<85))continue;
-                const Q volume=output_at(i,method,staff,law.agricultural_yield_ppm[i]);
+                const Q volume=regional_recipe_output(law,k,i,method,staff);
                 const Q orders=std::max<Q>(0,h.orders-h.made)/n.observations;
                 const Q additional=std::min(volume,orders);
                 reason("orders");
@@ -475,7 +480,7 @@ inline void reserve_shifts(Nation& n,const phaseb::World& b,std::array<Book,2>& 
         const Q cost_now=payroll(r,b,i)+cost(r,input_orders(i,s.advanced,jobs));
         if(!cost_now)continue;
         const auto h=n.activity(k,i);
-        const Q volume=output_at(i,s.advanced,jobs,law.agricultural_yield_ppm[i]);
+        const Q volume=regional_recipe_output(law,k,i,s.advanced,jobs);
         const Q sales=std::min(volume,h.orders/std::max<Q>(1,n.observations))*r.market[recipes[i].product].price;
         needed[s.owner]+=cost_now;
         shifts[size++]={k,i,cost_now,sales*1000/cost_now};
@@ -532,7 +537,7 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         const auto funded=n.jobs(b,k,i);
         f.cash-=payroll;f.cost+=payroll;s.cost=payroll;
         wages(r,b,i,payroll,law,n.flow);
-        s.produced=pct(output_at(i,s.advanced,funded,law.agricultural_yield_ppm[i]),s.efficiency);s.revenue=0;
+        s.produced=pct(regional_recipe_output(law,k,i,s.advanced,funded),s.efficiency);s.revenue=0;
         r.market[rec.product].sell+=s.produced;
         auto& inputs=book.inputs[i];
         inputs=input_orders(i,s.advanced,funded);

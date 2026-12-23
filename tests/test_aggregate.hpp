@@ -2078,7 +2078,108 @@ static void check_aggregate_production_research_evidence(){
     }
 }
 
+static void check_colonial_paid_recipe_scope(){
+    namespace ag=vic25::aggregate;
+    std::array<int,ag::construction> seen{};
+    for(int target:{0,1}){
+        auto seed=ag::start();
+        auto engine=seed.engine();
+        auto& d=engine.seed_geography().seed_core();
+        auto& c=d.seed_core();
+        c.p2_seed_base({"colonial:recipe-opening","A","colonization","national",
+            "law_no_colonial_affairs","valley:charter"});
+        d.seed_technology({"colonization",{},false});
+        d.seed_knowledge("A","colonization",phased::KnowledgeLevel::usable);
+        c.p1_set_incorporation(ag::regions[target],false);
+        c.seed_region("foreign-colonial-recipe","B");
+        c.p1_set_incorporation("foreign-colonial-recipe",false);
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        const auto initial=w.engine().base().core().core().cash("A")+
+                           w.engine().base().core().core().cash("SECTOR");
+        w.advance_day();
+        for(int phase=0;phase<4;++phase){
+            const bool active=phase==1||phase==2;
+            const auto& opening=economy_of(w);
+            std::array<std::array<ag::Q,ag::construction>,2> efficiency{};
+            for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i)
+                efficiency[k][i]=opening.states[k].sites[i].efficiency;
+            if(phase==0||phase==2)
+                promulgate_service_law(w,"colonization",phase==0?"colonial_exploitation":"no_colonial_affairs");
+            else w.advance_day();
+            const auto& core=w.engine().base().core().core();
+            const auto& n=economy_of(w);
+            check((core.p2_selected_law("A","colonization")=="colonial_exploitation")==active,
+                  "colonial production law changed before effective day");
+            for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i){
+                const auto scoped=active&&k==target;
+                const ag::Q modifier=scoped?(ag::factory(i)?-100000:i==ag::plantation?200000:0):0;
+                check(phasegh::colonial_recipe_throughput_ppm(core,ag::regions[k],i)==modifier&&
+                      phasegh::colonial_recipe_throughput_ppm(core,"foreign-colonial-recipe",i)==0&&
+                      phasegh::colonial_recipe_throughput_ppm(core,"unknown-colonial-recipe",i)==0,
+                      "colonial recipe law leaked beyond owned explicit unincorporated family");
+                const auto& r=n.states[k];const auto& site=r.sites[i];
+                const auto jobs=n.jobs(core.people(),k,i);
+                const auto normal=ag::output_at(i,site.advanced,jobs);
+                const ag::Q yielded=normal*(1'000'000+modifier)/1'000'000;
+                const ag::Q expected=ag::pct(modifier<0&&normal>0?std::max<ag::Q>(1,yielded):yielded,
+                                             efficiency[k][i]);
+                if(jobs){
+                    check(site.produced==expected&&n.recent().plants[k][i].made==expected&&
+                          site.cost>=ag::payroll(r,core.people(),i),
+                          "actual paid recipe output/settlement omitted scoped legal yield");
+                    if(modifier)++seen[i];
+                }
+            }
+            check(core.cash("A")+core.cash("SECTOR")==initial&&core.cash("SECTOR")==n.money(),
+                  "colonial recipe yield created cash");
+        }
+        // Full-funding same paid crew and equipment: legal yield changes
+        // output in forecasts and production, not input quantities or pay.
+        auto old=economy_of(w);
+        auto people=w.engine().base().core().core().people();
+        auto adjusted=old;auto adjusted_people=people;
+        ag::Rules neutral,policy;
+        neutral.minimum_wage=policy.minimum_wage=15;
+        for(int i=0;i<ag::construction;++i)
+            policy.colonial_recipe_yield_ppm[target][i]=ag::factory(i)?-100000:i==ag::plantation?200000:0;
+        ag::Book book{},legal_book{};
+        ag::produce(old,people,book,target,neutral);
+        ag::produce(adjusted,adjusted_people,legal_book,target,policy);
+        const auto& ordinary=old.states[target];const auto& colonial=adjusted.states[target];
+        for(int i=0;i<ag::construction;++i){
+            check(old.jobs(people,target,i)==adjusted.jobs(adjusted_people,target,i)&&
+                  ordinary.sites[i].cost==colonial.sites[i].cost&&book.inputs[i]==legal_book.inputs[i],
+                  "colonial throughput changed physical input order or paid labor");
+            const auto method=ordinary.sites[i].advanced;
+            const auto staff=ag::jobs_per_level(i,method);
+            const auto& quote=ordinary.market[ag::recipes[i].product];
+            auto price_delta=(ag::regional_recipe_output(policy,target,i,method,staff)-
+                              ag::regional_recipe_output(neutral,target,i,method,staff))*quote.price;
+            // A fully offered market keeps the valuation independent of
+            // other sites; with partial sales, independently weight sales.
+            const auto full=[&](const ag::Rules& law){
+                auto sales=ag::regional_recipe_output(law,target,i,method,staff)*quote.price;
+                if(quote.sell)sales=ag::pct(sales,std::min<ag::Q>(100,15+ag::ratio(quote.sold,quote.sell)));
+                return sales;
+            };
+            (void)price_delta;
+            check(ag::returns(ordinary,i,method,policy,target)-ag::returns(ordinary,i,method,neutral,target)==
+                  full(policy)-full(neutral),"colonial recipe forecast used different legal yield");
+        }
+        check(old.money()==adjusted.money(),"colonial physical production altered funding");
+    }
+    for(int i=0;i<ag::construction;++i)
+        if(ag::factory(i)||i==ag::plantation)check(seen[i]>0,"colonial actual fixture missing paid legal family");
+    ag::Rules combined;combined.agricultural_yield_ppm[ag::plantation]=100000;
+    combined.colonial_recipe_yield_ppm[0][ag::plantation]=200000;
+    check(ag::regional_recipe_output(combined,0,ag::plantation,false,32)==149&&
+          ag::regional_recipe_output(combined,1,ag::plantation,false,32)==126&&
+          ag::output_at(ag::mill,false,1,-100000,true)>=1,
+          "colonial yield double-applied or changed existing national scope");
+}
+
 static void check_aggregate(){
+    check_colonial_paid_recipe_scope();
     check_partner_isolationism_upkeep_parity();
     check_aggregate_production_research_evidence();
     check_colonial_subsistence_scope();
