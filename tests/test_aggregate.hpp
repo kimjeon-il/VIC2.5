@@ -914,7 +914,66 @@ static void check_aggregate_agricultural_yield_law(){
     }
 }
 
+static void check_aggregate_taxed_buyer_substitution(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;opening.taxation="consumption_based_taxation";
+    opening.taxes=phasec::WageTaxLevel::very_high;
+    auto world=ag::start(opening);world.advance_day();
+    const auto cash=world.engine().base().core().core().cash("A")+
+                    world.engine().base().core().core().cash("SECTOR");
+    const auto day=world.day_index();phasegh::World::Plan plan;
+    plan[9].push_back([day](phasegh::Stage& s){
+        s.phase_c().set_executive_consumption_tax("A","HEAD","grain",true,day);
+    });
+    world.advance_day(plan);
+    check(!economy_of(world).flow.consumption,"grain tax applied before decision took effect");
+    world.advance_day();
+    const auto& d=world.engine().base().core();
+    const auto& c=d.core();
+    auto law=phasegh::domestic_rules(c,economy_of(world),d.state(),false);
+    check(law.taxable[ag::grain]&&law.goods_tax==350'000&&economy_of(world).flow.consumption>0&&
+          c.cash("A")+c.cash("SECTOR")==cash,"funded grain tax fixture not active");
+    const auto trial=[&](bool taxed,ag::Q collection,ag::Q grain_price,ag::Q budget){
+        society_test::Fixture f;f.seed(0,ag::dependents,1000,false);
+        auto& r=f.n.states[0];
+        for(auto& q:r.market){q.price=10;q.fill=100;}
+        r.market[ag::grain].price=grain_price;r.collection=collection;
+        for(auto& p:r.pop)if(p.id){p.cash=budget;p.standard=12;}
+        auto active=law;active.taxable.fill(false);active.taxable[ag::grain]=taxed;
+        ag::Book book;ag::consume(f.n,f.b,book,0,active);
+        ag::Basket bought{};
+        for(int g=0;g<ag::goods;++g)bought[g]=r.market[g].buy;
+        check(r.market[ag::grain].price==grain_price&&r.market[ag::fish].price==10,
+              "buyer tax changed seller quote");
+        ag::Q order_value=0;for(int g=0;g<ag::goods;++g)order_value+=bought[g]*r.market[g].price;
+        const auto paid=order_value+(taxed?ag::collect(bought[ag::grain]*grain_price,active.goods_tax,collection):0);
+        check(paid<=budget,"tax-sensitive household bid exceeded its funds");
+        return bought;
+    };
+    const auto untaxed=trial(false,100,10,100'000);
+    const auto taxed=trial(true,100,10,100'000);
+    const auto partial=trial(true,50,10,100'000);
+    const auto uncollected=trial(true,0,10,100'000);
+    check(untaxed[ag::grain]==untaxed[ag::fish]&&
+          taxed[ag::grain]<partial[ag::grain]&&partial[ag::grain]<untaxed[ag::grain]&&
+          taxed[ag::fish]>partial[ag::fish]&&partial[ag::fish]>untaxed[ag::fish]&&
+          uncollected==untaxed,"effective buyer tax did not adjust staple substitution smoothly");
+    check(taxed[ag::grain]+taxed[ag::fish]+taxed[ag::food]==
+          untaxed[ag::grain]+untaxed[ag::fish]+untaxed[ag::food],
+          "tax alone changed the fully funded staple quantity");
+    const auto cheap_grain=trial(false,100,9,60);
+    const auto taxed_grain=trial(true,100,9,60);
+    check(cheap_grain[ag::grain]==6&&!cheap_grain[ag::fish]&&
+          !taxed_grain[ag::grain]&&taxed_grain[ag::fish]==6,
+          "cash-constrained basket prioritized nominal shelf prices");
+    ag::Quote a,b;a.price=b.price=10;a.fill=b.fill=100;
+    check(ag::preferred_units(100,a,b,13'500'000,10'000'000)==43&&
+          ag::preferred_units(100'000'000,a,b,13'500'000,10'000'000)==42'553'191,
+          "normalized fixed-point substitute weighting lost precision");
+}
+
 static void check_aggregate(){
+    check_aggregate_taxed_buyer_substitution();
     check_statutory_office_payroll();
     check_partner_isolationism();
     check_aggregate_monthly_trade_quota();
