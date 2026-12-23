@@ -624,6 +624,9 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     const Q requested=cost(r,book.civil_requested);
     order(r,book.civil,treasury);
     const Q escrow=cost(r,book.civil);treasury-=escrow;
+    // Only the unaffordable part is financially unexecuted. An escrowed
+    // order that later finds no stock is refunded, not a financing shortfall.
+    out.unfunded+=requested-escrow;
     book.public_ratio=ratio(escrow,requested);
     const auto current=n.jobs(b,k,construction);
     const Q desired=current*44;

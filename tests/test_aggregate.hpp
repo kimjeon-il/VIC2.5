@@ -1291,7 +1291,39 @@ static void check_known_incumbent_method_payroll(){
     }
 }
 
+static void check_public_procurement_financial_shortfall(){
+    namespace ag=vic25::aggregate;
+    for(ag::Q opening:{512,632,752}){
+        society_test::Fixture f;auto& n=f.n;auto& people=f.b;
+        n.priority=-1;n.liquidity=n.foreign=0;
+        auto& office=n.states[0].sites[ag::office];office.levels=1;office.owner=ag::state;
+        n.firms[ag::state].active=true;
+        const auto id=f.seed(0,ag::office,16,false);
+        f.seed(1,ag::dependents,4,false);
+        for(auto& p:n.states[0].pop)if(p.id==id)p.pay=32;
+        people.hire(id,16,"VALLEY:office",ag::occupation(ag::office,0),960,{});
+        const auto before=n.money()+opening;
+        // Fully paid staff but zero, half or fully funded materials. In
+        // all three cases no stock is offered; only funding should count.
+        auto preview=n;auto roster=people;auto cash=opening;ag::Book book;
+        ag::services(preview,roster,book,0,f.law,cash);
+        const auto requested=ag::cost(preview.states[0],book.civil_requested);
+        const auto reserved=ag::cost(preview.states[0],book.civil);
+        const auto expected=752-opening;
+        check(book.staff==16&&preview.flow.civil==512&&requested==240&&
+              reserved==opening-512&&preview.flow.unfunded==expected,
+              "financial procurement gap was absent or double counted");
+        ag::day(n,people,f.law,opening);
+        const auto treasury=opening+n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
+        check(n.jobs(people,0,ag::office)==16&&n.flow.civil==512&&!n.flow.procurement&&
+              !n.flow.raised&&!n.defaulted&&n.flow.expenses()==512&&n.flow.unfunded==expected&&
+              treasury==opening-512&&n.money()+treasury==before,
+              "actual procurement funding report changed cash, wages or stock-shortfall semantics");
+    }
+}
+
 static void check_aggregate(){
+    check_public_procurement_financial_shortfall();
     check_known_incumbent_method_payroll();
     check_investment_respects_statutory_payroll();
     check_trade_site_receipts_and_payroll();
