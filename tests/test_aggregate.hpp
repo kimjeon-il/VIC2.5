@@ -1322,7 +1322,78 @@ static void check_public_procurement_financial_shortfall(){
     }
 }
 
+static void check_civil_procurement_borrowing_forecast(){
+    namespace ag=vic25::aggregate;
+    for(bool war:{false,true})for(bool all_services:{false,true})
+    for(ag::Q tool_price:{20,40})for(ag::Q liquid:{0,100,10000}){
+        society_test::Fixture f;auto& n=f.n;auto& people=f.b;
+        n.priority=-1;n.liquidity=liquid;n.foreign=0;f.law.war=war;
+        auto& r=n.states[0];r.market[ag::tools].price=tool_price;
+        n.firms[ag::state].active=true;
+        for(int site=ag::office;site<=(all_services?ag::barracks:ag::office);++site){
+            r.sites[site].levels=1;r.sites[site].owner=ag::state;
+            f.seed(0,site,ag::jobs_per_level(site),false);
+        }
+        f.seed(1,ag::dependents,4,false);
+        ag::labor(n,people,0,f.law);
+        ag::Q salary=0;
+        for(int site=ag::office;site<=ag::barracks;++site)
+            salary+=ag::payroll(r,people,site);
+        check(n.jobs(people,0,ag::office)==16&&
+              n.jobs(people,0,ag::school)==(all_services?10:0)&&
+              n.jobs(people,0,ag::hospital)==(all_services?10:0)&&
+              n.jobs(people,0,ag::barracks)==(all_services?10:0),
+              "procurement forecast fixture must staff every intended cohort");
+        const ag::Q wood=all_services?28:8;
+        const ag::Q military=all_services?(war?5:2):0;
+        const ag::Q tools=(all_services?18:8)+military;
+        const ag::Q demand=wood*10+tools*tool_price+military*25+
+            (all_services?15*15+20*15:0);
+        auto preview=n;auto roster=people;auto cash=salary+demand;ag::Book book;
+        ag::services(preview,roster,book,0,f.law,cash);
+        check(ag::cost(preview.states[0],book.civil_requested)==demand&&
+              ag::cost(preview.states[0],book.civil)==demand&&!cash,
+              "whole public service basket and actual hire forecast differ");
+        const auto before=n.money()+salary;
+        ag::day(n,people,f.law,salary);
+        const auto treasury=salary+n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
+        check(n.flow.raised==std::min(liquid,demand)&&
+              n.flow.civil+n.flow.army==salary&&!n.flow.procurement&&
+              !n.defaulted&&treasury==n.flow.raised&&n.money()+treasury==before,
+              "actual daily borrowing ignored public material cost or exceeded liquid credit");
+    }
+}
+
+static void check_public_construction_borrowing_share(){
+    namespace ag=vic25::aggregate;
+    for(bool mixed:{false,true}) for(ag::Q share:{25,50,75}) for(ag::Q liquid:{0,100,10000}){
+        society_test::Fixture f;auto& n=f.n;auto& b=f.b;auto& r=n.states[0];
+        n.liquidity=liquid;n.foreign=0;n.priority=ag::railway;n.location=0;
+        n.firms[ag::state].active=true;n.firms[ag::industrial].active=true;
+        if(mixed){n.investment={1,ag::mill,ag::industrial,0};n.pool=10000;}
+        f.law.private_share=share;
+        r.sites[ag::construction].levels=1;r.sites[ag::construction].owner=ag::industrial;
+        f.seed(0,ag::construction,32,false);f.seed(1,ag::dependents,4,false);
+        const auto before=n.money();
+        const ag::Q public_budget=32*44*(mixed?100-share:100)/100;
+        const ag::Q private_budget=mixed?32*44*share/100:0;
+        const auto borrowed=std::min(liquid,public_budget);
+        ag::day(n,b,f.law,0);
+        const auto cash=n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
+        const auto workers=(borrowed+private_budget)/44;
+        const auto used=workers*30;
+        const auto private_paid=borrowed+private_budget?used*private_budget/(borrowed+private_budget):0;
+        check(n.flow.raised==borrowed&&n.jobs(b,0,ag::construction)==workers&&
+              n.private_paid==private_paid&&n.flow.construction_paid==used-private_paid&&
+              !n.capacity&&!n.defaulted&&cash==borrowed-n.flow.construction_paid&&
+              n.money()+cash==before,
+              "public construction forecast used absent private queue or exceeded available credit");
+    }
+}
+
 static void check_aggregate(){
+    check_public_construction_borrowing_share();
+    check_civil_procurement_borrowing_forecast();
     check_public_procurement_financial_shortfall();
     check_known_incumbent_method_payroll();
     check_investment_respects_statutory_payroll();

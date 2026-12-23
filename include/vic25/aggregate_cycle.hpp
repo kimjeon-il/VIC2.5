@@ -595,6 +595,23 @@ inline Q anticipated_welfare(const Nation& n,const phaseb::World& b,int k,const 
     }
     return claim;
 }
+// Both the borrowing forecast and funded public shifts use the same
+// physical supplies and current regional prices. Forecasts count hired
+// staff; settlement counts only staff actually paid from the treasury.
+inline Basket civil_supply_order(Q staff,Q schools,Q clinics,Q military,bool war){
+    Basket supplies{};
+    supplies[wood]=(staff+1)/2+schools;
+    supplies[tools]=(staff+1)/2+military*(war?2:1)/4;
+    supplies[steel]=military*(war?2:1)/4;
+    supplies[clothes]=clinics+military/2;
+    supplies[food]=clinics*2;
+    return supplies;
+}
+// Allocate the planned construction shift between only the existing
+// queues. With one queue, that queue receives the whole allocation.
+inline Q construction_private_share(const Nation& n,const Rules& law){
+    return n.investment.site<0?0:n.public_work.site<0?100:law.private_share;
+}
 inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law,Q& treasury){
     auto& r=n.states[k];auto& out=n.flow;
     const auto pay=[&](Q amount,Q& category){
@@ -615,11 +632,7 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     // Offices and schools use furnishings and supplies, hospitals use
     // food and linen. An unstaffed facility cannot create these orders.
     const Q schools=n.jobs(b,k,school),clinics=n.jobs(b,k,hospital);
-    book.civil[wood]=(book.staff+1)/2+schools;
-    book.civil[tools]=(book.staff+1)/2+book.military*(law.war?2:1)/4;
-    book.civil[steel]=book.military*(law.war?2:1)/4;
-    book.civil[clothes]=clinics+book.military/2;
-    book.civil[food]=clinics*2;
+    book.civil=civil_supply_order(book.staff,schools,clinics,book.military,law.war);
     book.civil_requested=book.civil;
     const Q requested=cost(r,book.civil_requested);
     order(r,book.civil,treasury);
@@ -630,7 +643,7 @@ inline void services(Nation& n,phaseb::World& b,Book& book,int k,const Rules& la
     book.public_ratio=ratio(escrow,requested);
     const auto current=n.jobs(b,k,construction);
     const Q desired=current*44;
-    const Q private_pct=n.investment.site<0?0:n.public_work.site<0?100:law.private_share;
+    const Q private_pct=construction_private_share(n,law);
     const Q seed=n.investment.site>=0&&!n.firms[n.investment.firm].active?4000:0;
     // No crew is hired for a completed plant waiting only for its equity.
     const bool pending_capital=n.public_work.site>=0&&n.public_work.site<construction&&
@@ -1107,9 +1120,16 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
         auto& r=n.states[k];
         labor(n,b,k,law);
         for(auto& p:r.pop)p.income=0;
-        for(int i=office;i<=barracks;++i)anticipated+=payroll(r,b,i)+n.jobs(b,k,i)*9;
+        Q staff=0;
+        for(int i=office;i<=barracks;++i){
+            anticipated+=payroll(r,b,i);
+            if(i!=barracks)staff+=n.jobs(b,k,i);
+        }
+        anticipated+=cost(r,civil_supply_order(staff,n.jobs(b,k,school),
+            n.jobs(b,k,hospital),n.jobs(b,k,barracks),law.war));
         anticipated+=anticipated_welfare(n,b,k,law);
-        if(n.public_work.site>=0)anticipated+=pct(n.jobs(b,k,construction)*44,100-law.private_share);
+        if(n.public_work.site>=0)
+            anticipated+=pct(n.jobs(b,k,construction)*44,100-construction_private_share(n,law));
     }
     finance(n,treasury,law,anticipated);
     n.value_added=0;
