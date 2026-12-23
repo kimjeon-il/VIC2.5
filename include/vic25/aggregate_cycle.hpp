@@ -23,7 +23,7 @@ struct Book {
     std::vector<Basket> needs;
     std::vector<Q> next_cost,received,paid_direct_tax;
     std::array<Basket,construction> inputs{};
-    std::array<Q,construction> reserve{};
+    std::array<Q,trade+1> reserve{};
     Basket civil{},civil_requested{},works{},upkeep{};
     Q public_ratio{},builders{},staff{},military{},private_budget{},public_budget{};
 };
@@ -102,14 +102,28 @@ inline void found(Nation& n,Firm& f,Q seed) {
     const auto generation=f.generation+1;
     n.pool-=seed;f={};f.cash=seed;f.generation=generation;f.active=true;++n.founded;
 }
-inline Q trade_opportunity(const Nation& n,const Rules& law){
+// Reprice known staff under the current law (the previous day's wage
+// may be stale). Only unfilled posts use the neutral posted/legal rate;
+// the identities of future applicants are not known before recruitment.
+inline Q trade_shift_payroll(const Nation& n,const Rules& law,const phaseb::World* people=nullptr){
+    const auto& r=n.states[1];const auto& site=r.sites[trade];
+    Q remaining=jobs_per_level(trade),bill=0;
+    if(people)for(const auto& p:r.pop)if(p.id&&p.site==trade&&remaining){
+        const Q count=std::min(remaining,people->employed(p.id));
+        const auto rights=law.social(1,identity(*people,p.id));
+        bill+=count*pay_rate(site,trade,p.role,rights,law.minimum_wage);
+        remaining-=count;
+    }
+    return bill+remaining*pay_rate(site,trade,0,{},law.minimum_wage);
+}
+inline Q trade_opportunity(const Nation& n,const Rules& law,const phaseb::World* people=nullptr){
     if(law.closed||law.partner_trade_closed||law.blockade||n.sea.cut)return 0;
     const auto& port_state=n.states[1];
     const Q staff=jobs_per_level(trade);
     const Q capacity=std::min({port_state.ports*210,port_state.ships*180,staff*26});
     const Q freight=1+n.sea.distance/300;
     const auto plan=plan_sea(n,law,capacity,freight,policy::trade_index(n.foreign));
-    return plan.revenue(freight)-staff*port_state.sites[trade].wage;
+    return plan.revenue(freight)-trade_shift_payroll(n,law,people);
 }
 inline bool stalled(const Nation& n,const phaseb::World& b,int k,int i){
     const auto& s=n.states[k].sites[i];
@@ -148,7 +162,7 @@ inline void choose(Nation& n,const Rules& law,const phaseb::World& b,InvestmentR
             reason("workers");
             if(!available||(i==trade&&available*2<staff))continue;
             Q gain=0,operating=s.wage*staff;
-            if(i==trade)gain=trade_opportunity(n,law);
+            if(i==trade){gain=trade_opportunity(n,law,&b);operating=trade_shift_payroll(n,law,&b);}
             else {
                 const auto h=n.activity(k,i);
                 const auto& q=r.market[recipes[i].product];
@@ -413,7 +427,7 @@ inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
 // production in descending order of expected return on working capital.
 inline void reserve_shifts(Nation& n,const phaseb::World& b,std::array<Book,2>& books,const Rules& law={}){
     struct Shift {int k,i; Q amount,score;};
-    std::array<Shift,2*construction> shifts{};
+    std::array<Shift,2*(construction+1)> shifts{};
     std::array<Q,companies> needed{};
     int size=0;
     for(int k=0;k<2;++k)for(int i=0;i<construction;++i){
@@ -427,6 +441,19 @@ inline void reserve_shifts(Nation& n,const phaseb::World& b,std::array<Book,2>& 
         const Q sales=std::min(volume,h.orders/std::max<Q>(1,n.observations))*r.market[recipes[i].product].price;
         needed[s.owner]+=cost_now;
         shifts[size++]={k,i,cost_now,sales*1000/cost_now};
+    }
+    // A paid trade shift draws from the same company credit and reservations
+    // as production. Yesterday's settled freight revenue and the shared trade
+    // forecast only rank available shifts; they never create cash.
+    for(int k=0;k<2;++k){
+        const auto& r=n.states[k];const auto& s=r.sites[trade];
+        if(s.idle_days||!n.firms[s.owner].active)continue;
+        const Q bill=payroll(r,b,trade);
+        if(!bill)continue;
+        const Q forecast=k?std::max(n.transport_income,
+            trade_opportunity(n,law,&b)+trade_shift_payroll(n,law,&b)):0;
+        needed[s.owner]+=bill;
+        shifts[size++]={k,trade,bill,forecast*1000/bill};
     }
     std::stable_sort(shifts.begin(),shifts.begin()+size,[](const auto& a,const auto& b){return a.score>b.score;});
     for(int owner=0;owner<companies;++owner){
@@ -480,10 +507,18 @@ inline void produce(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     auto& peasants=r.sites[subsistence];
     peasants.produced=n.jobs(b,k,subsistence)*2;
     r.market[grain].sell+=peasants.produced;
-    auto& traders=n.firms[r.sites[trade].owner];
-    if(r.sites[trade].idle_days)return;
-    const auto salary=fund_staff(r,b,trade,traders.cash);
+    auto& trade_site=r.sites[trade];
+    trade_site.cost=trade_site.revenue=0;
+    auto& traders=n.firms[trade_site.owner];
+    if(trade_site.idle_days)return;
+    const auto required=payroll(r,b,trade);
+    if(!planned&&traders.active&&required>traders.cash&&traders.limit>traders.debt){
+        const auto loan=std::min({required*2-traders.cash,n.liquidity,traders.limit-traders.debt});
+        n.liquidity-=loan;traders.debt+=loan;traders.cash+=loan;
+    }
+    const auto salary=fund_staff(r,b,trade,planned?book.reserve[trade]:traders.cash);
     traders.cash-=salary;traders.cost+=salary;
+    trade_site.cost=salary; // existing paid shift, not another expense
     wages(r,b,trade,salary,law,n.flow);
 }
 

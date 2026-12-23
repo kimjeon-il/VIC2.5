@@ -629,6 +629,54 @@ static void check_trade_restart_forecast(){
                   "shared capacity and import-backed export fixture");
     }
 }
+static void check_trade_forecast_statutory_payroll(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    const auto run=[&](ag::Q minimum,ag::Q vacant_margin){
+        const auto& d=world.engine().base().core();const auto& c=d.core();
+        auto n=economy_of(world);auto people=c.people();
+        const auto law=phasegh::domestic_rules(c,n,d.state(),false);
+        check(law.minimum_wage==minimum,"trade wage forecast law activation");
+        ag::labor(n,people,1,law);
+        auto& r=n.states[1];auto& carrier=n.firms[r.sites[ag::trade].owner];
+        for(auto& state:n.states)for(auto& q:state.market){q.buy=q.sell=q.taken=q.sold=0;}
+        n.foreign=900000;
+        auto& q=r.market[ag::ore];q.buy=33;
+        const auto quoted=(ag::partner_price(ag::ore)*ag::policy::trade_index(n.foreign)+50)/100;
+        const auto duty=(quoted*law.tariff_rate(false)+99)/100;
+        q.price=quoted+duty+10;
+        const auto forecast=ag::trade_opportunity(n,law,&people);
+        auto vacant=people;
+        ag::release_workers(r,vacant,ag::trade,6);
+        const auto partial_bill=ag::payroll(r,vacant,ag::trade);
+        const auto neutral=ag::pay_rate(r.sites[ag::trade],ag::trade,0,{},law.minimum_wage);
+        check(ag::trade_shift_payroll(n,law,&vacant)==partial_bill+6*neutral&&
+              ag::trade_opportunity(n,law,&vacant)==330-partial_bill-6*neutral,
+              "partly staffed trade forecast duplicated or guessed identity wages");
+        ag::release_workers(r,vacant,ag::trade,6);
+        check(ag::trade_shift_payroll(n,law,&vacant)==12*neutral&&
+              ag::trade_opportunity(n,law,&vacant)==vacant_margin,
+              "unfilled restart posts ignored statutory floor");
+        const auto wages=ag::payroll(r,people,ag::trade);
+        const auto old_receipts=carrier.revenue;
+        ag::clear(n,law,people);
+        const auto receipt=carrier.revenue-old_receipts;
+        check(n.jobs(people,1,ag::trade)==12&&n.sea.used==33&&receipt==330&&
+              wages==348&&wages==ag::trade_shift_payroll(n,law,&people)&&
+              forecast==receipt-wages&&forecast==-18,
+              "restart margin ignored actual statutory paid wage");
+    };
+    run(15,18);
+    promulgate_service_law(world,"labor_rights","worker_protections");
+    run(15,18);
+    world.advance_day();
+    run(29,-18);
+    promulgate_service_law(world,"labor_rights","no_workers_rights");
+    run(29,-18);
+    world.advance_day();
+    run(15,18);
+}
+
 static void check_welfare_borrowing_uses_eligible_claims(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -1024,7 +1072,117 @@ static void check_consumption_tax_does_not_fake_deprivation(){
     check(complete&&incomplete,"taxed political fixture lacks fully supplied and unsupplied employed cohorts");
 }
 
+static void check_trade_working_capital(){
+    namespace ag=vic25::aggregate;
+    auto world=ag::start();
+    for(int j=0;j<7;++j)world.advance_day();
+    const auto& core=world.engine().base().core().core();
+    const auto original=economy_of(world);
+    ag::Rules law;law.civil_wage=32;
+    const int owner=original.states[1].sites[ag::trade].owner;
+    check(ag::trade_opportunity(original,law)>0&&original.jobs(core.people(),1,ag::trade)==12,
+          "trade working-capital fixture requires profitable operating centre");
+    const auto run=[&](bool empty,bool credit){
+        auto n=original;auto people=core.people();
+        auto& f=n.firms[owner];
+        if(empty){n.liquidity+=f.cash;f.cash=0;}
+        f.limit=credit?10000:0;f.revenue=credit?700:0;
+        const auto before=n.money()+core.cash("A");
+        ag::day(n,people,law,core.cash("A"));
+        const auto treasury=core.cash("A")+n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
+        check(n.money()+treasury==before&&f.cash>=0&&f.debt<=f.limit,
+              "trade working-capital settlement escaped cash or credit limit");
+        return std::pair{n,n.jobs(people,1,ag::trade)};
+    };
+    const auto [funded,staff]=run(false,true);
+    const auto [borrowed,borrowed_staff]=run(true,true);
+    const auto [denied,denied_staff]=run(true,false);
+    check(staff==12&&funded.sea.used==312&&borrowed_staff==staff&&borrowed.sea.used==funded.sea.used&&
+          !denied_staff&&!denied.sea.used,
+          "trade wage credit did not preserve a profitable shift within its actual limit");
+    // Share a single owner and credit line across plant and port shifts.
+    auto n=original;auto people=core.people();
+    auto& f=n.firms[owner];
+    const auto& r=n.states[1];
+    n.states[1].sites[ag::workshop].owner=owner;
+    n.liquidity+=f.cash;f.cash=0;f.limit=500;f.debt=0;
+    const auto before=n.liquidity;
+    std::array<ag::Book,2> books{};
+    ag::reserve_shifts(n,people,books,law);
+    ag::Q reserved=0;
+    for(int k=0;k<2;++k)for(int i=0;i<=ag::trade;++i)
+        if(n.states[k].sites[i].owner==owner)reserved+=books[k].reserve[i];
+    check(f.debt==500&&n.liquidity==before-500&&reserved<=f.cash&&books[1].reserve[ag::trade]>0,
+          "trade and factory did not share one capped credit line");
+    (void)r;
+    ag::produce(n,people,books[1],1,law,true);
+    check(f.cash>=0,"paid trade shift spent another facility's reservation");
+}
+
+static void check_trade_site_receipts_and_payroll(){
+    namespace ag=vic25::aggregate;
+    for(bool cut:{false,true}){
+        ag::Opening config;config.blockade=config.disconnected=cut;
+        auto world=ag::start(config);
+        const auto before=world.engine().base().core().core().cash("A")+
+                          world.engine().base().core().core().cash("SECTOR");
+        for(int day=0;day<28;++day){
+            world.advance_day();
+            const auto& c=world.engine().base().core().core();
+            const auto& n=economy_of(world);const auto& port=n.states[1].sites[ag::trade];
+            const auto& carrier=n.firms[port.owner];
+            check(port.cost==ag::payroll(n.states[1],c.people(),ag::trade)&&port.cost>0&&
+                  port.revenue==n.transport_income&&carrier.revenue==port.revenue&&
+                  carrier.cost==port.cost&&n.states[0].sites[ag::trade].cost==0&&
+                  n.states[0].sites[ag::trade].revenue==0&&
+                  c.cash("A")+c.cash("SECTOR")==before,
+                  "trade site display did not mirror the existing paid ledger");
+            check(cut?port.revenue==0:port.revenue>0,
+                  "disconnected/open trade fixture did not settle the expected traffic");
+        }
+    }
+    auto opening=ag::start();for(int j=0;j<7;++j)opening.advance_day();
+    const auto& c=opening.engine().base().core().core();
+    auto n=economy_of(opening);auto people=c.people();
+    ag::Rules law;law.civil_wage=32;
+    auto& port=n.states[1].sites[ag::trade];
+    port.owner=ag::industrial;
+    // Same owner has several production plants and this port: don't report
+    // their receipts or interest as the trade site's own sales or wages.
+    const auto before=n.money()+c.cash("A");
+    ag::day(n,people,law,c.cash("A"));
+    const auto& industrial=n.firms[ag::industrial];
+    ag::Q sales=0,expenses=0;
+    for(const auto& r:n.states)for(int i=0;i<=ag::trade;++i)
+        if(i!=ag::construction&&r.sites[i].owner==ag::industrial){
+            sales+=r.sites[i].revenue;expenses+=r.sites[i].cost;
+        }
+    check(port.revenue==n.transport_income&&port.revenue>0&&
+          port.cost==ag::payroll(n.states[1],people,ag::trade)&&
+          industrial.revenue==sales&&industrial.cost==expenses+industrial.interest&&
+          n.money()+c.cash("A")+n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed==before,
+          "shared owner trade site duplicated other site revenue/cost or cash");
+    // An idle port cannot inherit yesterday's site receipts; actual road
+    // haulage goes to the existing household fallback, not its owner's site.
+    port.idle_days=1;port.revenue=123;port.cost=456;
+    ag::release_workers(n.states[1],people,ag::trade,people.population());
+    auto& r0=n.states[0];auto& r1=n.states[1];
+    for(auto& r:n.states)for(auto& q:r.market){q={};q.price=10;}
+    r0.market[ag::ore].sell=100;r1.market[ag::ore].buy=100;r1.market[ag::ore].price=35;
+    const auto old=industrial.revenue;
+    ag::Q household=0;for(const auto& p:r1.pop)household+=p.cash;
+    ag::clear(n,law,people);
+    ag::Q after=0;for(const auto& p:r1.pop)after+=p.cash;
+    check(n.inland.used>0&&n.sea.used==0&&port.revenue==0&&industrial.revenue==old&&
+          after-household==n.transport_income,
+          "idle port showed road household freight as its own receipt");
+    ag::Book book;ag::produce(n,people,book,1,law,true);
+    check(port.cost==0&&port.revenue==0,"idle trade site retained yesterday's paid ledger");
+}
+
 static void check_aggregate(){
+    check_trade_site_receipts_and_payroll();
+    check_trade_working_capital();
     check_consumption_tax_does_not_fake_deprivation();
     check_aggregate_taxed_buyer_substitution();
     check_statutory_office_payroll();
@@ -1034,6 +1192,7 @@ static void check_aggregate(){
     check_aggregate_refinancing_coupon();
     check_welfare_borrowing_uses_eligible_claims();
     check_trade_restart_forecast();
+    check_trade_forecast_statutory_payroll();
     check_aggregate_debt_attribution();
     check_construction_prices_and_work();
     namespace ag=vic25::aggregate;
