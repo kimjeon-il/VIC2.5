@@ -2356,12 +2356,175 @@ static void check_aggregate_statutory_workforce_ratio(){
   check(!failures,"active canonical workforce ratio left incorrect targets or reversed worker participation");
 }
 
+static void check_aggregate_colonial_migration_pull(){
+namespace ag=vic25::aggregate;
+struct Case {
+    const char* name;
+    const char* statute;
+    bool pending,incorporated,reversed,blocked;
+    ag::Q ppm;
+    ag::Q legacy=64,capacity=2000;
+};
+    ag::Opening opening;
+    opening.land="homesteading";
+    opening.diverse=false;
+    auto seed=ag::start(opening);
+    auto engine=seed.engine();
+    auto& d=engine.seed_geography().seed_core();
+    auto& setup=d.seed_core();
+    setup.p2_seed_base({"migration-colonial:opening","A","colonization","national",
+        "law_no_colonial_affairs","valley:charter"});
+    d.seed_technology({"colonization",{},false});
+    d.seed_knowledge("A","colonization",phased::KnowledgeLevel::usable);
+    setup.p1_set_incorporation(ag::regions[1],false);
+    setup.seed_region("colonial-unknown-incorporation","A");
+    setup.seed_region("colonial-foreign-control","B");
+    setup.p1_set_incorporation("colonial-foreign-control",false);
+    auto base=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+    while(base.date().day<daily::days_in_month(base.date().year,base.date().month)-1)
+        base.advance_day();
+    const auto& c0=base.engine().base().core().core();
+    auto common=*c0.national_economy();
+    auto common_b=c0.people();
+    // Deterministic positive, eligible route. Seed ample seekers from actual
+    // resident dependents in both states; the reverse control uses same POPs.
+    // Neither the statute nor incorporation modifies the common initial
+    // population, job-vacancy, attraction, route, or cash fixture.
+    ag::Rules neutral;
+    for(int k=0;k<2;++k){
+        auto& r=common.states[k];
+        ag::Q need=100;
+        for(std::size_t j=0;need&&j<r.pop.size();++j){
+            const auto p=r.pop[j];
+            if(!p.id||p.site!=ag::dependents)continue;
+            const auto count=std::min(need,common_b.slice(p.id).count);
+            if(!count)continue;
+            ag::relocate(common,common_b,neutral,k,j,k,ag::seekers,0,count,
+                         ag::identity(common_b,p.id));
+            need-=count;
+        }
+        check(!need,"not enough real dependents to prepare seekers");
+        r.vacant=0;
+    }
+    const auto common_pop=common_b.population(),common_cash=common.money();
+    const std::array<Case,14> cases{{
+        {"unincorporated-neutral","",false,false,false,false,0},
+        {"unincorporated-pending","frontier_colonization",true,false,false,false,0},
+        {"unincorporated-frontier","frontier_colonization",false,false,false,false,500000},
+        {"unincorporated-resettlement","colonial_resettlement",false,false,false,false,500000},
+        {"incorporated-neutral","",false,true,false,false,0},
+        {"incorporated-frontier","frontier_colonization",false,true,false,false,0},
+        {"source-only-neutral","",false,false,true,false,0},
+        {"source-only-frontier","frontier_colonization",false,false,true,false,0},
+        {"blocked-neutral","",false,false,false,true,0},
+        {"blocked-frontier","frontier_colonization",false,false,false,true,500000},
+        {"legacy-cap-neutral","",false,false,false,false,0,16},
+        {"legacy-cap-frontier","frontier_colonization",false,false,false,false,500000,16},
+        {"no-capacity-neutral","",false,false,false,false,0,64,0},
+        {"no-capacity-frontier","frontier_colonization",false,false,false,false,500000,64,0}
+    }};
+    int failures=0;
+    std::map<std::string,ag::Q> migration;
+    for(const auto& x:cases){
+        auto world=base;
+        const auto today=world.day_index();
+        const int from=x.reversed?1:0,to=1-from;
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& stage){
+            auto& c=stage.phase_c();
+            if(x.incorporated)c.p1_set_incorporation(ag::regions[1],true);
+            if(!*x.statute)return;
+            phasec::P2Bill bill;
+            bill.id=std::string("migration-pull:")+x.name;
+            bill.country="A";bill.proposer="HEAD";bill.legal_basis="valley:charter";
+            bill.effective_day=today+(x.pending?2:1);
+            bill.proposed_base={std::string("migration-pull-law:")+x.name,"A",
+                "colonization","national",x.statute,"valley:charter"};
+            c.p2_submit_bill(bill,today);
+            c.p2_approve_bill(bill.id,{});
+            c.p2_promulgate_bill(bill.id,"HEAD",today);
+        });
+        world.advance_day(plan);
+        check(world.engine().base().core().core().p2_selected_law("A","colonization")
+                    =="no_colonial_affairs","new colonial law effective early");
+        phasegh::World::Plan close;
+        close[10].push_back([&](phasegh::Stage& stage){
+            const auto& c=stage.phase_c();
+            const auto active=c.p2_selected_law("A","colonization");
+            check(active==std::string(x.pending||!*x.statute?"no_colonial_affairs":x.statute),
+                    "unexpected actual effective law");
+            check(c.is_sovereign_region(ag::regions[from],"A")&&
+                    c.is_sovereign_region(ag::regions[to],"A"),"invalid sovereign root");
+            check(c.p1_region_incorporated(ag::regions[to])==
+                    std::optional<bool>{x.incorporated||x.reversed},"wrong destination incorporation");
+            const auto raw=ag::Q(std::llround(phasec::p2_catalog_raw_modifier(
+                phasec::p2_catalog_canonical_choice(*active),
+                "state_migration_pull_unincorporated_mult")*1'000'000.0));
+            const auto scoped=c.p1_region_incorporated(ag::regions[to])==
+                std::optional<bool>{false}?raw:0;
+            check(scoped==x.ppm,"wrong canonical law scope");
+            check(c.is_sovereign_region("colonial-unknown-incorporation","A")&&
+                    !c.p1_region_incorporated("colonial-unknown-incorporation").has_value()&&
+                    phasegh::colonial_migration_pull_ppm(c,"colonial-unknown-incorporation")==0&&
+                    phasegh::colonial_migration_pull_ppm(c,"colonial-foreign-control")==0,
+                    "colonial attraction leaked to unknown or foreign region");
+            auto n=common;auto b=common_b;
+            n.inland.cut=x.blocked;n.inland.capacity=x.capacity;
+            n.states[from].attraction=0;n.states[to].attraction=x.legacy;
+            auto rules=phasegh::domestic_rules(c,*c.national_economy(),stage.phase_d().state(),true);
+            // Baseline permits migration independently of the test law. We
+            // do not manufacture passage by rewriting Rules::migration.
+            check(rules.migration[from],"fixture has no legal migration eligibility");
+            check(rules.migration_pull_ppm[to]==x.ppm,
+                    "actual bridge did not project exact receiving-state attraction");
+            check(b.population()==common_pop&&n.money()==common_cash,"initial fixture drift");
+            const auto n0=n.migrated,out0=n.states[from].outgoing,in0=n.states[to].incoming;
+            const auto reverse_out0=n.states[to].outgoing,reverse_in0=n.states[from].incoming;
+            const auto births0=n.births,deaths0=n.deaths;
+            ag::population_close(n,b,rules);
+            const auto delta=n.migrated-n0;
+            check(n.states[from].outgoing-out0==delta&&n.states[to].incoming-in0==delta&&
+                    n.states[to].outgoing==reverse_out0&&n.states[from].incoming==reverse_in0,
+                    "migration moved wrong route or counters");
+            check(n.money()==common_cash&&b.population()==common_pop+
+                    (n.births-births0)-(n.deaths-deaths0),"cash or POP conservation broken");
+            // The pre-migration source total is reconstructed from the
+            // actual post-month demographic population and actual departures.
+            const auto pop=n.population(b,from)+delta;
+            const auto base_desire=std::max<ag::Q>(1,pop/200);
+            const auto expected=x.blocked||!x.capacity?0:std::min(x.legacy/2,
+                base_desire*(1'000'000+scoped)/1'000'000);
+            if(x.capacity)check(expected<=n.inland.capacity/20-n.jobless(b,to)/20,
+                    "receiving capacity would cap test demand");
+            migration.emplace(x.name,delta);
+            if(delta!=expected)++failures;
+            if(!scoped||x.blocked)check(delta==expected,"control failed to realize uncapped base demand");
+        });
+        world.advance_day(close);
+    }
+    check(migration.at("unincorporated-neutral")>0,"no positive baseline flow");
+    check(migration.at("unincorporated-pending")==migration.at("unincorporated-neutral"),
+            "pending law affected migration");
+    check(migration.at("incorporated-neutral")==migration.at("incorporated-frontier"),
+            "colonial law leaked to incorporated destination");
+    check(migration.at("source-only-neutral")==migration.at("source-only-frontier"),
+            "colonial law incorrectly followed origin");
+    check(!migration.at("blocked-neutral")&&!migration.at("blocked-frontier"),
+            "colonial attraction bypassed physical cut");
+    check(migration.at("legacy-cap-neutral")==8&&migration.at("legacy-cap-frontier")==8,
+            "colonial attraction bypassed legacy admission cap");
+    check(!migration.at("no-capacity-neutral")&&!migration.at("no-capacity-frontier"),
+            "colonial attraction bypassed destination receiving capacity");
+    check(!failures,"active scoped colonial migration pull ignored by aggregate migration");
+}
+
 static void check_aggregate(){
     check_aggregate_tariff_treaty_forms();
     check_colonial_paid_recipe_scope();
     check_partner_isolationism_upkeep_parity();
     check_aggregate_production_research_evidence();
     check_colonial_subsistence_scope();
+    check_aggregate_colonial_migration_pull();
     check_aggregate_regional_institution_scope();
     check_aggregate_extraction_yield_law();
     check_nonfactory_powered_method_requires_supply();

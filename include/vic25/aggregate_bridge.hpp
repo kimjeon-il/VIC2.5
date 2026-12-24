@@ -27,6 +27,19 @@ inline aggregate::Q colonial_recipe_throughput_ppm(const phasec::IntegratedWorld
         phasec::p2_catalog_raw_modifier("law_colonial_exploitation",
             "building_group_bg_"+std::string(sector)+"_unincorporated_throughput_add")*1'000'000.0));
 }
+// This direct base-law attraction applies only to an actual receiving
+// region known to be unincorporated. The detailed demographic model already
+// consumes the same canonical direct modifiers on its own migration rate.
+inline aggregate::Q colonial_migration_pull_ppm(const phasec::IntegratedWorld& c,
+                                                 const std::string& region){
+    if(!c.is_sovereign_region(region,"A")||
+       c.p1_region_incorporated(region)!=std::optional<bool>{false})return 0;
+    const auto choice=c.p2_selected_law("A","colonization");
+    if(choice!="frontier_colonization"&&choice!="colonial_resettlement")return 0;
+    return static_cast<aggregate::Q>(std::llround(
+        phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*choice),
+            "state_migration_pull_unincorporated_mult")*1'000'000.0));
+}
 inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const aggregate::Nation& n,
                                        const phased::DomainState& knowledge,bool population_only){
     const auto law=[&](const char* key){return c.p2_selected_law("A",key).value_or("");};
@@ -140,6 +153,7 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
         rules.health[k]=c.regional_effect_ppm("A",K::healthcare,"state_mortality_mult",region);
         rules.welfare_effect[k]=c.regional_effect_ppm("A",K::welfare,"state_welfare_payments_add",region);
         if(population_only){
+            rules.migration_pull_ppm[k]=colonial_migration_pull_ppm(c,region);
             rules.assimilation[k]=c.regional_effect_ppm("A",K::education,"state_assimilation_mult",region);
             rules.conversion[k]=c.regional_effect_ppm("A",K::education,"state_conversion_mult",region);
             for(const auto& p:n.states[k].pop)if(p.id&&p.site<=aggregate::seekers){

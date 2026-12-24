@@ -1314,8 +1314,11 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
     // Destination unemployment reduces the route's monthly allowance before
     // either jobseekers or their dependants draw on that shared allowance.
     const Q receiving_room=std::max<Q>(0,n.inland.capacity/20-n.jobless(b,1-from)/20);
-    Q remaining=std::min({population-1,std::max<Q>(1,population/200),legacy_allowance,
-                          receiving_room});
+    // Scale the existing base migration demand, not destination ranking,
+    // the legacy admission cap, receiving capacity, or legal eligibility.
+    const Q migration_demand=phaseb::mul_checked(std::max<Q>(1,population/200),
+        1'000'000+law.migration_pull_ppm[1-from])/1'000'000;
+    Q remaining=std::min({population-1,migration_demand,legacy_allowance,receiving_room});
     Q job_slots=dst.vacant;
     for(int pass=0;pass<3&&remaining>0;++pass)for(std::size_t j=0;j<src.pop.size()&&remaining>0;++j){
         auto p=src.pop[j];
