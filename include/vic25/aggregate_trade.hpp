@@ -91,8 +91,15 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
     auto& a=n.states[0];auto& z=n.states[1];
     auto& route=n.inland;auto& sea=n.sea;
     route.wanted=route.used=sea.wanted=sea.used=0;
-    route.capacity=route.cut?0:100*std::min(a.roads,z.roads)+
+    const Q base_capacity=route.cut?0:100*std::min(a.roads,z.roads)+
         (a.rail+z.rail)*260+20*(a.roads+z.roads);
+    // Match actual domestic route throughput to the same active rural
+    // interest-group modifier used by the detailed transport path.
+    // A cut route has zero base and remains cut; no capacity is invented.
+    const auto rate=std::clamp<Q>(1'000'000+law.inland_infrastructure_ppm,0,2'000'000);
+    route.capacity=phaseb::add_checked(
+        phaseb::mul_checked(base_capacity/1'000'000,rate),
+        phaseb::mul_checked(base_capacity%1'000'000,rate)/1'000'000);
     sea.capacity=sea.cut||law.closed||law.partner_trade_closed||law.blockade?0:std::min({z.ships*180,z.ports*210,n.jobs(b,1,trade)*26});
     n.blockaded=sea.cut||law.blockade;
     n.transport_income=0;

@@ -47,6 +47,17 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     const auto level=c.country_wage_tax_level("A").value_or(phasec::WageTaxLevel::medium);
     aggregate::Rules rules;
     rules.wage_tax=c.income_tax_ppm("A");
+    rules.tax_collection_ppm=c.p2_tax_collection_ppm("A");
+    const auto wage_sector=[&](const char* key){
+        return phaseb::add_checked(c.p2_modifier_ppm("A",key),
+                                   c.p3_trait_modifier_ppm("A",key));
+    };
+    const auto manufacturing_tax=wage_sector("building_group_bg_manufacturing_tax_mult");
+    for(int i=aggregate::mill;i<=aggregate::bakery;++i)
+        rules.wage_tax_sector_ppm[i]=manufacturing_tax;
+    rules.wage_tax_sector_ppm[aggregate::farm]=wage_sector("building_group_bg_agriculture_tax_mult");
+    rules.wage_tax_sector_ppm[aggregate::ranch]=wage_sector("building_group_bg_ranching_tax_mult");
+    rules.wage_tax_sector_ppm[aggregate::plantation]=wage_sector("building_group_bg_plantations_tax_mult");
     rules.dividend_tax=phasec::canonical_dividend_tax_ppm(taxation,level);
     rules.goods_tax=phasec::canonical_consumption_tax_ppm(taxation,level);
     for(const auto& [key,item]:c.p1_consumption_tax_choices("A"))if(item.active)
@@ -67,9 +78,21 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     rules.private_share=aggregate::policy::private_allocation(system);
     // Match the explicit paid recipe classifications. These laws alter
     // actual yield, not the input basket or the number of paid workers.
-    rules.agricultural_yield_ppm[aggregate::farm]=c.p2_agricultural_throughput_ppm("A","building_group_bg_agriculture_throughput_add");
-    rules.agricultural_yield_ppm[aggregate::plantation]=c.p2_agricultural_throughput_ppm("A","building_group_bg_plantations_throughput_add");
-    rules.agricultural_yield_ppm[aggregate::ranch]=c.p2_agricultural_throughput_ppm("A","building_group_bg_ranching_throughput_add");
+    for(const auto& [site,key]:std::array{
+            std::pair{aggregate::farm,"building_group_bg_agriculture_throughput_add"},
+            std::pair{aggregate::plantation,"building_group_bg_plantations_throughput_add"},
+            std::pair{aggregate::ranch,"building_group_bg_ranching_throughput_add"}})
+        rules.agricultural_yield_ppm[site]=phaseb::add_checked(
+            c.p2_agricultural_throughput_ppm("A",key),
+            c.p3_trait_modifier_ppm("A",key));
+    // Only actual manufacturing recipe slots use the trade-union yield
+    // rate. Power, extraction, construction and services are excluded.
+    const auto manufacturing=c.p3_trait_modifier_ppm("A",
+        "building_group_bg_manufacturing_throughput_add");
+    for(int site=aggregate::mill;site<aggregate::construction;++site)
+        if(aggregate::factory(site))
+            rules.agricultural_yield_ppm[site]=phaseb::add_checked(
+                rules.agricultural_yield_ppm[site],manufacturing);
     // Phase D explicitly aliases mining to extraction. Both iron mines
     // and oil rigs carry the mining group in the building catalogue;
     // logging and fishing are separate. Reuse the paid-yield convention
@@ -82,13 +105,16 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
         rules.agricultural_yield_ppm[aggregate::well]=extraction;
     }
     rules.welfare=welfare=="old_age_pension"?1:welfare=="poor_laws"?2:welfare=="wage_subsidies"?3:0;
-    // The aggregate campaign owns demography; detailed autonomous
-    // demography is disabled here. Reuse its scoped canonical base-law
-    // birth modifier, without changing the participation or trait rules.
-    if(population_only)if(const auto rights=c.p2_selected_law("A","rights_of_women"))
-        rules.statutory_birth_rate_ppm=static_cast<aggregate::Q>(std::llround(
-            phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*rights),
-                                           "state_birth_rate_mult")*1'000'000.0));
+    // The aggregate campaign is the sole demographic authority here.
+    // Combine the canonical active law and actual domestic IG effect once.
+    if(population_only){
+        if(const auto rights=c.p2_selected_law("A","rights_of_women"))
+            rules.birth_rate_modifier_ppm=static_cast<aggregate::Q>(std::llround(
+                phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*rights),
+                                               "state_birth_rate_mult")*1'000'000.0));
+        rules.birth_rate_modifier_ppm=phaseb::add_checked(
+            rules.birth_rate_modifier_ppm,c.p3_trait_modifier_ppm("A","state_birth_rate_mult"));
+    }
     // Retain this campaign's existing 39% no-rights workforce baseline
     // and its default without an enacted law. The sourced direct effect
     // is additive on the working-adult ratio, not an ordinal law ranking.
@@ -114,6 +140,13 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     }
     if(children=="child_labor_allowed")rules.participation+=2;
     if(children=="compulsory_primary_school")rules.participation-=2;
+    // The aggregate month-end owns workforce participation. Apply actual
+    // domestic organized labor's additive ratio once to the same target
+    // as active labor laws; the detailed hiring path remains separate.
+    if(population_only)
+        rules.participation=std::clamp<aggregate::Q>(
+            rules.participation+c.p3_trait_modifier_ppm(
+                "A","state_working_adult_ratio_add")/10'000,0,100);
     rules.faith=law("church_and_state")=="state_atheism"?"atheist":"local";
     rules.anchors=c.resident_anchors();
     if(population_only)
@@ -140,20 +173,85 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     const auto admin=c.p1_bureaucracy("A");
     rules.waste=admin.tax_waste_ppm;
     rules.construction_bonus=admin.construction_bonus_ppm;
+    rules.sovereign_interest_relative_ppm=c.p3_trait_modifier_ppm(
+        "A","country_loan_interest_rate_mult");
+    const auto [sovereign_points,sovereign_relative]=c.p2_sovereign_amendment_rates();
+    if(const auto it=sovereign_points.find("A");it!=sovereign_points.end())
+        rules.sovereign_interest_flat_ppm=it->second;
+    if(const auto it=sovereign_relative.find("A");it!=sovereign_relative.end())
+        rules.sovereign_interest_relative_ppm=phaseb::add_checked(
+            rules.sovereign_interest_relative_ppm,it->second);
+    // The selected national base law qualifies for new sovereign coupons,
+    // not the general private/market rate or outstanding fixed coupons.
+    if(law("economic_system")=="laissez_faire")
+        rules.sovereign_interest_relative_ppm=phaseb::add_checked(
+            rules.sovereign_interest_relative_ppm,static_cast<aggregate::Q>(std::llround(
+                phasec::p2_catalog_raw_modifier("law_laissez_faire",
+                    "country_loan_interest_rate_mult")*1'000'000.0)));
+
+    if(c.is_sovereign_region(aggregate::regions[0],"A")&&
+       c.is_sovereign_region(aggregate::regions[1],"A"))
+        rules.inland_infrastructure_ppm=c.p3_trait_modifier_ppm(
+            "A","state_infrastructure_mult");
+
     rules.office_bonus=c.finance_office_bonus_ppm("A");
     rules.mechanized=knowledge.level("A","mechanization")==phased::KnowledgeLevel::usable;
     rules.discovery=knowledge.level("A","surveying")==phased::KnowledgeLevel::usable;
     using K=phasec::P1InstitutionKind;
     for(int k=0;k<2;++k){
         const auto region=aggregate::regions[k];
+        if(c.is_sovereign_region(region,"A"))
+            rules.regional_construction_ppm[k]=phaseb::add_checked(
+                c.p1_local_decree_ppm("A",region,"state_construction_mult"),
+                c.p3_trait_modifier_ppm("A","state_construction_mult"));
         rules.subsistence_output_ppm[k]=colonial_subsistence_output_ppm(c,region);
         for(int i=0;i<aggregate::construction;++i)
             rules.colonial_recipe_yield_ppm[k][i]=colonial_recipe_throughput_ppm(c,region,i);
         rules.education[k]=c.regional_effect_ppm("A",K::education,"state_education_access_add",region);
+        rules.wealth_school_access_ppm[k]=c.regional_effect_ppm("A",K::education,
+            "state_education_access_wealth_add",region);
         rules.health[k]=c.regional_effect_ppm("A",K::healthcare,"state_mortality_mult",region);
+        rules.wealth_health_mortality_ppm[k]=c.regional_effect_ppm("A",K::healthcare,
+            "state_mortality_wealth_mult",region);
         rules.welfare_effect[k]=c.regional_effect_ppm("A",K::welfare,"state_welfare_payments_add",region);
         if(population_only){
             rules.migration_pull_ppm[k]=colonial_migration_pull_ppm(c,region);
+            // Actual domestic IG attraction is a receiving-state rate, not
+            // an extra entitlement to bypass vacancy, capacity or legal caps.
+            if(c.is_sovereign_region(region,"A"))
+                rules.migration_pull_ppm[k]=phaseb::add_checked(
+                    rules.migration_pull_ppm[k],
+                    c.p3_trait_modifier_ppm("A","state_migration_pull_mult"));
+            // Terakoya is a flat education access modifier, not an institutional
+            // service multiplier. Apply it only under the active law in an
+            // actual sovereign receiving region; do not scale it by school slots.
+            if(law("education_system")=="terakoya"&&c.is_sovereign_region(region,"A"))
+                rules.direct_school_access_ppm[k]=static_cast<aggregate::Q>(std::llround(
+                    phasec::p2_catalog_raw_modifier("law_terakoya","state_education_access_add")*1'000'000.0));
+            // Actual domestic IG schooling effects are flat like the
+            // detailed demographic path, not institutional reach. A negative
+            // rate reduces new access only; it never removes earned literacy.
+            if(c.is_sovereign_region(region,"A"))
+                rules.direct_school_access_ppm[k]=phaseb::add_checked(
+                    rules.direct_school_access_ppm[k],
+                    c.p3_trait_modifier_ppm("A","state_education_access_add"));
+            // The detailed demographic engine also adds the flat peasant-specific
+            // national laws to the same jurisdiction's schooling rate. Reuse
+            // those canonical rows in the aggregate's existing peasant cells.
+            if(rules.school_open&&c.is_sovereign_region(region,"A")){
+                // Active regional social-mobility decrees are direct education
+                // access effects, not institution reach or national modifiers.
+                rules.direct_school_access_ppm[k]=phaseb::add_checked(
+                    rules.direct_school_access_ppm[k],
+                    c.p1_local_decree_ppm("A",region,"state_education_access_add"));
+                auto access=rules.direct_school_access_ppm[k];
+                for(const auto* domain:{"education_system","economic_system"})
+                    if(const auto choice=c.p2_selected_law("A",domain))
+                        access=phaseb::add_checked(access,static_cast<aggregate::Q>(std::llround(
+                            phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*choice),
+                                "state_peasants_education_access_add")*1'000'000.0)));
+                rules.peasant_school_access_ppm[k]=access;
+            }
             rules.assimilation[k]=c.regional_effect_ppm("A",K::education,"state_assimilation_mult",region);
             rules.conversion[k]=c.regional_effect_ppm("A",K::education,"state_conversion_mult",region);
             for(const auto& p:n.states[k].pop)if(p.id&&p.site<=aggregate::seekers){

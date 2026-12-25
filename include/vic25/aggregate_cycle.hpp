@@ -419,8 +419,26 @@ inline void labor(Nation& n,phaseb::World& b,int k,const Rules& law) {
 inline Q collect(Q income,Q ppm,Q collection){
     return pct(phaseb::mul_checked(income,ppm)/1'000'000,collection);
 }
+// The stored collection percentage is the previous physical office
+// effectiveness; enactments affect what is actually collected today.
+// Preserve fractional percentage points until the currency is settled.
+inline Q effective_tax_collection_ppm(Q collection,const Rules& law){
+    const auto factor=std::clamp<Q>(1'000'000+law.tax_collection_ppm,0,2'000'000);
+    return std::clamp<Q>(phaseb::mul_checked(collection*10'000,factor)/1'000'000,0,1'000'000);
+}
+inline Q collected_amount(Q amount,Q collection,const Rules& law){
+    return phaseb::mul_checked(amount,effective_tax_collection_ppm(collection,law))/1'000'000;
+}
+inline Q collect(Q income,Q ppm,Q collection,const Rules& law){
+    return collected_amount(phaseb::mul_checked(income,ppm)/1'000'000,collection,law);
+}
+inline Q sector_wage_tax(const Rules& law,int i) {
+    if(i<0||i>=subsistence)return law.wage_tax;
+    const auto factor=std::clamp<Q>(1'000'000+law.wage_tax_sector_ppm[i],0,2'000'000);
+    return std::min<Q>(1'000'000,phaseb::mul_checked(law.wage_tax,factor)/1'000'000);
+}
 inline void wages(Region& r,const phaseb::World& b,int i,Q pay,const Rules& law,Fiscal& out){
-    const Q tax=collect(pay,law.wage_tax,r.collection);
+    const Q tax=collect(pay,sector_wage_tax(law,i),r.collection,law);
     out.wages_tax+=tax;
     distribute(r,i,pay-tax,[&](auto& p){return b.employed(p.id)*p.pay;},
         [](auto& p,Q amount){p.income+=amount;p.cash+=amount;});
@@ -444,7 +462,23 @@ inline void finance(Nation& n,Q& treasury,const Rules& rule,Q anticipated) {
             std::max<Q>(0,n.limit/3-n.external)});
         const Q amount=domestic+outside;
         borrowed=amount;
-        new_interest_weight=domestic*n.rate+outside*(n.rate+200);
+        // The active country's treasury-bond trait affects only the
+        // newly contracted sovereign coupons. Existing blended coupons
+        // retain their opening lender terms and private/market rates.
+        const auto factor=std::clamp<Q>(
+            1'000'000+rule.sovereign_interest_relative_ppm,0,2'000'000);
+        const auto new_coupon=[&](Q base){
+            // Coupon is stored in basis points; statutory points are ppm
+            // of annual principal. Keep precision until both effects apply.
+            const auto adjusted_base=std::max<Q>(0,phaseb::add_checked(
+                phaseb::mul_checked(base,100),rule.sovereign_interest_flat_ppm));
+            return phaseb::add_checked(
+                phaseb::mul_checked(adjusted_base/1'000'000,factor),
+                phaseb::mul_checked(adjusted_base%1'000'000,factor)/1'000'000)/100;
+        };
+        new_interest_weight=phaseb::add_checked(
+            phaseb::mul_checked(domestic,new_coupon(n.rate)),
+            phaseb::mul_checked(outside,new_coupon(n.rate+200)));
         n.liquidity-=domestic;n.foreign-=outside;
         n.domestic+=domestic;n.external+=outside;n.flow.raised=amount;treasury+=amount;
     }
@@ -583,7 +617,7 @@ inline Q anticipated_welfare(const Nation& n,const phaseb::World& b,int k,const 
     std::array<Q,subsistence> gross{},net{},cumulative{},distributed{};
     for(const auto& p:r.pop)if(p.id&&p.site<subsistence)
         gross[p.site]+=b.employed(p.id)*p.pay;
-    for(int i=0;i<subsistence;++i)net[i]=gross[i]-collect(gross[i],law.wage_tax,r.collection);
+    for(int i=0;i<subsistence;++i)net[i]=gross[i]-collect(gross[i],sector_wage_tax(law,i),r.collection,law);
     Q cap=r.relief,claim=0;
     for(const auto& p:r.pop)if(p.id&&p.site<=subsistence){
         const Q employed=b.employed(p.id),covered=std::min(cap,employed);
@@ -760,7 +794,7 @@ inline Q preferred_units(Q units,const Quote& a,const Quote& b){
 // Preserve seller quotes; actual consumption tax rounding is done on the
 // delivered basket, not by this substitution weight.
 inline Q household_price_weight(const Region& r,const Rules& law,Good good){
-    const Q tax=law.taxable[good]?phaseb::mul_checked(law.goods_tax,r.collection)/100:0;
+    const Q tax=law.taxable[good]?phaseb::mul_checked(law.goods_tax,effective_tax_collection_ppm(r.collection,law))/1'000'000:0;
     return phaseb::mul_checked(r.market[good].price,1'000'000+tax);
 }
 inline void support_dependents(Region& r,const phaseb::World& b,Book& book,Q population){
@@ -792,11 +826,11 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         auto& p=r.pop[j];if(!p.id)continue;
         const int i=p.site;auto& needs=book.needs[j];
         const auto count=b.slice(p.id).count;
-        const auto poll=law.capitation&&i!=dependents?std::min(p.cash,pct(count*law.capitation/1000,r.collection)):0;
+        const auto poll=law.capitation&&i!=dependents?std::min(p.cash,collected_amount(count*law.capitation/1000,r.collection,law)):0;
         p.cash-=poll;n.flow.poll+=poll;
         book.paid_direct_tax[j]=poll;
         if(law.land_tax&&(i<=plantation||i==subsistence)){
-            const auto land=std::min(p.cash,pct(count*law.land_tax/1000,r.collection));
+            const auto land=std::min(p.cash,collected_amount(count*law.land_tax/1000,r.collection,law));
             p.cash-=land;n.flow.land+=land;
             book.paid_direct_tax[j]+=land;
         }
@@ -837,7 +871,7 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
         const auto taxed_cost=[&](const Basket& items){
             Q taxable=0;
             for(int g=0;g<goods;++g)if(law.taxable[g])taxable+=items[g]*r.market[g].price;
-            return cost(r,items)+collect(taxable,law.goods_tax,r.collection);
+            return cost(r,items)+collect(taxable,law.goods_tax,r.collection,law);
         };
         book.next_cost[j]=taxed_cost(basket(p.standard+1,preview));
         p.needs=taxed_cost(needs);
@@ -976,13 +1010,20 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
         const auto filled_pct=recipe_quantity_at_base?ratio(material_units_at_base,recipe_quantity_at_base):Q{};
         const Q work=pct(book.builders*per_crew,filled_pct)*
             (1'000'000+law.construction_bonus)/1'000'000;
-        n.capacity+=work;
+        // Combine the national IG trait and local decree on already
+        // funded, physically settled work after administration. The
+        // modifier does not change delivered material or escrow.
+        const auto regional_rate=std::clamp<Q>(
+            1'000'000+law.regional_construction_ppm[k],0,2'000'000);
+        n.capacity+=phaseb::add_checked(
+            phaseb::mul_checked(work/1'000'000,regional_rate),
+            phaseb::mul_checked(work%1'000'000,regional_rate)/1'000'000);
         // Credit the two queues once, after every state's material fills.
     }
     for(std::size_t i=0;i<r.pop.size();++i) {
         auto& p=r.pop[i];if(!p.id)continue;Q taxable=0;
         const auto goods_paid=allocation.delivered(r,book.needs[i],taxable,&law,&today.consumption);
-        const auto tax=collect(taxable,law.goods_tax,r.collection);
+        const auto tax=collect(taxable,law.goods_tax,r.collection,law);
         // Both daily need cost and expenditure are household gross values.
         // Seller receipts and real consumption remain independent of the tax.
         p.spent=phaseb::add_checked(goods_paid,tax);
@@ -1100,7 +1141,7 @@ inline void companies_close(Nation& n,phaseb::World& b,const Rules& law,Q& treas
             auto& r=n.states[k];
             const auto distribute=[&](int group,Q total) {
                 const auto amount=total*(k+1)/2-total*k/2;
-                const auto tax=collect(amount,law.dividend_tax,r.collection);
+                const auto tax=collect(amount,law.dividend_tax,r.collection,law);
                 income(r,b,group,amount-tax);out.dividend_tax+=tax;
             };
             distribute(i==estates?farm:mill,workers);
@@ -1215,10 +1256,14 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
             const auto count=b.slice(p.id).count;
             const auto d=identity(b,p.id);
             const Q birth_rate=phaseb::mul_checked(policy::births(p.standard),
-                std::clamp<Q>(1'000'000+law.statutory_birth_rate_ppm,0,2'000'000))/1'000'000;
+                std::clamp<Q>(1'000'000+law.birth_rate_modifier_ppm,0,2'000'000))/1'000'000;
             p.birth_credit+=count*birth_rate;
             births[d]+=p.birth_credit/1'000'000;p.birth_credit%=1'000'000;
-            Q mortality_factor=law.health[k]+law.flat_national_mortality_ppm;
+            const auto wealth_rate=law.wealth_health_mortality_ppm[k];
+            const auto wealth_mortality=wealth_rate<0?
+                -phaseb::mul_checked(-wealth_rate,p.standard):phaseb::mul_checked(wealth_rate,p.standard);
+            Q mortality_factor=phaseb::add_checked(law.health[k]+law.flat_national_mortality_ppm,
+                wealth_mortality);
             const auto& profession=b.economic(b.slice(p.id).key.economic).profession;
             if(const auto effect=law.child_labor_mortality_ppm.find(profession);
                effect!=law.child_labor_mortality_ppm.end())mortality_factor+=effect->second;
@@ -1232,8 +1277,16 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
                 if(count==lost){estates_cash+=p.cash;p={};continue;}
             }
             auto ed=qualifications(b,p.id);
-            if(p.site==dependents&&r.education){
-                p.education_credit+=std::max<Q>(0,law.education[k]);
+            if((p.site==dependents&&(r.education||law.direct_school_access_ppm[k]))||
+               (profession=="peasant"&&law.peasant_school_access_ppm[k]>0)){
+                // Existing dependent service reach remains unchanged. The
+                // flat legal pathway also reaches real peasant professions.
+                const Q access=p.site==dependents?
+                    (r.education?phaseb::add_checked(law.education[k],
+                        phaseb::mul_checked(law.wealth_school_access_ppm[k],p.standard)):0)+
+                        law.direct_school_access_ppm[k]:
+                    law.peasant_school_access_ppm[k];
+                p.education_credit+=std::max<Q>(0,access);
                 if(p.education_credit>=1'000'000){
                     ed.literacy=static_cast<std::uint8_t>(std::min<Q>(100,ed.literacy+p.education_credit/1'000'000));
                     p.education_credit%=1'000'000;

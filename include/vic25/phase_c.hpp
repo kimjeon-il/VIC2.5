@@ -1814,6 +1814,10 @@ public:
             p2_catalog_raw_modifier(amendment_id,"state_mortality_mult")*1'000'000.0));
         return flat;
     }
+    [[nodiscard]] std::int64_t p2_tax_collection_ppm(const std::string& country)const {
+        return p2_active_national_enactment_points(country,
+            "amendment_short_term_tax_cuts","state_tax_collection_mult");
+    }
     [[nodiscard]] std::int64_t p2_art_academy_throughput_ppm(
             const std::string& country)const {
         return p2_active_national_enactment_points(country,
@@ -3962,17 +3966,11 @@ public:
         paid_staff_this_month_[payer]=phaseb::add_checked(paid_staff_this_month_[payer],gross);
         events_.push_back("wages");
     }
-    // Interest is a claim, never a new cash deposit or trade-credit draw.
-    // It accrues on real outstanding loan PRINCIPAL at ACT/365 (including
-    // leap-year days); integer fractional micro-units are carried per debtor.
-    void phase_time_accrue_and_settle_interest() {
-        require_stage({8});
-        if(bank_interest_annual_ppm_<=0)return;
-        constexpr Money denominator=365'000'000;
-        // The Petite Bourgeoisie interest trait (and real country law
-        // modifiers) changes only the interest due on an existing country's
-        // actual financial loan. No rate is assumed for a private company
-        // without explicit country/jurisdiction evidence.
+    // Common qualification of active national sovereign-interest amendments.
+    // Both bank interest accrual and new fixed-coupon issuance use these
+    // canonical effects; private borrowing and local ordinances do not.
+    [[nodiscard]] std::pair<std::map<std::string,Money>,std::map<std::string,Money>>
+    p2_sovereign_amendment_rates()const {
         std::map<std::string,Money> sovereign_flat_points,sovereign_relative;
         constexpr auto relative_key="country_loan_interest_rate_mult";
         for(const auto& amendment_id:p2_active_amendments_) {
@@ -4003,6 +4001,21 @@ public:
                     std::llround(relative*1'000'000.0)));
             }
         }
+        return {std::move(sovereign_flat_points),std::move(sovereign_relative)};
+    }
+    // Interest is a claim, never a new cash deposit or trade-credit draw.
+    // It accrues on real outstanding loan PRINCIPAL at ACT/365 (including
+    // leap-year days); integer fractional micro-units are carried per debtor.
+    void phase_time_accrue_and_settle_interest() {
+        require_stage({8});
+        if(bank_interest_annual_ppm_<=0)return;
+        constexpr Money denominator=365'000'000;
+        // The Petite Bourgeoisie interest trait (and real country law
+        // modifiers) changes only the interest due on an existing country's
+        // actual financial loan. No rate is assumed for a private company
+        // without explicit country/jurisdiction evidence.
+        const auto [sovereign_flat_points,sovereign_relative]=p2_sovereign_amendment_rates();
+        constexpr auto relative_key="country_loan_interest_rate_mult";
         std::map<std::string,Money> sovereign_rates;
         if(!p3_groups_.empty()||!p2_active_base_.empty())
             for(const auto& [country,gov]:governments_) {

@@ -2356,6 +2356,71 @@ static void check_aggregate_statutory_workforce_ratio(){
   check(!failures,"active canonical workforce ratio left incorrect targets or reversed worker participation");
 }
 
+static void check_aggregate_trade_union_workforce_ratio(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;opening.disconnected=true;
+    auto seed=ag::start(opening);auto engine=seed.engine();
+    auto& c0=engine.seed_geography().seed_core().seed_core();
+    c0.seed_interest_group("AUDIT-UNIONS");
+    c0.p3_seed_group({"A","AUDIT-UNIONS","","economic_system","law_interventionism",
+                     phasec::P3GroupType::trade_unions});
+    c0.p3_set_ideologies("A","AUDIT-UNIONS",{"patriotic"});
+    auto base=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+    while(base.date().day<daily::days_in_month(base.date().year,base.date().month)-1)
+        base.advance_day();
+    const auto& c0b=base.engine().base().core().core();
+    auto common=*c0b.national_economy();auto people=c0b.people();ag::Rules neutral;
+    for(int k=0;k<2;++k){
+        auto& r=common.states[k];
+        auto gap=ag::pct(common.population(people,k),47)-
+            workforce_ratio_fixture_count(common,people,k);
+        for(std::size_t j=0;gap&&j<r.pop.size();++j){
+            const auto p=r.pop[j];
+            if(!p.id||p.site!=(gap>0?ag::dependents:ag::seekers))continue;
+            const auto n=std::min(std::abs(gap),people.slice(p.id).count);
+            if(!n)continue;
+            ag::relocate(common,people,neutral,k,j,k,gap>0?ag::seekers:ag::dependents,
+                         0,n,ag::identity(people,p.id));
+            gap+=gap>0?-n:n;
+        }
+        check(!gap,"trade-union workforce fixture cannot establish common 47% ratio");
+    }
+    check(common.inland.cut,"fixture must isolate the workforce changes from migration");
+    for(bool member:{false,true}){
+        auto w=base;phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&ag::factory(p.site))
+                    c.join_interest_group(p.id,"AUDIT-UNIONS",c.people().slice(p.id).count);
+        });
+        w.advance_day(plan);phasegh::World::Plan close;
+        close[10].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto view=c.p3_group_view("A","AUDIT-UNIONS");
+            const auto rate=c.p3_trait_modifier_ppm("A","state_working_adult_ratio_add");
+            check(rate==(member?50000:0)&&((view.members>0)==member)&&view.approval>=75,
+                  "fixture lacks actual active or inactive solidarity trait");
+            check(!c.p2_selected_law("A","rights_of_women"),"fixture has an unintended law");
+            auto rules=phasegh::domestic_rules(c,*c.national_economy(),st.phase_d().state(),true);
+            auto n=common;auto b=people;
+            const auto money=n.money(),pop=b.population(),birth=n.births,death=n.deaths;
+            std::array<ag::Q,2> before{};
+            for(int k=0;k<2;++k)before[k]=workforce_ratio_fixture_count(n,b,k);
+            ag::population_close(n,b,rules);
+            check(rules.participation==45+rate/10000,"solidarity did not change the actual workforce goal");
+            for(int k=0;k<2;++k){
+                const auto delta=workforce_ratio_fixture_count(n,b,k)-before[k];
+                check(member?delta>0:delta<0,"solidarity did not change actual resident workforce");
+                std::cerr<<"union workforce member "<<member<<" region "<<k<<" target "<<rules.participation
+                         <<" delta "<<delta<<" money "<<n.money()-money<<"\n";
+            }
+            check(n.money()==money&&b.population()==pop+(n.births-birth)-(n.deaths-death)&&
+                  n.migrated==common.migrated,"solidarity changed cash or population conservation");
+        });
+        w.advance_day(close);
+    }
+}
+
 static void check_aggregate_colonial_migration_pull(){
 namespace ag=vic25::aggregate;
 struct Case {
@@ -2518,7 +2583,1302 @@ struct Case {
     check(!failures,"active scoped colonial migration pull ignored by aggregate migration");
 }
 
+static void check_aggregate_terakoya_direct_school(){
+    namespace ag=vic25::aggregate;
+    auto seed=ag::start();
+    auto engine=seed.engine();
+    auto& d=engine.seed_geography().seed_core();
+    d.seed_technology({"academia",{},false});
+    d.seed_knowledge("A","academia",phased::KnowledgeLevel::usable);
+    auto base=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+    const auto money=base.engine().base().core().core().cash("A")+
+                     base.engine().base().core().core().cash("SECTOR");
+    for(const std::string choice:{"public_schools","private_schools","terakoya","no_schools"}){
+        auto w=base;
+        if(choice=="terakoya"){
+            promulgate_service_law(w,"education_system","private_schools");
+            w.advance_day();
+        }
+        if(choice!="public_schools"){
+            promulgate_service_law(w,"education_system",choice);
+            w.advance_day();
+        }
+        while(w.date().day<daily::days_in_month(w.date().year,w.date().month))
+            w.advance_day();
+        std::array<ag::Q,2> expected{};
+        phasegh::World::Plan plan;
+        plan[10].push_back([&](phasegh::Stage& stage){
+            const auto& c=stage.phase_c();
+            const auto& n=*c.national_economy();
+            const auto rules=phasegh::domestic_rules(c,n,stage.phase_d().state(),true);
+            check(c.p2_selected_law("A","education_system")==choice,
+                  "direct school fixture lacks enacted legal scope");
+            const ag::Q direct=choice=="terakoya"?250000:0;
+            for(int k=0;k<2;++k){
+                check((choice=="no_schools")==(n.states[k].education==0),
+                      "direct school fixture must use actual paid education");
+                for(const auto& p:n.states[k].pop)if(p.id&&p.site==ag::dependents)
+                    expected[k]+=p.education_credit+direct+
+                        (n.states[k].education?rules.education[k]+c.regional_effect_ppm("A",phasec::P1InstitutionKind::education,"state_education_access_wealth_add",ag::regions[k])*p.standard:0);
+            }
+        });
+        w.advance_day(plan);
+        const auto& c=w.engine().base().core().core();
+        const auto& n=*c.national_economy();
+        for(int k=0;k<2;++k){
+            ag::Q actual=0;int count=0;
+            for(const auto& p:n.states[k].pop)if(p.id&&p.site==ag::dependents){
+                actual+=p.education_credit;++count;
+            }
+            check(count>0&&actual==expected[k],
+                  "direct school law lost actual dependent education credit");
+        }
+        check(c.cash("A")+c.cash("SECTOR")==money&&
+              c.people().population()==n.population_at_start+n.births-n.deaths,
+              "direct school law changed unrelated money or population");
+    }
+}
+
+static void check_aggregate_terakoya_direct_research(){
+    namespace ag=vic25::aggregate;
+    auto seed=ag::start();
+    auto engine=seed.engine();
+    auto& d=engine.seed_geography().seed_core();
+    for(const auto* tech:{"academia","romanticism"}){
+        d.seed_technology({tech,{},false});
+        d.seed_knowledge("A",tech,phased::KnowledgeLevel::usable);
+    }
+    auto base=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+    for(int mode:{0,1,2,3}){
+        const bool terakoya=mode&1,industry=mode&2;
+        auto world=base;
+        promulgate_service_law(world,"education_system","private_schools");
+        world.advance_day();
+        if(terakoya){
+            promulgate_service_law(world,"education_system","terakoya");
+            world.advance_day();
+        }
+        if(industry){
+            promulgate_service_law(world,"economic_system","industry_banned");
+            world.advance_day();
+        }
+        const auto& opening=world.engine().base().core().core();
+        const auto money=opening.cash("A")+opening.cash("SECTOR");
+        int completed=0;
+        bool waited=false;
+        for(int day=0;day<240&&completed<4;++day){
+            ag::Q study=-1,evidence=-1;
+            phasegh::World::Plan plan;
+            plan[9].push_back([&](phasegh::Stage& stage){
+                const auto& c=stage.phase_c();
+                const auto& n=*c.national_economy();
+                check(c.p2_selected_law("A","education_system")==std::string(terakoya?"terakoya":"private_schools")&&
+                      c.p2_selected_law("A","economic_system")==std::string(industry?"industry_banned":"interventionism"),
+                      "wrong active laws in direct research fixture");
+                study=n.study;evidence=n.innovation;
+            });
+            world.advance_day(plan);
+            const auto& c=world.engine().base().core().core();
+            const auto& n=*c.national_economy();
+            const ag::Q required=study==3&&industry?(terakoya?2154:1867):(terakoya?1556:1400);
+            if(n.study>study){
+                ++completed;
+                check(n.study==study+1&&evidence>=required&&evidence-n.innovation==required,
+                      "direct education-law research speed not applied to actual study evidence");
+            }else{
+                check(n.innovation==evidence,"unfinished public study lost evidence");
+                if(terakoya&&evidence>=1400&&evidence<required)waited=true;
+            }
+            check(c.cash("A")+c.cash("SECTOR")==money,
+                  "research law changed unrelated cash");
+        }
+        check(completed==4&&(!terakoya||waited),
+              "research law did not reach and delay applicable actual study");
+    }
+}
+
+static void check_aggregate_peasant_education(){
+    namespace ag=vic25::aggregate;
+    auto seed=ag::start();
+    auto engine=seed.engine();
+    auto& d=engine.seed_geography().seed_core();
+    for(const auto* tech:{"academia","romanticism"}){
+        d.seed_technology({tech,{},false});
+        d.seed_knowledge("A",tech,phased::KnowledgeLevel::usable);
+    }
+    auto base=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+    for(int mode:{0,1,2,3,4}){
+        const bool active=mode==1||mode==3, industry=mode>=2;
+        const bool no_school=mode==4;
+        const ag::Q expected=active?(industry?350000:450000):0;
+        auto w=base;
+        if(active){
+            promulgate_service_law(w,"education_system","private_schools");
+            w.advance_day();
+            promulgate_service_law(w,"education_system","terakoya");
+            w.advance_day();
+        }
+        if(no_school){promulgate_service_law(w,"education_system","no_schools");w.advance_day();}
+        if(industry){promulgate_service_law(w,"economic_system","industry_banned");w.advance_day();}
+        const auto initial_money=w.engine().base().core().core().cash("A")+w.engine().base().core().core().cash("SECTOR");
+        while(w.date().day<daily::days_in_month(w.date().year,w.date().month))w.advance_day();
+        ag::Q before=0; int count=0;
+        phasegh::World::Plan plan;
+        plan[10].push_back([&](phasegh::Stage& stage){
+            const auto& c=stage.phase_c();const auto& n=*c.national_economy();
+            check(c.p2_selected_law("A","education_system")==std::string(active?"terakoya":no_school?"no_schools":"public_schools")&&c.p2_selected_law("A","economic_system")==std::string(industry?"industry_banned":"interventionism"),"fixture lacks actual law");
+            for(int k=0;k<2;++k)for(const auto& p:n.states[k].pop)
+                if(p.id&&c.people().economic(c.people().slice(p.id).key.economic).profession=="peasant"){
+                    before+=p.education_credit;++count;
+                }
+        });
+        w.advance_day(plan);
+        const auto& c=w.engine().base().core().core();const auto& n=*c.national_economy();
+        ag::Q after=0; int end_count=0;
+        for(int k=0;k<2;++k)for(const auto& p:n.states[k].pop)
+            if(p.id&&c.people().economic(c.people().slice(p.id).key.economic).profession=="peasant"){
+                after+=p.education_credit;++end_count;
+            }
+        std::cerr<<"peasant actual law "<<mode<<" cells "<<count<<"/"<<end_count<<" credit "<<before<<" -> "<<after<<" expect "<<before+expected*count<<"\n";
+        check(count>0&&count==end_count,"fixture peasant cohort count changed");
+        check(after==before+expected*count,"enacted Terakoya peasant access omitted from aggregate");
+        check(c.cash("A")+c.cash("SECTOR")==initial_money&&c.people().population()==n.population_at_start+n.births-n.deaths,"peasant school change affected cash or population");
+    }
+}
+
+static void check_aggregate_road_maintenance_paid_construction(){
+    namespace ag=vic25::aggregate;
+    auto w=ag::start();
+    const auto day=w.day_index();phasegh::World::Plan schedule;
+    schedule[9].push_back([day](phasegh::Stage& st){
+        st.phase_c().p1_schedule_mandate({"road-test","A","VALLEY","valley:charter",
+            phasec::P1MandateKind::decree_road_maintenance},"HEAD",day);
+    });
+    w.advance_day(schedule);w.advance_day();
+    for(bool ended:{false,true}){
+        if(ended){
+            const auto d=w.day_index();phasegh::World::Plan end;
+            end[9].push_back([d](phasegh::Stage& st){
+                st.phase_c().p1_schedule_mandate_termination("A","road-test","HEAD",d);
+            });
+            w.advance_day(end);w.advance_day();
+        }
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& st){
+            const auto& c=st.phase_c();const auto& base=*c.national_economy();
+            auto law=phasegh::domestic_rules(c,base,st.phase_d().state(),false);
+            law.mechanized=true;
+            for(int k=0;k<2;++k){
+                const auto ppm=c.p1_local_decree_ppm("A",ag::regions[k],"state_construction_mult");
+                check(ppm==(ended||k?0:100000),"road decree fixture lacks actual scoped authority");
+                for(bool delivered:{false,true}){
+                    auto n=base;auto b=c.people();auto& r=n.states[k];
+                    for(auto& m:r.market)m={};
+                    for(auto& f:r.sites)f.produced=0;
+                    n.capacity=0;n.private_paid=0;n.flow={};n.pool=0;
+                    ag::Book book;
+                    book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
+                    book.builders=32;book.private_budget=1600;
+                    book.works[ag::steel]=10;book.works[ag::tools]=5;
+                    auto& steel=r.market[ag::steel];steel.price=20;steel.buy=10;steel.taken=delivered?10:0;
+                    auto& tools=r.market[ag::tools];tools.price=33;tools.buy=5;tools.taken=delivered?5:0;
+                    ag::Q treasury=0;ag::Observation ob;
+                    ag::settle(n,b,book,k,law,treasury,ob);
+                    const auto expected=(delivered?64:0)*(1000000+law.construction_bonus)/1000000*
+                        (1000000+ppm)/1000000;
+                    check(n.capacity==expected,"active local road decree did not change paid construction work");
+                    check(n.private_paid==(delivered?1325:960)&&
+                          n.private_paid+n.pool==1600&&!n.flow.construction_paid&&!treasury,
+                          "road decree changed material expenditure or escrow");
+                    std::cerr<<"road decree ended "<<ended<<" region "<<k<<" delivered "<<delivered
+                             <<" actual "<<n.capacity<<" expected "<<expected<<" paid "<<n.private_paid<<"\n";
+                }
+            }
+        });w.advance_day(plan);
+    }
+}
+
+static void check_aggregate_sector_payroll_tax(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        std::cerr<<"sector payroll trial begin "<<member<<std::endl;
+        ag::Opening opening;opening.economic_system="extraction_economy";
+        auto seed=ag::start(opening);auto engine=seed.engine();
+        auto& core=engine.seed_geography().seed_core().seed_core();
+        core.seed_interest_group("AUDIT-INDUSTRY");
+        core.p3_seed_group({"A","AUDIT-INDUSTRY","","economic_system",
+            "laissez_faire",phasec::P3GroupType::industrialists});
+        core.p3_set_ideologies("A","AUDIT-INDUSTRY",{"laissez_faire"});
+        core.seed_interest_group("AUDIT-ESTATES");
+        core.p3_seed_group({"A","AUDIT-ESTATES","","land_reform",
+            "serfdom",phasec::P3GroupType::landowners});
+        core.p3_set_ideologies("A","AUDIT-ESTATES",{"patriotic"});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        promulgate_service_law(w,"trade_policy","isolationism");w.advance_day();
+        phasegh::World::Plan join;
+        join[9].push_back([&](phasegh::Stage& stage){
+            auto& c=stage.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id){
+                if(ag::factory(p.site)||p.site==ag::owners)
+                    c.join_interest_group(p.id,"AUDIT-INDUSTRY",c.people().slice(p.id).count);
+                else if(p.site==ag::farm||p.site==ag::ranch||p.site==ag::plantation)
+                    c.join_interest_group(p.id,"AUDIT-ESTATES",c.people().slice(p.id).count);
+            }
+        });w.advance_day(join);
+        phasegh::World::Plan verify;
+        verify[9].push_back([&](phasegh::Stage& stage){
+            const auto& c=stage.phase_c();const auto& base=*c.national_economy();
+            const auto industry=c.p3_trait_modifier_ppm("A","building_group_bg_manufacturing_tax_mult");
+            const auto farm=c.p3_trait_modifier_ppm("A","building_group_bg_agriculture_tax_mult");
+            const auto ranch=c.p3_trait_modifier_ppm("A","building_group_bg_ranching_tax_mult");
+            const auto plantation=c.p3_trait_modifier_ppm("A","building_group_bg_plantations_tax_mult");
+            const auto expected_trait=member?-100000:0;
+            check(industry==expected_trait&&farm==expected_trait&&ranch==expected_trait&&
+                  plantation==expected_trait,"sector payroll tax fixture lacks active trait");
+            const auto law=phasegh::domestic_rules(c,base,stage.phase_d().state(),false);
+            int covered=0,others=0;
+            for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i){
+                auto n=base;auto b=c.people();auto& r=n.states[k];
+                auto& firm=n.firms[r.sites[i].owner];const auto gross=ag::payroll(r,b,i);
+                if(!gross||gross>firm.cash)continue;
+                const bool scoped=ag::factory(i)||i==ag::farm||i==ag::ranch||i==ag::plantation;
+                const auto rate=law.wage_tax*(1000000+(scoped?expected_trait:0))/1000000;
+                const auto expected=ag::collect(gross,rate,r.collection),before=n.money();
+                ag::Fiscal fiscal;
+                firm.cash-=gross;ag::wages(r,b,i,gross,law,fiscal);
+                check(fiscal.wages_tax==expected&&n.money()+fiscal.wages_tax==before,
+                      "sector payroll withholding incorrect or nonconserving");
+                if(scoped)++covered;else ++others;
+                std::cerr<<"sector wages "<<member<<" region "<<k<<" site "<<ag::names[i]
+                         <<" actual "<<fiscal.wages_tax<<" expected "<<expected<<"\n";
+            }
+            check(covered&&others,"sector wage test failed to pay scoped and control workers");
+            // Feed the actual projected farm adjustment into the already
+            // validated covered-worker fixture, and compare paid welfare.
+            std::cerr<<"sector welfare fixture begin "<<member<<" covered "<<covered<<" controls "<<others<<std::endl;
+            society_test::Fixture f;
+            auto& r=f.n.states[0];const auto id=f.seed(0,ag::farm,10,false);
+            std::cerr<<"sector welfare seeded "<<member<<" id "<<id<<std::endl;
+            for(auto& p:r.pop)if(p.id==id)p.pay=20;
+            f.b.hire(id,10,std::string(ag::regions[0])+":"+ag::names[ag::farm],
+                     ag::occupation(ag::farm,0),30*20,{});
+            std::cerr<<"sector welfare hired "<<member<<std::endl;
+            f.law.welfare=3;f.law.wage_tax=200000;r.relief=5;
+            f.law.wage_tax_sector_ppm[ag::farm]=law.wage_tax_sector_ppm[ag::farm];
+            const ag::Q expected_rate=ag::Q{200000}*(1000000+expected_trait)/1000000;
+            const auto net=200-ag::collect(200,expected_rate,r.collection);
+            const auto expected_support=ag::wage_support_claim(10,5,net);
+            const auto forecast=ag::anticipated_welfare(f.n,f.b,0,f.law);
+            std::cerr<<"sector welfare forecast "<<member<<" actual "<<forecast<<" expected "<<expected_support<<" net "<<net<<std::endl;
+            ag::wages(r,f.b,ag::farm,200,f.law,f.n.flow);
+            std::cerr<<"sector welfare wages paid "<<member<<" tax "<<f.n.flow.wages_tax<<std::endl;
+            ag::Q treasury=1000;ag::Book book;
+            ag::services(f.n,f.b,book,0,f.law,treasury);
+            std::cerr<<"sector welfare settled "<<member<<" actual "<<f.n.flow.welfare<<" forecast "<<forecast<<" treasury "<<treasury<<std::endl;
+            check(forecast==expected_support&&f.n.flow.welfare==forecast&&treasury==1000-forecast,
+                  "sector payroll modifier not reflected in actual eligible welfare forecast");
+        });w.advance_day(verify);
+        std::cerr<<"sector payroll trial complete "<<member<<std::endl;
+    }
+}
+
+static void check_aggregate_corporatized_sol_reactions(){
+    namespace ag=vic25::aggregate;
+    for(bool active:{false,true}){
+        auto seed=ag::start();auto engine=seed.engine();
+        auto& d=engine.seed_geography().seed_core();auto& c0=d.seed_core();
+        d.seed_technology({"corporatism",{},false});
+        d.seed_knowledge("A","corporatism",phased::KnowledgeLevel::usable);
+        if(active)c0.p2_seed_base({"A:labour_associations","A","labour_associations",
+            "national","law_corporatized_unions","valley:charter"});
+        auto world=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        int gains=0,losses=0,unchanged=0;
+        for(int day=0;day<90;++day){
+            const auto& opening=world.engine().base().core().core();
+            const auto prior=opening.p3_attitudes();
+            // Compare the same actual population cohort. Recruitment can
+            // merge or split IDs and demographic close is after Stage9.
+            std::map<phaseb::Id,std::pair<ag::Q,int>> before;
+            for(const auto& r:opening.national_economy()->states)for(const auto& p:r.pop)
+                if(p.id)before.emplace(p.id,std::pair{opening.people().slice(p.id).count,p.site});
+            phasegh::World::Plan inspect;
+            inspect[9].push_back([&](phasegh::Stage& stage){
+            const auto& c=stage.phase_c();
+            const auto& n=*c.national_economy();
+            const ag::Q shock=active?4600:4000;
+            check(c.p2_modifier_ppm("A","state_radicals_and_loyalists_from_sol_change_mult")==
+                  (active?150000:0),"actual lawful SoL reaction modifier");
+            for(int k=0;k<2;++k)for(const auto& p:n.states[k].pop){
+                if(!p.id||!prior.contains(p.id)||!c.p3_attitudes().contains(p.id))continue;
+                const auto& old=prior.at(p.id);const auto& now=c.p3_attitudes().at(p.id);
+                const auto count=c.people().slice(p.id).count;
+                if(!before.contains(p.id)||before.at(p.id)!=std::pair{count,p.site})continue;
+                const auto employed=c.people().employed(p.id);
+                const auto& ec=c.people().economic(c.people().slice(p.id).key.economic);
+                const auto unemployment=(ec.labor_class=="employee"||ec.labor_class=="worker")?
+                    c.people().unemployed_in_slice(p.id):0;
+                const auto unmet=std::min(count,std::max<phaseb::People>(0,c.food_grievance(ag::regions[k])));
+                const auto scarcity=unmet*1000000/count;
+                const auto deprivation=(100-ag::ratio(p.spent,p.needs))*10000;
+                const ag::Q pressure=unemployment*1000000/count/400+
+                    std::max<ag::Q>(scarcity,deprivation)/250;
+                const auto change=p.standard-p.previous_standard;
+                const auto adjusted=change<0?std::max(pressure,-change*shock):pressure;
+                const auto relief=(employed>0?900:250)+(scarcity==0&&deprivation==0?200:0);
+                const auto radical=std::clamp<ag::Q>(old.radical_ppm+adjusted-relief,0,1000000);
+                const auto loyalty=change>0&&adjusted==0?change*shock:adjusted>0?
+                    -adjusted/2:(employed>0?500:100);
+                const auto loyal=std::clamp<ag::Q>(old.loyal_ppm+loyalty,0,1000000-radical);
+                if(change>0&&pressure==0&&loyal>old.loyal_ppm)++gains;
+                else if(change<0&&pressure<4000&&radical>old.radical_ppm)++losses;
+                else if(!change)++unchanged;
+                else continue;
+                check(now.radical_ppm==radical&&now.loyal_ppm==loyal,
+                      "statutory response changed realized living-standard or unrelated hardship reaction");
+            }
+            });world.advance_day(inspect);
+        }
+        check(gains&&losses&&unchanged,"fixture requires actual rise, fall and stable standard");
+    }
+}
+
+static void check_aggregate_tax_collection_amendment(){
+ namespace ag=vic25::aggregate;
+ auto seed=ag::start();seed.advance_day();
+ for(int mode:{0,1,2}){
+  auto w=seed;
+  if(mode){
+   const auto today=w.day_index();phasegh::World::Plan enact;
+   enact[9].push_back([today,mode](phasegh::Stage& st){
+    auto& c=st.phase_c();phasec::P2Bill bill;
+    bill.id="collection-cut-audit";bill.country="A";bill.proposer="HEAD";
+    bill.legal_basis="valley:charter";bill.effective_day=today+(mode==2?2:1);
+    bill.action=phasec::P2BillAction::attach_amendment;
+    bill.proposed_amendment={"amendment_short_term_tax_cuts","A:taxation","valley:charter","",
+     {{"civil-law","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+    c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+    c.p2_promulgate_bill(bill.id,"HEAD",today);
+   });w.advance_day(enact);
+  }else w.advance_day();
+  phasegh::World::Plan test;test[9].push_back([&](phasegh::Stage& st){
+   auto&c=st.phase_c();if(c.p2_amendment_active("amendment_short_term_tax_cuts")!=(mode==1))throw std::runtime_error("fixture timing");
+   if(c.p2_selected_law("A","taxation")!="proportional_taxation" ||
+      phasec::p2_catalog_raw_modifier("amendment_short_term_tax_cuts","state_tax_collection_mult")!=-0.1)
+     throw std::runtime_error("statutory rate");
+   const auto&base=*c.national_economy();auto law=phasegh::domestic_rules(c,base,st.phase_d().state(),false);
+   int paid=0,distinct=0;
+   for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i){
+    auto n=base;auto b=c.people();auto&r=n.states[k];auto&firm=n.firms[r.sites[i].owner];
+    auto gross=ag::payroll(r,b,i);if(!gross||gross>firm.cash)continue;
+    auto original=ag::collect(gross,ag::sector_wage_tax(law,i),r.collection);
+    auto expected=(gross*ag::sector_wage_tax(law,i)/1000000)*r.collection*(mode==1?90:100)/10000;
+    if(original!=expected)++distinct;
+    ag::Fiscal fiscal;const auto money=n.money();firm.cash-=gross;ag::wages(r,b,i,gross,law,fiscal);
+    std::cerr<<"tax collection mode "<<mode<<" region "<<k<<" site "<<ag::names[i]<<" gross "<<gross<<" collection "<<r.collection<<" actual "<<fiscal.wages_tax<<" expected "<<expected<<std::endl;
+    check(fiscal.wages_tax==expected,"effective collection omitted actual payroll tax");
+    if(n.money()+fiscal.wages_tax!=money)throw std::runtime_error("cash");
+    ++paid;
+   }
+   if(paid<4||(mode==1&&distinct<2))throw std::runtime_error("fixture lacks actual funded material taxes");
+   const auto factor=mode==1?90:100;
+   check(law.tax_collection_ppm==(mode==1?-100000:0),
+         "actual national amendment was not qualified");
+   // Reuse the active statutory value in real payment fixtures so
+   // affordable consumption, fiscal settlement, welfare, and direct
+   // claims cannot diverge from paid payroll.
+   {
+    society_test::Fixture f;
+    auto& r=f.n.states[0];const auto buyer=f.seed(0,ag::seekers,10,false);
+    auto it=std::find_if(r.pop.begin(),r.pop.end(),[buyer](const auto& p){return p.id==buyer;});
+    const auto initial=it->cash;ag::Book book;
+    book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
+    book.needs[static_cast<std::size_t>(it-r.pop.begin())][ag::food]=10;
+    book.inputs[ag::bakery][ag::food]=10;
+    book.civil[ag::food]=book.civil_requested[ag::food]=10;
+    r.market[ag::food].price=10;r.market[ag::food].buy=30;r.market[ag::food].taken=15;
+    r.collection=100;f.law.taxable[ag::food]=true;f.law.goods_tax=250000;
+    f.law.tax_collection_ppm=law.tax_collection_ppm;
+    check(ag::household_price_weight(r,f.law,ag::food)==
+          10*(1000000+250000*factor/100),"taxed substitution price ignored effective collection");
+    ag::Q treasury=1000;ag::Observation today;
+    ag::settle(f.n,f.b,book,0,f.law,treasury,today);
+    const auto tax=12*factor/100;
+    check(f.n.flow.consumption==tax&&it->spent==50+tax&&it->cash==initial-50-tax&&
+          r.sites[ag::bakery].cost==50&&f.n.flow.procurement==50,
+          "consumption collection applied to nonhousehold or unpaid goods");
+   }
+   {
+    society_test::Fixture f;auto& r=f.n.states[0];f.seed(0,ag::farm,1000,false);
+    r.collection=100;f.law.capitation=100;f.law.land_tax=200;
+    f.law.tax_collection_ppm=law.tax_collection_ppm;
+    ag::Book book;const auto initial=f.n.money();
+    ag::consume(f.n,f.b,book,0,f.law);
+    check(f.n.flow.poll==factor&&f.n.flow.land==2*factor&&
+          f.n.money()+f.n.flow.poll+f.n.flow.land==initial,
+          "actual direct tax payment missed national collection");
+   }
+   {
+    society_test::Fixture f;auto& r=f.n.states[0];const auto id=f.seed(0,ag::farm,10,false);
+    for(auto& p:r.pop)if(p.id==id)p.pay=20;
+    f.b.hire(id,10,std::string(ag::regions[0])+":"+ag::names[ag::farm],
+             ag::occupation(ag::farm,0),600,{});
+    r.collection=100;r.relief=5;f.law.welfare=3;f.law.wage_tax=200000;
+    f.law.tax_collection_ppm=law.tax_collection_ppm;
+    const auto net=200-40*factor/100;
+    const auto forecast=ag::anticipated_welfare(f.n,f.b,0,f.law);
+    ag::wages(r,f.b,ag::farm,200,f.law,f.n.flow);
+    ag::Q treasury=1000;ag::Book book;ag::services(f.n,f.b,book,0,f.law,treasury);
+    check(forecast==ag::wage_support_claim(10,5,net)&&f.n.flow.welfare==forecast&&
+          treasury==1000-forecast,"welfare forecast missed paid tax collection");
+   }
+   {
+    society_test::Fixture f;f.seed(0,ag::owners,10,false);f.seed(1,ag::owners,10,false);
+    for(auto& r:f.n.states)r.collection=100;
+    f.n.days=6;f.n.pool=16000;f.n.subsidy=0;
+    auto& firm=f.n.firms[ag::industrial];firm.active=true;
+    firm.cash=10000;firm.retained=10000;firm.public_pct=0;firm.parent_pct=0;firm.worker_pct=0;
+    f.law.dividend_tax=200000;f.law.tax_collection_ppm=law.tax_collection_ppm;
+    ag::Q treasury=0;const auto before=f.n.money();
+    ag::companies_close(f.n,f.b,f.law,treasury);
+    check(firm.dividend==10000&&f.n.flow.dividend_tax==20*factor&&
+          f.n.money()+f.n.flow.dividend_tax+treasury==before,
+          "actual private dividend payment missed statutory collection");
+   }
+  });w.advance_day(test);
+ }
+}
+
+static void check_aggregate_devout_school_trait(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        auto seed=ag::start();auto engine=seed.engine();
+        auto& d=engine.seed_geography().seed_core();auto& core=d.seed_core();
+        d.seed_technology({"academia",{},false});
+        d.seed_knowledge("A","academia",phased::KnowledgeLevel::usable);
+        core.seed_interest_group("AUDIT-DEVOUT");
+        core.p3_seed_group({"A","AUDIT-DEVOUT","","church_and_state",
+            "state_religion",phasec::P3GroupType::devout});
+        core.p3_set_ideologies("A","AUDIT-DEVOUT",{"moralist"});
+        auto world=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        promulgate_service_law(world,"church_and_state","total_separation");
+        world.advance_day();
+        phasegh::World::Plan join;
+        join[9].push_back([&](phasegh::Stage& stage){
+            auto& c=stage.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&c.people().economic(c.people().slice(p.id).key.economic).profession=="peasant")
+                    c.join_interest_group(p.id,"AUDIT-DEVOUT",c.people().slice(p.id).count);
+        });world.advance_day(join);
+        for(int mode:{0,1,2}){
+            auto w=world;
+            if(mode==1){
+                promulgate_service_law(w,"education_system","private_schools");w.advance_day();
+                promulgate_service_law(w,"education_system","terakoya");w.advance_day();
+            }else if(mode==2){
+                promulgate_service_law(w,"education_system","no_schools");w.advance_day();
+            }
+            phasegh::World::Plan verify;
+            verify[9].push_back([&](phasegh::Stage& stage){
+                const auto& c=stage.phase_c();const auto& base=*c.national_economy();
+                const auto group=c.p3_group_view("A","AUDIT-DEVOUT");
+                const auto trait=c.p3_trait_modifier_ppm("A","state_education_access_add");
+                const auto policy=c.p2_selected_law("A","education_system");
+                check(group.approval<=35&&((group.members>0)==member)&&trait==(member?-100000:0),
+                      "devout school fixture lacks active trait");
+                check(policy==(mode==1?"terakoya":mode==2?"no_schools":"public_schools"),
+                    "devout school fixture lacks enacted school law");
+                const auto law=phasegh::domestic_rules(c,base,stage.phase_d().state(),true);
+                const ag::Q direct=(mode==1?250000:0)+trait;
+                for(int k=0;k<2;++k){
+                    check(law.direct_school_access_ppm[k]==direct,"flat schooling trait omitted or duplicated");
+                    for(bool delivered:{false,true}){
+                        auto n=base;auto b=c.people();auto& r=n.states[k];
+                        if(!delivered)r.education=0;
+                        if(delivered&&mode==0)check(r.education>0,"paid school fixture absent");
+                        std::map<phaseb::Id,ag::Q> expected;
+                        for(const auto& p:r.pop)if(p.id&&p.site==ag::dependents){
+                            const auto service=r.education?law.education[k]+law.wealth_school_access_ppm[k]*p.standard:0;
+                            expected[p.id]=(p.education_credit+std::max<ag::Q>(0,service+direct))%1000000;
+                        }
+                        check(!expected.empty(),"devout school fixture lacks dependent cells");
+                        const auto money=n.money();ag::population_close(n,b,law);
+                        int found=0;
+                        for(const auto& p:n.states[k].pop)if(expected.contains(p.id)){
+                            ++found;check(p.education_credit==expected.at(p.id),"actual education credit omitted devout trait");
+                        }
+                        check(found==static_cast<int>(expected.size())&&n.money()==money,"school trait changed cohorts or cash");
+                        std::cerr<<"devout school member "<<member<<" mode "<<mode<<" region "<<k
+                                 <<" delivered "<<delivered<<" direct "<<direct<<" matched "<<found<<"\n";
+                    }
+                }
+            });w.advance_day(verify);
+        }
+    }
+}
+
+static void check_aggregate_union_work_to_rule(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        ag::Opening opening;
+        opening.economic_system="extraction_economy";
+        opening.taxation="per_capita_based_taxation";
+        opening.welfare="no_social_security";
+        auto seed=ag::start(opening);auto engine=seed.engine();
+        auto& core=engine.seed_geography().seed_core().seed_core();
+        core.seed_interest_group("AUDIT-UNIONS");
+        core.p3_seed_group({"A","AUDIT-UNIONS","","economic_system",
+            "cooperative_ownership",phasec::P3GroupType::trade_unions});
+        core.p3_set_ideologies("A","AUDIT-UNIONS",{"proletarian"});
+        auto world=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        const auto enacted=world.day_index();phasegh::World::Plan health;
+        health[9].push_back([enacted](phasegh::Stage& stage){
+            auto& c=stage.phase_c();phasec::P2Bill bill;
+            bill.id="work-to-rule-health";bill.country="A";bill.proposer="HEAD";
+            bill.legal_basis="valley:charter";bill.effective_day=enacted+1;
+            bill.proposed_base={"work-to-rule-health-statute","A",
+                "health_system","national","no_health_system","valley:charter"};
+            c.p2_submit_bill(bill,enacted);c.p2_approve_bill(bill.id,{});
+            c.p2_promulgate_bill(bill.id,"HEAD",enacted);
+        });world.advance_day(health);world.advance_day();
+        const auto today=world.day_index();phasegh::World::Plan organize;
+        organize[9].push_back([&](phasegh::Stage& stage){
+            auto& c=stage.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&ag::factory(p.site))
+                    c.join_interest_group(p.id,"AUDIT-UNIONS",c.people().slice(p.id).count);
+            c.p1_schedule_mandate({"road-test","A","VALLEY","valley:charter",
+                phasec::P1MandateKind::decree_road_maintenance},"HEAD",today);
+        });world.advance_day(organize);world.advance_day();
+        phasegh::World::Plan verify;
+        verify[9].push_back([&](phasegh::Stage& stage){
+            auto& c=stage.phase_c();const auto& base=*c.national_economy();
+            const auto group=c.p3_group_view("A","AUDIT-UNIONS");
+            const auto trait=c.p3_trait_modifier_ppm("A","state_construction_mult");
+            check(group.approval<=35&&((group.members>0)==member)&&
+                  trait==(member?-100000:0),"work to rule fixture inactive");
+            auto law=phasegh::domestic_rules(c,base,stage.phase_d().state(),false);
+            law.mechanized=true;
+            for(int k=0;k<2;++k){
+                const auto decree=c.p1_local_decree_ppm("A",ag::regions[k],"state_construction_mult");
+                check(decree==(k?0:100000),"road decree fixture inactive");
+                for(bool delivered:{false,true}){
+                    auto n=base;auto b=c.people();auto& r=n.states[k];
+                    for(auto& m:r.market)m={};
+                    for(auto& site:r.sites)site.produced=0;
+                    n.capacity=0;n.private_paid=0;n.flow={};n.pool=0;
+                    ag::Book book;book.needs.resize(r.pop.size());
+                    book.next_cost.resize(r.pop.size());book.builders=32;
+                    book.private_budget=1600;book.works[ag::steel]=10;book.works[ag::tools]=5;
+                    auto& steel=r.market[ag::steel];steel.price=20;steel.buy=10;steel.taken=delivered?10:0;
+                    auto& tools=r.market[ag::tools];tools.price=33;tools.buy=5;tools.taken=delivered?5:0;
+                    ag::Q treasury=0;ag::Observation ob;ag::settle(n,b,book,k,law,treasury,ob);
+                    const auto expected=(delivered?64:0)*(1000000+law.construction_bonus)/1000000*
+                        (1000000+trait+decree)/1000000;
+                    check(n.capacity==expected,"work to rule not applied to actual paid construction");
+                    check(n.private_paid==(delivered?1325:960)&&n.private_paid+n.pool==1600&&
+                          !n.flow.construction_paid&&!treasury,"work to rule changed paid materials or escrow");
+                    std::cerr<<"work to rule member "<<member<<" region "<<k
+                             <<" delivered "<<delivered<<" work "<<n.capacity
+                             <<" expected "<<expected<<" paid "<<n.private_paid<<"\n";
+                }
+            }
+        });world.advance_day(verify);
+    }
+}
+
+static void check_aggregate_local_mobility_decree(){
+    namespace ag=vic25::aggregate;
+    for(int mode:{0,1,2}){
+    auto w=ag::start();
+    const auto today=w.day_index();
+    phasegh::World::Plan schedule;
+    schedule[9].push_back([today](phasegh::Stage& stage){
+        auto& c=stage.phase_c();
+        std::cerr<<"authority before "<<c.p1_authority_capacity("A").balance<<"\n";
+        c.p1_schedule_mandate({"mobility-test","A","VALLEY","valley:charter",
+                phasec::P1MandateKind::decree_promote_social_mobility},"HEAD",today);
+    });
+    w.advance_day(schedule);w.advance_day();
+    if(mode==1){
+        const auto when=w.day_index();
+        phasegh::World::Plan end;
+        end[9].push_back([when](phasegh::Stage& stage){
+            stage.phase_c().p1_schedule_mandate_termination("A","mobility-test","HEAD",when);
+        });
+        w.advance_day(end);w.advance_day();
+    }
+    if(mode==2){promulgate_service_law(w,"education_system","no_schools");w.advance_day();}
+    const auto cash=w.engine().base().core().core().cash("A")+w.engine().base().core().core().cash("SECTOR");
+    while(w.date().day<daily::days_in_month(w.date().year,w.date().month))w.advance_day();
+    std::array<ag::Q,2> expected{},peasants{};std::array<int,2> cells{},pcells{};
+    phasegh::World::Plan plan;
+    plan[10].push_back([&](phasegh::Stage& stage){
+        const auto& c=stage.phase_c();const auto& n=*c.national_economy();
+        const auto rules=phasegh::domestic_rules(c,n,stage.phase_d().state(),true);
+        check(c.p1_local_decree_ppm("A","VALLEY","state_education_access_add")== (mode==1?0:250000) &&
+              c.p1_local_decree_ppm("A","PORT","state_education_access_add")==0,
+              "fixture lacks active scoped decree");
+        for(int k=0;k<2;++k)for(const auto& p:n.states[k].pop)if(p.id&&p.site==ag::dependents){
+            ++cells[k];
+            expected[k]+=p.education_credit+(n.states[k].education?rules.education[k]:0)+(k||mode?0:250000);
+        }
+        for(int k=0;k<2;++k)for(const auto& p:n.states[k].pop)if(p.id&&c.people().economic(c.people().slice(p.id).key.economic).profession=="peasant"){
+            ++pcells[k];peasants[k]+=p.education_credit+(k||mode?0:250000);
+        }
+    });
+    w.advance_day(plan);
+    const auto& c=w.engine().base().core().core();const auto& n=*c.national_economy();
+    for(int k=0;k<2;++k){
+        ag::Q actual=0;int count=0;
+        for(const auto& p:n.states[k].pop)if(p.id&&p.site==ag::dependents){actual+=p.education_credit;++count;}
+        std::cerr<<"decree mode "<<mode<<" region "<<k<<" cells "<<cells[k]<<"/"<<count<<" actual "<<actual<<" expected "<<expected[k]<<"\n";
+        check(count==cells[k]&&count>0,"fixture dependent count changed");
+        check(actual==expected[k],"aggregate ignored active regional education decree");
+        ag::Q actual_peasants=0;int pcount=0;
+        for(const auto& p:n.states[k].pop)if(p.id&&c.people().economic(c.people().slice(p.id).key.economic).profession=="peasant"){
+            actual_peasants+=p.education_credit;++pcount;
+        }
+        check(pcount==pcells[k]&&pcount>0&&actual_peasants==peasants[k],"aggregate regional decree peasant scope mismatch");
+    }
+    check(c.cash("A")+c.cash("SECTOR")==cash&&c.people().population()==n.population_at_start+n.births-n.deaths,"regional education decree changed cash or population");
+    }
+}
+
+static void check_aggregate_private_school_wealth(){
+    namespace ag=vic25::aggregate;
+    for(int mode:{0,1,2}){
+    auto seed=ag::start();
+    auto engine=seed.engine();
+    auto& d=engine.seed_geography().seed_core();
+    d.seed_technology({"academia",{},false});
+    d.seed_knowledge("A","academia",phased::KnowledgeLevel::usable);
+    if(mode==1)d.seed_core().p1_set_incorporation("PORT",false);
+    auto base=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+    auto w=base;
+    promulgate_service_law(w,"education_system",mode==2?"no_schools":"private_schools");
+    w.advance_day();
+    while(w.date().day<daily::days_in_month(w.date().year,w.date().month))w.advance_day();
+    std::array<ag::Q,2> expected{};std::array<int,2> cells{};
+    phasegh::World::Plan plan;
+    plan[10].push_back([&](phasegh::Stage& stage){
+        const auto& c=stage.phase_c();const auto& n=*c.national_economy();
+        const auto rules=phasegh::domestic_rules(c,n,stage.phase_d().state(),true);
+        check(c.p2_selected_law("A","education_system")==std::string(mode==2?"no_schools":"private_schools"),"fixture lacks enacted private schools");
+        for(int k=0;k<2;++k){
+            const auto rate=c.regional_effect_ppm("A",phasec::P1InstitutionKind::education,"state_education_access_wealth_add",ag::regions[k]);
+            std::cerr<<"wealth coefficient "<<k<<" "<<rate<<" paid reach "<<n.states[k].education<<"\n";
+            if(mode==2||(mode==1&&k==1))check(rate==0,"school effect bypassed legal/region scope");
+            else check(rate>0&&n.states[k].education>0,"fixture has no paid wealth-linked school access");
+            for(const auto& p:n.states[k].pop)if(p.id&&p.site==ag::dependents){
+                ++cells[k];
+                expected[k]+=p.education_credit+(n.states[k].education?rules.education[k]+rate*p.standard:0);
+            }
+        }
+    });
+    w.advance_day(plan);
+    const auto& c=w.engine().base().core().core();const auto& n=*c.national_economy();
+    for(int k=0;k<2;++k){
+        ag::Q actual=0;int count=0;
+        for(const auto& p:n.states[k].pop)if(p.id&&p.site==ag::dependents){actual+=p.education_credit;++count;}
+        std::cerr<<"private-school region "<<k<<" cells "<<cells[k]<<"/"<<count<<" actual "<<actual<<" expected "<<expected[k]<<"\n";
+        check(count==cells[k]&&count>0,"fixture dependent count changed");
+        check(actual==expected[k],"aggregate omitted wealth-linked education access");
+    }
+    }
+}
+
+static void check_aggregate_private_health_wealth(){
+    namespace ag=vic25::aggregate;
+    for(int mode:{0,1,2}){
+        auto seed=ag::start();auto engine=seed.engine();auto& d=engine.seed_geography().seed_core();
+        d.seed_technology({"pharmaceuticals",{},false});
+        d.seed_knowledge("A","pharmaceuticals",phased::KnowledgeLevel::usable);
+        if(mode==1)d.seed_core().p1_set_incorporation("PORT",false);
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        const std::string choice=mode==2?"no_health_system":"private_health_insurance";
+        promulgate_service_law(w,"health_system",choice);
+        w.advance_day();
+        while(w.date().day<daily::days_in_month(w.date().year,w.date().month))w.advance_day();
+        const auto& before=w.engine().base().core().core();
+        const auto deaths=before.national_economy()->deaths;
+        const auto cash=before.cash("A")+before.cash("SECTOR");
+        ag::Q expected=0,credit=0,without=0,without_credit=0;
+        int covered=0;
+        phasegh::World::Plan month;
+        month[10].push_back([&](phasegh::Stage& s){
+            const auto& c=s.phase_c();const auto& n=*c.national_economy();
+            const auto rules=phasegh::domestic_rules(c,n,s.phase_d().state(),true);
+            check(c.p2_selected_law("A","health_system")==choice,"fixture lacks enacted health law");
+            for(int k=0;k<2;++k){
+                const auto rate=c.regional_effect_ppm("A",phasec::P1InstitutionKind::healthcare,
+                    "state_mortality_wealth_mult",ag::regions[k]);
+                std::cerr<<"private-health mode "<<mode<<" region "<<k<<" coefficient "<<rate
+                         <<" paid "<<n.states[k].health<<"\n";
+                if(mode==2||(mode==1&&k==1)||!n.states[k].health)
+                    check(rate==0,"healthcare wealth effect bypassed scope or paid service");
+                if(rate<0)++covered;
+                for(const auto& p:n.states[k].pop)if(p.id){
+                    const auto count=c.people().slice(p.id).count;
+                    const auto& profession=c.people().economic(c.people().slice(p.id).key.economic).profession;
+                    auto factor=rules.health[k]+rules.flat_national_mortality_ppm;
+                    if(auto it=rules.child_labor_mortality_ppm.find(profession);
+                       it!=rules.child_labor_mortality_ppm.end())factor+=it->second;
+                    const auto full=p.death_credit+count*ag::policy::mortality(p.standard)*
+                        std::max<ag::Q>(0,1'000'000+factor+rate*p.standard)/1'000'000;
+                    const auto flat=p.death_credit+count*ag::policy::mortality(p.standard)*
+                        std::max<ag::Q>(0,1'000'000+factor)/1'000'000;
+                    expected+=full/1'000'000;credit+=full%1'000'000;
+                    without+=flat/1'000'000;without_credit+=flat%1'000'000;
+                }
+            }
+        });
+        w.advance_day(month);
+        const auto& c=w.engine().base().core().core();const auto& n=*c.national_economy();
+        ag::Q actual_credit=0;
+        for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id)actual_credit+=p.death_credit;
+        std::cerr<<"private-health mode "<<mode<<" coverage "<<covered<<" actual "
+                 <<n.deaths-deaths<<"/"<<actual_credit<<" expected "<<expected<<"/"<<credit
+                 <<" omitted "<<without<<"/"<<without_credit<<"\n";
+        if(mode==0)check(covered>0&&(expected!=without||credit!=without_credit),
+                         "fixture has no measurable wealth-linked mortality");
+        check(n.deaths-deaths==expected&&actual_credit==credit,
+              "aggregate omitted wealth-linked private healthcare");
+        check(c.cash("A")+c.cash("SECTOR")==cash&&
+              c.people().population()==n.population_at_start+n.births-n.deaths,
+              "healthcare wealth effect changed cash or population accounting");
+    }
+}
+
+static void check_aggregate_industrialist_research_trait(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        ag::Opening opening;opening.economic_system="laissez_faire";
+        opening.land="commercialized_agriculture";
+        auto seed=ag::start(opening);auto engine=seed.engine();
+        auto& d=engine.seed_geography().seed_core();auto& c=d.seed_core();
+        c.seed_interest_group("AUDIT-INDUSTRIALISTS");
+        c.p3_seed_group({"A","AUDIT-INDUSTRIALISTS","","economic_system","laissez_faire",
+                        phasec::P3GroupType::industrialists});
+        c.p3_set_ideologies("A","AUDIT-INDUSTRIALISTS",{"market_liberal"});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        promulgate_service_law(w,"trade_policy","free_trade");
+        w.advance_day();
+        int completed=0;bool measured=false;
+        const auto& initial=w.engine().base().core().core();
+        const auto money=initial.cash("A")+initial.cash("SECTOR");
+        for(int day=0;day<250&&completed<4;++day){
+            ag::Q before=-1,study=-1,rate=0;
+            phasegh::World::Plan plan;
+            plan[9].push_back([&](phasegh::Stage& s){
+                auto& state=s.phase_c();const auto& n=*state.national_economy();
+                if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                    if(p.id&&state.people().economic(state.people().slice(p.id).key.economic).profession=="capitalist"){
+                        state.join_interest_group(p.id,"AUDIT-INDUSTRIALISTS",state.people().slice(p.id).count);
+                    }
+                rate=state.p3_trait_modifier_ppm("A","country_production_tech_research_speed_mult");
+                const auto view=state.p3_group_view("A","AUDIT-INDUSTRIALISTS");
+                check(view.approval>=60&&((view.members>0)==member)&&rate==(member?100000:0),
+                      "fixture lacks actual active or inactive industrialist trait");
+                before=n.innovation;study=n.study;
+            });
+            w.advance_day(plan);
+            const auto& state=w.engine().base().core().core();const auto& n=*state.national_economy();
+            if(n.study>study){
+                ++completed;
+                const ag::Q expected=study==3?(member?1273:1400):1400;
+                if(study==3){
+                    std::cerr<<"industrialist research members "<<member<<" evidence "
+                             <<before-n.innovation<<" expected "<<expected<<" rate "<<rate<<"\n";
+                    measured=true;
+                }
+                check(n.study==study+1&&before-n.innovation==expected,
+                      "production research ignored actual industrialist trait or affected other disciplines");
+            }else check(n.innovation==before,"unfinished industrial study lost evidence");
+            check(state.cash("A")+state.cash("SECTOR")==money,
+                  "industrialist research changed total money");
+        }
+        check(measured&&completed==4,"fixture failed to complete actual mechanization study");
+    }
+}
+
+static void check_aggregate_trade_union_paid_yield(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        auto seed=ag::start();auto engine=seed.engine();
+        auto& c0=engine.seed_geography().seed_core().seed_core();
+        c0.seed_interest_group("AUDIT-UNIONS");
+        c0.p3_seed_group({"A","AUDIT-UNIONS","","economic_system","law_interventionism",
+                         phasec::P3GroupType::trade_unions});
+        c0.p3_set_ideologies("A","AUDIT-UNIONS",{"patriotic"});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&ag::factory(p.site))
+                    c.join_interest_group(p.id,"AUDIT-UNIONS",c.people().slice(p.id).count);
+        });
+        w.advance_day(plan);
+        const auto& before=w.engine().base().core().core();
+        const auto view=before.p3_group_view("A","AUDIT-UNIONS");
+        const auto rate=member?100000:0;
+        check((view.members>0)==member&&view.approval>=60&&
+              before.p3_trait_modifier_ppm("A","building_group_bg_manufacturing_throughput_add")==rate,
+              "fixture lacks actual trade-union yield trait");
+        std::array<std::array<ag::Q,ag::construction>,2> efficiency{};
+        for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i)
+            efficiency[k][i]=before.national_economy()->states[k].sites[i].efficiency;
+        const auto money=before.cash("A")+before.cash("SECTOR");
+        w.advance_day();
+        const auto& c=w.engine().base().core().core();const auto& n=*c.national_economy();
+        int paid_manufacturing=0,paid_other=0;
+        for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i){
+            const auto& f=n.states[k].sites[i];const auto staff=n.jobs(c.people(),k,i);
+            const auto base=ag::output_at(i,f.advanced,staff);
+            const auto expected=ag::pct(base*(1000000+(ag::factory(i)?rate:0))/1000000,efficiency[k][i]);
+            check(f.produced==expected,"trade-union paid factory output missed trait or leaked outside manufacturing");
+            if(staff>0&&f.produced>0)(ag::factory(i)?paid_manufacturing:paid_other)++;
+            std::cerr<<"union paid yield member "<<member<<" state "<<k<<" site "<<i<<
+                " actual "<<f.produced<<" expected "<<expected<<"\n";
+        }
+        check(paid_manufacturing>=4&&paid_other>=4,"fixture lacks actual paid production");
+        check(c.cash("A")+c.cash("SECTOR")==money&&c.cash("SECTOR")==n.money(),
+              "trade-union yield modified cash conservation");
+    }
+}
+
+static void check_aggregate_treasury_bond_coupon(){
+    namespace ag=vic25::aggregate;
+    for(bool legal:{false,true})for(bool member:{false,true}){
+        ag::Opening opening;opening.economic_system=legal?"laissez_faire":"interventionism";
+        auto seed=ag::start(opening);auto engine=seed.engine();
+        auto& c0=engine.seed_geography().seed_core().seed_core();
+        c0.seed_interest_group("AUDIT-SHOPS");
+        c0.p3_seed_group({"A","AUDIT-SHOPS","","economic_system",legal?"law_laissez_faire":"law_interventionism",
+                         phasec::P3GroupType::petite_bourgeoisie});
+        c0.p3_set_ideologies("A","AUDIT-SHOPS",{"patriotic"});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        phasegh::World::Plan join;
+        join[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&(p.site==ag::trade||p.site==ag::owners))
+                    c.join_interest_group(p.id,"AUDIT-SHOPS",c.people().slice(p.id).count);
+        });
+        w.advance_day(join);
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto view=c.p3_group_view("A","AUDIT-SHOPS");
+            const auto ppm=c.p3_trait_modifier_ppm("A","country_loan_interest_rate_mult");
+            check(ppm==(member?-100000:0)&&((view.members>0)==member)&&view.approval>=75,
+                  "fixture lacks actual active or inactive treasury bond trait");
+            check(c.p2_selected_law("A","economic_system")==
+                  (legal?"laissez_faire":"interventionism"),"fixture lacks active national law");
+            const auto statutory=legal?static_cast<ag::Q>(std::llround(
+                phasec::p2_catalog_raw_modifier("law_laissez_faire",
+                   "country_loan_interest_rate_mult")*1'000'000.0)):0;
+            check(statutory==(legal?-250000:0),"unexpected sovereign law rate");
+            auto law=phasegh::domestic_rules(c,*c.national_economy(),st.phase_d().state(),false);
+            for(bool outside:{false,true}){
+                auto n=*c.national_economy();
+                n.domestic=n.external=n.coupon=0;n.crisis=n.defaulted=0;n.days=0;n.flow={};
+                n.liquidity=outside?0:100000;n.foreign=100000;
+                for(auto& f:n.firms)f.debt=0;
+                const ag::Q principal=outside?50000:100000;
+                ag::Q treasury=0;const auto before=n.money()+treasury;
+                ag::finance(n,treasury,law,principal);
+                const ag::Q base=outside?700:300;
+                const auto coupon=(base+(outside?200:0))*(1000000+ppm+statutory)/1000000;
+                check(n.rate==base&&n.coupon==coupon&&n.debt()==principal&&
+                      n.flow.raised==principal&&treasury==principal&&
+                      n.money()+treasury==before&&!n.flow.interest,
+                      "new actual sovereign coupon omitted trait or changed general interest rate");
+                check(outside?n.external==principal:n.domestic==principal,
+                      "sovereign trait changed lender identity");
+                n.flow={};n.days=1;
+                const auto expected=(principal*coupon+3649999)/3650000;
+                ag::finance(n,treasury,law,0);
+                check(n.flow.interest==expected&&n.coupon==coupon&&
+                      n.debt()==principal&&!n.flow.raised&&n.money()+treasury==before,
+                      "sovereign interest payment did not follow the real contracted rate");
+                std::cerr<<"treasury bonds legal "<<legal<<" member "<<member<<" outside "<<outside
+                         <<" coupon "<<coupon<<" interest "<<n.flow.interest<<"\n";
+            }
+            // An opening historical fixed coupon must not be repriced by
+            // the new-tranche trait or alter the original creditors.
+            auto n=*c.national_economy();n.domestic=100000;n.external=0;n.coupon=500;
+            n.days=1;n.flow={};n.crisis=n.defaulted=0;
+            ag::Q treasury=1000;const auto before=n.money()+treasury;
+            ag::finance(n,treasury,law,0);
+            check(n.coupon==500&&n.flow.interest==14&&n.debt()==100000&&
+                  !n.flow.raised&&n.money()+treasury==before,
+                  "treasury bond trait retroactively repriced the opening fixed coupon");
+        });w.advance_day(plan);
+    }
+}
+
+static void check_aggregate_flat_sovereign_amendment(){
+ namespace ag=vic25::aggregate;
+ for(bool legal:{false,true}){
+  ag::Opening opening;opening.economic_system=legal?"laissez_faire":"interventionism";
+  auto base=ag::start(opening);
+  promulgate_service_law(base,"education_system","religious_schools");base.advance_day();
+  promulgate_service_law(base,"church_and_state","state_religion");base.advance_day();
+  for(int mode:{0,1,2}){
+   auto w=base;
+   if(mode){
+    const auto today=w.day_index();phasegh::World::Plan act;
+    act[9].push_back([today,mode](phasegh::Stage& st){
+      auto&c=st.phase_c();phasec::P2Bill bill;
+      bill.id="flat-bond-amendment";bill.country="A";bill.proposer="HEAD";
+      bill.legal_basis="valley:charter";bill.effective_day=today+(mode==2?2:1);
+      bill.action=phasec::P2BillAction::attach_amendment;
+      bill.proposed_amendment={"amendment_draconian_blasphemy_laws",
+        "service-statute:state_religion","valley:charter","",
+        {{"civil-law","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+      c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+      c.p2_promulgate_bill(bill.id,"HEAD",today);
+    });w.advance_day(act);
+   }else w.advance_day();
+   phasegh::World::Plan test;test[9].push_back([&](phasegh::Stage&st){
+     auto&c=st.phase_c();if(c.p2_amendment_active("amendment_draconian_blasphemy_laws")!=(mode==1))throw std::runtime_error("fixture timing");
+     if(c.p2_selected_law("A","church_and_state")!="state_religion")throw std::runtime_error("fixture parent");
+     const auto raw=phasec::p2_catalog_raw_modifier("amendment_draconian_blasphemy_laws","country_loan_interest_rate_add");
+     if(raw!=0.02)throw std::runtime_error("source flat points");
+     auto rules=phasegh::domestic_rules(c,*c.national_economy(),st.phase_d().state(),false);
+     for(bool outside:{false,true}){
+      auto n=*c.national_economy();n.domestic=n.external=n.coupon=0;n.crisis=n.defaulted=0;n.days=0;n.flow={};n.liquidity=outside?0:100000;n.foreign=100000;for(auto&f:n.firms)f.debt=0;
+      ag::Q treasury=0;auto before=n.money()+treasury;ag::finance(n,treasury,rules,50000);
+      auto expected=((outside?900:300)+(mode==1?200:0))*(legal?750000:1000000)/1000000;
+      std::cerr<<"flat sovereign legal "<<legal<<" mode "<<mode<<" active "<<(mode==1)<<" outside "<<outside<<" rate "<<n.rate<<" coupon "<<n.coupon<<" expected "<<expected<<" cash "<<n.money()+treasury-before<<std::endl;
+      check(n.coupon==expected,"actual sovereign amendment not reflected in contracted coupon");
+      check(n.debt()==50000&&n.flow.raised==50000&&treasury==50000&&
+            n.money()+treasury==before&&n.rate==(outside?700:300)&&
+            (outside?n.external==50000:n.domestic==50000),"sovereign finance invariant");
+      const auto principal=n.debt();
+      n.days=1;n.flow={};
+      const auto due=(principal*expected+3'649'999)/3'650'000;
+      ag::finance(n,treasury,rules,0);
+      check(n.flow.interest==due&&n.coupon==expected&&n.debt()==principal&&
+            n.money()+treasury==before&&!n.flow.raised,
+            "fixed sovereign amendment coupon payment mismatch");
+
+     }
+     auto n=*c.national_economy();n.domestic=100000;n.external=0;n.coupon=500;
+     n.days=1;n.flow={};n.crisis=n.defaulted=0;
+     ag::Q treasury=1000;const auto before=n.money()+treasury;
+     ag::finance(n,treasury,rules,0);
+     check(n.coupon==500&&n.flow.interest==14&&n.debt()==100000&&
+           !n.flow.raised&&n.money()+treasury==before,
+           "sovereign amendment repriced opening fixed coupon");
+   });w.advance_day(test);
+  }
+ }
+}
+
+static void check_aggregate_rural_folk_infrastructure(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        auto seed=ag::start();auto engine=seed.engine();
+        auto& c0=engine.seed_geography().seed_core().seed_core();
+        c0.seed_interest_group("AUDIT-FARMERS");
+        c0.p3_seed_group({"A","AUDIT-FARMERS","","economic_system","law_interventionism",
+                         phasec::P3GroupType::rural_folk});
+        c0.p3_set_ideologies("A","AUDIT-FARMERS",{"patriotic"});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        phasegh::World::Plan join;
+        join[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&(p.site==ag::farm||p.site==ag::ranch||p.site==ag::plantation))
+                    c.join_interest_group(p.id,"AUDIT-FARMERS",c.people().slice(p.id).count);
+        });
+        w.advance_day(join);
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto view=c.p3_group_view("A","AUDIT-FARMERS");
+            const auto rate=c.p3_trait_modifier_ppm("A","state_infrastructure_mult");
+            check(rate==(member?100000:0)&&((view.members>0)==member)&&view.approval>=75,
+                  "fixture lacks actual farmers' market trait");
+            const auto& original=*c.national_economy();
+            const auto law=phasegh::domestic_rules(c,original,st.phase_d().state(),false);
+            for(bool cut:{false,true})for(ag::Q orders:{80,250}){
+                auto n=original;auto b=c.people();n.inland.cut=cut;n.sea.cut=true;n.inland.distance=90;
+                auto& a=n.states[0];auto& z=n.states[1];a.roads=z.roads=1;a.rail=z.rail=0;
+                for(auto& m:a.market)m={};for(auto& m:z.market)m={};
+                a.market[ag::grain].sell=orders;a.market[ag::grain].price=10;
+                z.market[ag::grain].buy=orders;z.market[ag::grain].price=100;
+                const auto cash=n.money();
+                ag::clear(n,law,b);
+                const auto capacity=cut?0:140*(1000000+rate)/1000000;
+                const auto quantity=std::min(orders,capacity);
+                check(n.inland.capacity==capacity&&n.inland.used==quantity&&
+                      a.market[ag::grain].sold==quantity&&z.market[ag::grain].taken==quantity&&
+                      n.market[ag::grain].sold==n.market[ag::grain].taken&&!n.sea.used,
+                      "farmers' markets did not change actual inland clearing capacity or exceeded demand");
+                // Clearing credits provisional freight before buyer settlement.
+                // Full daily and long-run tests verify the final cash ledger.
+                check(n.money()-cash==n.transport_income&&n.transport_income==quantity*90,
+                      "rural infrastructure changed provisional freight accounting");
+                std::cerr<<"rural infrastructure member "<<member<<" cut "<<cut
+                         <<" orders "<<orders<<" cap "<<n.inland.capacity<<" moved "<<n.inland.used<<"\n";
+            }
+        });w.advance_day(plan);
+    }
+}
+
+static void check_aggregate_rural_folk_paid_yield(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        auto seed=ag::start();auto engine=seed.engine();
+        auto& c0=engine.seed_geography().seed_core().seed_core();
+        c0.seed_interest_group("AUDIT-FARMERS");
+        c0.p3_seed_group({"A","AUDIT-FARMERS","","economic_system","law_interventionism",
+                         phasec::P3GroupType::rural_folk});
+        c0.p3_set_ideologies("A","AUDIT-FARMERS",{"patriotic"});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&c.people().economic(c.people().slice(p.id).key.economic).profession=="peasant")
+                    c.join_interest_group(p.id,"AUDIT-FARMERS",c.people().slice(p.id).count);
+        });
+        w.advance_day(plan);
+        const auto& before=w.engine().base().core().core();
+        const auto view=before.p3_group_view("A","AUDIT-FARMERS");
+        const auto rate=member?100000:0;
+        check((view.members>0)==member&&view.approval>=60&&
+              before.p3_trait_modifier_ppm("A","building_group_bg_agriculture_throughput_add")==rate&&
+              before.p3_trait_modifier_ppm("A","building_group_bg_plantations_throughput_add")==rate&&
+              before.p3_trait_modifier_ppm("A","building_group_bg_ranching_throughput_add")==rate,
+              "fixture lacks active rural paid-yield traits");
+        std::array<std::array<ag::Q,3>,2> efficiency{};
+        for(int k=0;k<2;++k)for(int i=ag::farm;i<=ag::plantation;++i)
+            efficiency[k][i]=before.national_economy()->states[k].sites[i].efficiency;
+        const auto money=before.cash("A")+before.cash("SECTOR");
+        w.advance_day();
+        const auto& c=w.engine().base().core().core();const auto& n=*c.national_economy();
+        for(int k=0;k<2;++k)for(int i=ag::farm;i<=ag::plantation;++i){
+            const auto& f=n.states[k].sites[i];const auto staff=n.jobs(c.people(),k,i);
+            const auto base=ag::output_at(i,f.advanced,staff);
+            const auto expected=ag::pct(base*(1000000+rate)/1000000,efficiency[k][i]);
+            check(staff>0&&f.produced==expected,"paid farm/ranch/plantation output omitted or doubled rural trait");
+            std::cerr<<"rural paid yield member "<<member<<" state "<<k<<" site "<<i<<
+                " actual "<<f.produced<<" expected "<<expected<<"\n";
+        }
+        check(c.cash("A")+c.cash("SECTOR")==money&&c.cash("SECTOR")==n.money(),
+              "rural yield modified cash conservation");
+    }
+}
+
+static void check_aggregate_intelligentsia_migration_trait(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        ag::Opening opening;opening.land="homesteading";opening.diverse=false;
+        auto seed=ag::start(opening);auto engine=seed.engine();
+        auto& setup=engine.seed_geography().seed_core().seed_core();
+        setup.seed_interest_group("AUDIT-INTELLIGENTSIA");
+        setup.p3_seed_group({"A","AUDIT-INTELLIGENTSIA","","economic_system",
+                             "law_interventionism",phasec::P3GroupType::intelligentsia});
+        setup.p3_set_ideologies("A","AUDIT-INTELLIGENTSIA",{"patriotic"});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        while(w.date().day<daily::days_in_month(w.date().year,w.date().month))w.advance_day();
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&c.people().eligible_for(p.id,phaseb::JobRequirements{})){
+                    auto it=c.p3_attitudes().find(p.id);
+                    if(it==c.p3_attitudes().end()||it->second.radical_ppm<20000)
+                        c.join_interest_group(p.id,"AUDIT-INTELLIGENTSIA",c.people().slice(p.id).count);
+                }
+        });
+        plan[10].push_back([&](phasegh::Stage& st){
+            const auto& c=st.phase_c();const auto& existing=*c.national_economy();
+            auto common=existing;auto common_b=c.people();
+            const auto view=c.p3_group_view("A","AUDIT-INTELLIGENTSIA");
+            const auto trait=c.p3_trait_modifier_ppm("A","state_migration_pull_mult");
+            check((view.members>0)==member&&view.approval>=75&&trait==(member?150000:0),
+                  "fixture lacks actual intelligentsia membership and trait");
+            ag::Rules neutral;
+            for(int k=0;k<2;++k){
+                auto& r=common.states[k];ag::Q need=100;
+                for(std::size_t j=0;need&&j<r.pop.size();++j){
+                    const auto p=r.pop[j];if(!p.id||p.site!=ag::dependents)continue;
+                    const auto count=std::min(need,common_b.slice(p.id).count);
+                    if(!count)continue;
+                    ag::relocate(common,common_b,neutral,k,j,k,ag::seekers,0,count,
+                                 ag::identity(common_b,p.id));need-=count;
+                }
+                check(!need,"fixture lacks persons for eligible migration path");
+                r.vacant=0;
+            }
+            const auto rules=phasegh::domestic_rules(c,existing,st.phase_d().state(),true);
+            check(rules.migration[0]&&rules.migration_pull_ppm[0]==trait&&
+                  rules.migration_pull_ppm[1]==trait,"receiving-state rule lost or duplicated IG attraction");
+            const auto money=common.money(),people=common_b.population();
+            for(int scenario=0;scenario<3;++scenario){
+                auto n=common;auto b=common_b;
+                n.inland.cut=scenario==1;n.inland.capacity=2000;
+                n.states[0].attraction=0;n.states[1].attraction=scenario==2?16:64;
+                const auto prior=n.migrated,births=n.births,deaths=n.deaths;
+                const auto out=n.states[0].outgoing,in=n.states[1].incoming;
+                ag::population_close(n,b,rules);
+                const auto delta=n.migrated-prior;
+                const auto pop=n.population(b,0)+delta;
+                const auto base=std::max<ag::Q>(1,pop/200);
+                const auto expected=scenario==1?0:std::min<ag::Q>(scenario==2?8:32,
+                    base*(1000000+trait)/1000000);
+                check(scenario!=0||!member||expected>base,"fixture has no measurable IG migration effect");
+                check(delta==expected&&n.states[0].outgoing-out==delta&&
+                      n.states[1].incoming-in==delta,"IG attraction bypassed a cap or lost actual movers");
+                check(n.money()==money&&b.population()==people+(n.births-births)-(n.deaths-deaths),
+                      "IG migration broke population or cash accounting");
+                std::cerr<<"intelligentsia migration member "<<member<<" scenario "<<scenario<<
+                    " actual "<<delta<<" expected "<<expected<<"\n";
+            }
+        });
+        w.advance_day(plan);
+    }
+}
+
+static void check_aggregate_devout_birth_trait(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true})for(bool statute:{false,true}){
+        auto seed=ag::start();auto engine=seed.engine();
+        auto& c0=engine.seed_geography().seed_core().seed_core();
+        c0.seed_interest_group("AUDIT-DEVOUT");
+        c0.p3_seed_group({"A","AUDIT-DEVOUT","","economic_system","law_interventionism",
+                         phasec::P3GroupType::devout});
+        // This fixture's patriotic ideology has no stance on the adopted laws,
+        // so the real preferred-law approval remains 75 without a synthetic buff.
+        c0.p3_set_ideologies("A","AUDIT-DEVOUT",{"patriotic"});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        if(statute)promulgate_service_law(w,"rights_of_women","no_womens_rights");
+        while(w.date().day<daily::days_in_month(w.date().year,w.date().month))w.advance_day();
+        const auto& before=w.engine().base().core().core();
+        const auto births=before.national_economy()->births;
+        const auto money=before.cash("A")+before.cash("SECTOR");
+        ag::Q expected_births=0,expected_credit=0,base_births=0,base_credit=0;
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();const auto& n=*c.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&c.people().eligible_for(p.id,phaseb::JobRequirements{})){
+                    const auto it=c.p3_attitudes().find(p.id);
+                    if(it==c.p3_attitudes().end()||it->second.radical_ppm<20000)
+                        c.join_interest_group(p.id,"AUDIT-DEVOUT",c.people().slice(p.id).count);
+                }
+        });
+        plan[10].push_back([&](phasegh::Stage& st){
+            const auto& c=st.phase_c();const auto& n=*c.national_economy();
+            const auto view=c.p3_group_view("A","AUDIT-DEVOUT");
+            const auto trait=c.p3_trait_modifier_ppm("A","state_birth_rate_mult");
+            const auto law=c.p2_selected_law("A","rights_of_women");
+            check((view.members>0)==member&&view.approval>=75&&trait==(member?30000:0)&&
+                  (statute?law=="no_womens_rights":!law),"devout birth fixture lacks active group or law");
+            const ag::Q legal=statute?50000:0;
+            for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id){
+                const auto count=c.people().slice(p.id).count;
+                const auto base=p.birth_credit+count*(ag::policy::births(p.standard)*(1000000+legal)/1000000);
+                const auto actual=p.birth_credit+count*(ag::policy::births(p.standard)*(1000000+legal+trait)/1000000);
+                base_births+=base/1000000;base_credit+=base%1000000;
+                expected_births+=actual/1000000;expected_credit+=actual%1000000;
+            }
+        });
+        w.advance_day(plan);
+        const auto& c=w.engine().base().core().core();const auto& n=*c.national_economy();
+        ag::Q actual_credit=0;
+        for(const auto& r:n.states)for(const auto& p:r.pop)if(p.id)actual_credit+=p.birth_credit;
+        check(!member||expected_births!=base_births||expected_credit!=base_credit,
+              "devout birth fixture has no measurable effect");
+        check(n.births-births==expected_births&&actual_credit==expected_credit,
+              "aggregate birth accounting omitted or duplicated actual devout trait");
+        check(c.people().population()==n.population_at_start+n.births-n.deaths&&
+              c.cash("A")+c.cash("SECTOR")==money,"devout birth effect broke accounting");
+        std::cerr<<"devout birth member "<<member<<" statutory "<<statute<<" actual "<<
+            n.births-births<<"/"<<actual_credit<<" expected "<<expected_births<<"/"<<expected_credit<<"\n";
+    }
+}
+
+static void check_aggregate_rural_knowledge_spread_trait(){
+    namespace ag=vic25::aggregate;
+    for(bool member:{false,true}){
+        ag::Opening opening;opening.economic_system="laissez_faire";
+        opening.taxation="land_based_taxation";opening.diplomatic_counterpart=true;
+        auto seed=ag::start(opening);auto engine=seed.engine();
+        auto& d=engine.seed_geography().seed_core();auto& c=d.seed_core();
+        c.seed_interest_group("AUDIT-RURAL");
+        c.p3_seed_group({"A","AUDIT-RURAL","","economic_system","agrarianism",
+                         phasec::P3GroupType::rural_folk});
+        c.p3_set_ideologies("A","AUDIT-RURAL",{"agrarian"});
+        d.seed_technology({"audit-contact-tech",{},false});
+        d.seed_knowledge("B","audit-contact-tech",phased::KnowledgeLevel::usable);
+        d.seed_contact({"AUDIT-CONTACT","B","A","audit-contact-tech",100,0,0,1,0,0,false});
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        phasegh::World::Plan membership;
+        membership[9].push_back([&](phasegh::Stage& st){
+            auto& state=st.phase_c();const auto& n=*state.national_economy();
+            if(member)for(const auto& r:n.states)for(const auto& p:r.pop)
+                if(p.id&&state.people().economic(state.people().slice(p.id).key.economic).profession=="peasant")
+                    state.join_interest_group(p.id,"AUDIT-RURAL",state.people().slice(p.id).count);
+        });
+        w.advance_day(membership);
+        const auto& c0=w.engine().base().core().core();
+        const auto view=c0.p3_group_view("A","AUDIT-RURAL");
+        const auto rate=c0.p3_trait_modifier_ppm("A","country_tech_spread_mult");
+        check(view.approval<=35&&rate==(member?-100000:0)&&((view.members>0)==member),
+              "fixture lacks intended active/inactive rural folk spread trait");
+        const ag::Q expected=member?112:100;
+        for(bool excessive:{false,true}){
+            auto trial=w;
+            const auto opening_day=trial.day_index();
+            phasegh::World::Plan plan;
+            plan[1].push_back([&](phasegh::Stage& st){
+                st.phase_d().plan_contact("AUDIT-CONTACT",expected+(excessive?1:0));
+            });
+            bool rejected=false;
+            try{trial.advance_day(plan);}
+            catch(const std::exception& e){
+                check(std::string(e.what()).find("invalid knowledge transfer plan")!=std::string::npos,
+                      "unexpected contact fixture failure");
+                rejected=true;
+            }
+            const auto& row=trial.engine().base().core().state().contacts.at("AUDIT-CONTACT");
+            check(rejected==excessive,"actual knowledge instruction plan ignored scoped trait limit");
+            check(row.planned_instruction==(excessive?0:expected)&&row.verified_instruction==0&&
+                  row.paid_instruction==0&&!row.reviewed,
+                  "contact planning minted instruction or payment");
+            if(excessive)check(trial.day_index()==opening_day,"rejected contact advanced day");
+            std::cerr<<"rural spread member "<<member<<" rate "<<rate<<" planned "
+                     <<row.planned_instruction<<" rejected "<<rejected<<"\n";
+        }
+    }
+}
+
 static void check_aggregate(){
+    check_aggregate_trade_union_paid_yield();
+    check_aggregate_rural_folk_paid_yield();
+    check_aggregate_rural_folk_infrastructure();
+    check_aggregate_treasury_bond_coupon();
+    check_aggregate_flat_sovereign_amendment();
+    check_aggregate_intelligentsia_migration_trait();
+    check_aggregate_devout_birth_trait();
+    check_aggregate_rural_knowledge_spread_trait();
+    check_aggregate_industrialist_research_trait();
+    check_aggregate_private_health_wealth();
+    check_aggregate_private_school_wealth();
+    check_aggregate_local_mobility_decree();
+    check_aggregate_road_maintenance_paid_construction();
+    check_aggregate_union_work_to_rule();
+    check_aggregate_sector_payroll_tax();
+    check_aggregate_tax_collection_amendment();
+    check_aggregate_corporatized_sol_reactions();
+    check_aggregate_devout_school_trait();
+    check_aggregate_peasant_education();
+    check_aggregate_terakoya_direct_research();
+    check_aggregate_terakoya_direct_school();
     check_aggregate_tariff_treaty_forms();
     check_colonial_paid_recipe_scope();
     check_partner_isolationism_upkeep_parity();
@@ -2532,6 +3892,7 @@ static void check_aggregate(){
     check_aggregate_child_labor_mortality();
     check_aggregate_statutory_birth_multipliers();
     check_aggregate_statutory_workforce_ratio();
+    check_aggregate_trade_union_workforce_ratio();
     check_public_construction_borrowing_share();
     check_civil_procurement_borrowing_forecast();
     check_public_procurement_financial_shortfall();
