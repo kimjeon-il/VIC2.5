@@ -266,20 +266,26 @@ def weekly_job_market_survives_a_fresh_process(work):
     before, after, replay = (work / name for name in
                              ("before migration.sav", "after migration.sav", "replayed migration.sav"))
     game = run("--panel-stdio", script=(
-        f"history-open {source}\nchoose-country BBB\nstep 2\nsave {before}\n"
+        f"history-open {source}\nchoose-country BBB\nstep 3\nstep 6\nsave {before}\n"
         f"step 1\nstep 1\nsave {after}\nchoose-country AAA\nquit\n"))
     success(game)
-    opened, selected, monday, saved, received, employed, final, origin, _ = (
+    opened, selected, incomplete, monday, saved, received, employed, final, origin, _ = (
         json.loads(line) for line in game.stdout.splitlines()
     )
-    assert all(x["ok"] for x in (opened, selected, monday, saved, received, employed, final, origin))
+    assert all(x["ok"] for x in (opened, selected, incomplete, monday, saved, received, employed, final, origin))
     def economy(reply):
         return reply["status"]["history"]["economy"]
-    assert saved == monday and monday["status"]["date"] == "2000-01-03"
-    assert economy(monday)["people"] == 6 and economy(monday)["mill_output_this_month"] == 6
-    assert economy(received)["people"] == 7 and economy(received)["mill_output_this_month"] == 9
-    assert economy(employed)["people"] == 7 and economy(employed)["mill_output_this_month"] == 15
-    assert economy(employed)["grain_stock"] == 95 and economy(origin)["people"] == 19_999
+    # The first Monday lacks seven complete daily observations. The next
+    # Monday can use actual consumption and the vacancy is filled the next day.
+    assert incomplete["status"]["date"] == "2000-01-04"
+    assert economy(incomplete)["people"] == 6 and economy(incomplete)["mill_output_this_month"] == 9
+    assert saved == monday and monday["status"]["date"] == "2000-01-10"
+    assert economy(monday)["people"] == 6 and economy(monday)["mill_output_this_month"] == 27
+    assert received["status"]["date"] == "2000-01-11"
+    assert economy(received)["people"] == 7 and economy(received)["mill_output_this_month"] == 30
+    assert employed["status"]["date"] == "2000-01-12"
+    assert economy(employed)["people"] == 7 and economy(employed)["mill_output_this_month"] == 36
+    assert economy(employed)["grain_stock"] == 88 and economy(origin)["people"] == 19_999
     assert before.read_bytes().startswith(b"VIC25-HISTORY-PLAY-4\nBBB\n")
     source.unlink()
     restored = run("--panel-stdio", script=f"history-load {before}\nstep 1\nstep 1\nquit\n")
@@ -292,11 +298,11 @@ def weekly_job_market_survives_a_fresh_process(work):
                      original.replace("SHARED workers", "SHARED residents")):
         source.write_text(separate, encoding="ascii")
         closed = run("--panel-stdio", script=(
-            f"history-open {source}\nchoose-country BBB\nstep 4\nchoose-country AAA\nquit\n"))
+            f"history-open {source}\nchoose-country BBB\nstep 11\nchoose-country AAA\nquit\n"))
         success(closed)
         replies = list(map(json.loads, closed.stdout.splitlines()))
         assert economy(replies[2])["people"] == 6
-        assert economy(replies[2])["mill_output_this_month"] == 12
+        assert economy(replies[2])["mill_output_this_month"] == 33
         assert economy(replies[3])["people"] == 20_000
     for broken, message in (
         (original.replace("HISTORY-3", "HISTORY-2"), "job-market requires"),
@@ -331,21 +337,24 @@ def unemployed_origin_adds_to_weekly_migration_after_the_clamp(work):
                          f"job-market {i} SHARED residents"))
         scenario.write_text("\n".join(rows) + "\n", encoding="ascii")
         played = run("--panel-stdio", script=(
-            f"history-open {scenario}\nchoose-country BBB\nstep 2\nsave {checkpoint}\n"
+            f"history-open {scenario}\nchoose-country BBB\nstep 3\nstep 6\nsave {checkpoint}\n"
             "step 1\nstep 1\nchoose-country AAA\nquit\n"))
         success(played)
         replies = list(map(json.loads, played.stdout.splitlines()))
         assert all(x["ok"] for x in replies), replies
         def economy(row):
             return row["status"]["history"]["economy"]
+        assert replies[2]["status"]["date"] == "2000-01-04"
         assert economy(replies[2])["people"] == 6 * destinations
-        assert economy(replies[4])["people"] == 6 * destinations + moved
-        assert economy(replies[5])["mill_output_this_month"] == 12 * destinations + 3 * moved
-        assert economy(replies[6])["people"] == population - moved
+        assert replies[3]["status"]["date"] == "2000-01-10"
+        assert economy(replies[3])["people"] == 6 * destinations
+        assert economy(replies[5])["people"] == 6 * destinations + moved
+        assert economy(replies[6])["mill_output_this_month"] == 33 * destinations + 3 * moved
+        assert economy(replies[7])["people"] == population - moved
         replayed = run("--panel-stdio", script=(
             f"history-load {checkpoint}\nstep 1\nstep 1\nchoose-country AAA\nquit\n"))
         success(replayed)
-        assert list(map(json.loads, replayed.stdout.splitlines()))[:4] == replies[3:7]
+        assert list(map(json.loads, replayed.stdout.splitlines()))[:4] == replies[4:8]
 
 
 def two_foods_share_one_need(work):
