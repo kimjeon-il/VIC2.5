@@ -588,6 +588,40 @@ static void check_aggregate_debt_attribution(){
  check(ok,"new sovereign lender received opening debt service or changed the ledger");
 }
 
+// A route with no built capacity is disconnected even without an executable
+// cross-state order. A positive-capacity empty route retains full access.
+static void check_zero_capacity_route_access(){
+    namespace ag=vic25::aggregate;
+    struct Result {ag::Q capacity,wanted,access,price,deliveries,cash_delta;};
+    const auto run=[](bool cut,bool infrastructure){
+        auto opening=ag::start();
+        auto n=economy_of(opening);
+        auto people=opening.engine().base().core().core().people();
+        for(auto& r:n.states){
+            r.roads=infrastructure?1:0;r.rail=0;
+            for(int g=0;g<ag::goods;++g){r.market[g]={};r.market[g].price=ag::base[g];}
+        }
+        n.inland.cut=cut;
+        n.states[0].market[ag::grain].buy=100;
+        n.states[1].market[ag::grain].buy=50;
+        n.states[1].market[ag::grain].sell=50;
+        ag::Rules law;law.closed=true;
+        const auto initial=n.money();
+        ag::clear(n,law,people);ag::reprice(n,n.states[1]);
+        return Result{n.inland.capacity,n.inland.wanted,n.states[1].access,
+                      n.states[1].market[ag::grain].price,n.inland.used,n.money()-initial};
+    };
+    const auto unbuilt=run(false,false),cut=run(true,false),open=run(false,true);
+    check(!unbuilt.capacity&&!cut.capacity&&open.capacity>0&&
+          !unbuilt.wanted&&!cut.wanted&&!open.wanted&&
+          !unbuilt.deliveries&&!cut.deliveries&&!open.deliveries&&
+          !unbuilt.cash_delta&&!cut.cash_delta&&!open.cash_delta,
+          "empty-route fixture changed capacity, settlement or cash");
+    check(unbuilt.access==0&&cut.access==0&&unbuilt.price==cut.price&&
+          open.access==100&&open.price>unbuilt.price,
+          "zero-capacity route incorrectly grants national market access");
+}
+
 // A restart decision must price the same freight, trade premium, funded
 // export budget and capacity that the re-opened centre actually settles.
 static void check_trade_restart_forecast(){
@@ -3908,6 +3942,7 @@ static void check_aggregate(){
     check_aggregate_agricultural_yield_law();
     check_aggregate_refinancing_coupon();
     check_welfare_borrowing_uses_eligible_claims();
+    check_zero_capacity_route_access();
     check_trade_restart_forecast();
     check_trade_forecast_statutory_payroll();
     check_aggregate_debt_attribution();

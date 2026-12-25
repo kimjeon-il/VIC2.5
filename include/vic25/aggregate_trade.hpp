@@ -110,7 +110,7 @@ inline void clear(Nation& n,const Rules& law,const phaseb::World& b){
         if(g==power)continue;
         route.wanted+=std::min(x.sell-x.sold,y.buy-y.taken)+std::min(y.sell-y.sold,x.buy-x.taken);
     }
-    const Q access=route.cut?0:ratio(route.capacity,route.wanted);
+    const Q access=route.capacity==0?0:ratio(route.capacity,route.wanted);
     route.freight=1+route.distance/(a.rail+z.rail?210:90)+(100-access)/20;
     a.access=access;z.access=access;
     for(int g=0;g<goods;++g){
