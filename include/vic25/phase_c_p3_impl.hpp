@@ -714,6 +714,18 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
             hostility_modifier("state_radicalism_increases_cultural_erasure_mult"),
             hostility_modifier("state_radicalism_increases_open_prejudice_mult")}});
     }
+    // A source-qualified national labour-association law can scale
+    // political reactions to an actual change in living standards. It
+    // does not change ordinary unemployment, deprivation or relief.
+    std::map<std::string,std::int64_t> standard_reaction;
+    for(const auto& [country,government]:governments_) {
+        (void)government;
+        if(p2_selected_law(country,"labour_associations")!="corporatized_unions")continue;
+        static const auto ppm=static_cast<std::int64_t>(std::llround(
+            p2_catalog_raw_modifier("law_corporatized_unions",
+                "state_radicals_and_loyalists_from_sol_change_mult")*1'000'000.0));
+        standard_reaction.emplace(country,std::clamp<std::int64_t>(1'000'000+ppm,0,2'000'000));
+    }
     // Unaffiliated, unshocked POPs keep their aggregate existing profile.
     // One national movement cannot allocate millions of duplicate, mostly
     // neutral per-slice records on every tick. Explicit issue opinions and
@@ -747,7 +759,15 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
         std::int64_t pressure=static_cast<std::int64_t>(
             unemployment)/400+std::max<std::int64_t>(scarcity,deprivation)/250;
         const auto change=standard_change.contains(id)?standard_change.at(id):0;
-        if(change<0)pressure=std::max<std::int64_t>(pressure,-change*4'000);
+        std::int64_t change_rate=4'000;
+        if(change) {
+            const auto nation=sovereignty_.find(dem.region);
+            if(nation!=sovereignty_.end())
+                if(const auto rate=standard_reaction.find(nation->second);
+                   rate!=standard_reaction.end())
+                    change_rate=phaseb::mul_checked(change_rate,rate->second)/1'000'000;
+        }
+        if(change<0)pressure=std::max<std::int64_t>(pressure,-change*change_rate);
         // An actual source-qualified discriminatory law/POP identity
         // increases *existing observed* hardship-driven radicalisation.
         // A missing culture/religion source is Unsupported rather than
@@ -779,7 +799,7 @@ inline void IntegratedWorld::p3_daily_react(std::int64_t today) {
             std::clamp<std::int64_t>(
                 static_cast<std::int64_t>(attitude.radical_ppm)+
                 pressure-relief,0,1'000'000));
-        const auto loyalty_delta=change>0&&pressure==0?change*4'000:pressure>0?
+        const auto loyalty_delta=change>0&&pressure==0?change*change_rate:pressure>0?
             -static_cast<std::int64_t>(pressure/2):
             static_cast<std::int64_t>(employed>0?500:100);
         attitude.loyal_ppm=static_cast<std::int32_t>(

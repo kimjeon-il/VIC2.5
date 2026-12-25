@@ -241,8 +241,9 @@ struct Rules {
         const auto it=anchors.find(id);return it==anchors.end()?0:it->second;
     }
     Q wage_tax{},dividend_tax{},goods_tax{},civil_wage{},office_wage_adjustment{},waste{},office_bonus{},construction_bonus{};
+    std::array<Q,subsistence> wage_tax_sector_ppm{}; // actual industry-specific withholding adjustment
     Q participation{45},private_share{50},welfare{},minimum_wage{},trade_rate{};
-    Q statutory_birth_rate_ppm{};
+    Q birth_rate_modifier_ppm{};
     Q flat_national_mortality_ppm{};
     std::map<std::string,Q> child_labor_mortality_ppm;
     // A single player-selected rate is limited separately for incoming and
@@ -252,7 +253,16 @@ struct Rules {
         return std::min(trade_rate,outward?export_tariff_cap:import_tariff_cap);
     }
     std::array<Q,2> education{},health{},welfare_effect{};
+    std::array<Q,2> direct_school_access_ppm{}; // flat lawful access, independent of paid school reach
+    std::array<Q,2> peasant_school_access_ppm{}; // flat access for actual peasant profession
+    std::array<Q,2> wealth_health_mortality_ppm{}; // institutional mortality modifier per existing wealth level
+    std::array<Q,2> wealth_school_access_ppm{}; // institutional access per existing wealth level
     std::array<Q,2> subsistence_output_ppm{};
+    Q sovereign_interest_relative_ppm{}; // new sovereign coupons, not private loan rates
+    Q sovereign_interest_flat_ppm{}; // annual rate points, before relative rate
+    Q tax_collection_ppm{}; // national collection modifier, not office staffing capacity
+    Q inland_infrastructure_ppm{}; // actual domestic route throughput modifier
+    std::array<Q,2> regional_construction_ppm{}; // actual scoped paid-work modifier
     std::array<Q,2> migration_pull_ppm{}; // receiving-state legal demand factor
     std::array<bool,2> migration{};
     Q capitation{},land_tax{};

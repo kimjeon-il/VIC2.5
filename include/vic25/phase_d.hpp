@@ -1038,6 +1038,9 @@ inline Quantity effective_contact_instruction(
        }))
         speed=phaseb::add_checked(speed,source_ppm(
             "industry_banned","country_production_tech_spread_mult"));
+    // Active recipient IG attitudes affect knowledge spread just as the
+    // separate P0 research-work budget does. Apply once to this real contact.
+    speed=phaseb::add_checked(speed,c.p3_trait_modifier_ppm(country,spread_key));
     if(speed==0)return contact.required_instruction;
     constexpr Quantity ppm=1'000'000;
     constexpr auto limit=std::numeric_limits<Quantity>::max()/4;
@@ -1167,18 +1170,30 @@ public:
         if(n.study<0||n.study>=static_cast<std::int64_t>(topics.size()))return;
         const std::string topic=topics[static_cast<std::size_t>(n.study)];
         Quantity required=1400;
-        // Mechanization is the explicitly production-class aggregate
-        // study. The canonical Industry Banned law changes its evidence
-        // requirement with the same inverse speed as detailed research.
-        // Actual innovation from funded public services is not scaled again.
-        if(topic=="mechanization"&&c_.p2_selected_law("A","economic_system")=="industry_banned"){
-            constexpr std::int64_t scale=1'000'000;
-            static const auto speed=static_cast<std::int64_t>(std::llround(
-                phasec::p2_catalog_raw_modifier("law_industry_banned",
-                    "country_production_tech_research_speed_mult")*scale));
-            const auto multiplier=std::clamp<std::int64_t>(scale+speed,scale/4,scale*4);
-            required=(required*scale+multiplier-1)/multiplier;
+        constexpr std::int64_t scale=1'000'000;
+        std::int64_t speed=0;
+        // Flat national research speed applies to each aggregate study;
+        // mechanization additionally has the existing production-class scope.
+        // As in detailed research, spend inverse-scaled evidence once.
+        // Do not also scale actual innovation from funded public services.
+        if(c_.p2_selected_law("A","education_system")=="terakoya"){
+            speed+=static_cast<std::int64_t>(std::llround(
+                phasec::p2_catalog_raw_modifier("law_terakoya",
+                    "country_tech_research_speed_mult")*scale));
         }
+        if(topic=="mechanization"){
+            if(c_.p2_selected_law("A","economic_system")=="industry_banned"){
+                speed+=static_cast<std::int64_t>(std::llround(
+                    phasec::p2_catalog_raw_modifier("law_industry_banned",
+                        "country_production_tech_research_speed_mult")*scale));
+            }
+            // P0 funded lab work already honors this active IG trait. The
+            // aggregate study consumes evidence directly, so apply it once.
+            speed=phaseb::add_checked(speed,c_.p3_trait_modifier_ppm(
+                "A","country_production_tech_research_speed_mult"));
+        }
+        const auto multiplier=std::clamp<std::int64_t>(scale+speed,scale/4,scale*4);
+        required=(required*scale+multiplier-1)/multiplier;
         if(n.innovation<required)return;
         const auto& tech=d_.technologies.at(topic);
         for(const auto& prior:tech.prerequisites)
