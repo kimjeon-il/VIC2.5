@@ -2801,6 +2801,7 @@ static void check_aggregate_road_maintenance_paid_construction(){
 static void check_aggregate_sector_payroll_tax(){
     namespace ag=vic25::aggregate;
     for(bool member:{false,true}){
+        std::cerr<<"sector payroll trial begin "<<member<<std::endl;
         ag::Opening opening;opening.economic_system="extraction_economy";
         auto seed=ag::start(opening);auto engine=seed.engine();
         auto& core=engine.seed_geography().seed_core().seed_core();
@@ -2854,23 +2855,30 @@ static void check_aggregate_sector_payroll_tax(){
             check(covered&&others,"sector wage test failed to pay scoped and control workers");
             // Feed the actual projected farm adjustment into the already
             // validated covered-worker fixture, and compare paid welfare.
+            std::cerr<<"sector welfare fixture begin "<<member<<" covered "<<covered<<" controls "<<others<<std::endl;
             society_test::Fixture f;
             auto& r=f.n.states[0];const auto id=f.seed(0,ag::farm,10,false);
+            std::cerr<<"sector welfare seeded "<<member<<" id "<<id<<std::endl;
             for(auto& p:r.pop)if(p.id==id)p.pay=20;
             f.b.hire(id,10,std::string(ag::regions[0])+":"+ag::names[ag::farm],
                      ag::occupation(ag::farm,0),30*20,{});
+            std::cerr<<"sector welfare hired "<<member<<std::endl;
             f.law.welfare=3;f.law.wage_tax=200000;r.relief=5;
             f.law.wage_tax_sector_ppm[ag::farm]=law.wage_tax_sector_ppm[ag::farm];
             const auto expected_rate=200000*(1000000+expected_trait)/1000000;
             const auto net=200-ag::collect(200,expected_rate,r.collection);
             const auto expected_support=ag::wage_support_claim(10,5,net);
             const auto forecast=ag::anticipated_welfare(f.n,f.b,0,f.law);
+            std::cerr<<"sector welfare forecast "<<member<<" actual "<<forecast<<" expected "<<expected_support<<" net "<<net<<std::endl;
             ag::wages(r,f.b,ag::farm,200,f.law,f.n.flow);
+            std::cerr<<"sector welfare wages paid "<<member<<" tax "<<f.n.flow.wages_tax<<std::endl;
             ag::Q treasury=1000;ag::Book book;
             ag::services(f.n,f.b,book,0,f.law,treasury);
+            std::cerr<<"sector welfare settled "<<member<<" actual "<<f.n.flow.welfare<<" forecast "<<forecast<<" treasury "<<treasury<<std::endl;
             check(forecast==expected_support&&f.n.flow.welfare==forecast&&treasury==1000-forecast,
                   "sector payroll modifier not reflected in actual eligible welfare forecast");
         });w.advance_day(verify);
+        std::cerr<<"sector payroll trial complete "<<member<<std::endl;
     }
 }
 
