@@ -5277,7 +5277,8 @@ public:
             const auto next=daily::from_day_index(world_.day_index()+1);
             plan[10].push_back([markets=decisions.job_migration_markets,
                                staple_coverage,operating_migration_factories,
-                               next,reserve=decisions.staffing_cash_reserve]
+                               next,reserve=decisions.staffing_cash_reserve,
+                               adaptive=decisions.adaptive_households]
                               (phasegh::Stage& gh) {
                 if(operating_migration_factories->empty())return;
                 const auto slots=project_operating_factory_slots(
@@ -5292,8 +5293,9 @@ public:
                         row.staple_coverage_bp=staple_coverage_bp(it->second);
                     if(const auto it=slots.find(region);it!=slots.end())row.open_jobs=it->second;
                 }
-                // Interim scenario signal, not the full vanilla living standard.
-                gh.phase_c().apply_market_job_migration(std::move(observed),500);
+                // Use settled household consumption in adaptive campaigns; the
+                // explicit older scenario pilot keeps its food-only gate.
+                gh.phase_c().apply_market_job_migration(std::move(observed),500,adaptive);
             });
         }
         std::map<std::string,phasec::CountryOperatingFlow> fiscal_opening;

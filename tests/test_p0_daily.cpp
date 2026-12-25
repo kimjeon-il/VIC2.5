@@ -4733,6 +4733,79 @@ static void blocked_automatic_army_rear_cargo_does_not_abort_a_day() {
 }
 
 
+static void adaptive_migration_uses_actual_complete_consumption() {
+    phasegh::World gh(24000);
+    auto& geo=gh.seed_geography();
+    for(const auto& [id,region]:std::map<int,std::string>{{1,"HOME"},{2,"AA"},{3,"ZZ"}}) {
+        geo.seed_province(id,region,"A");geo.seed_unit(id,"A",region);
+        geo.seed_assignment(id,id);
+    }
+    auto& core=geo.seed_core().seed_core();
+    core.seed_actor("A",0);core.seed_actor("SELLER",0);core.seed_actor("EMP",10000000);
+    core.seed_government("A","HEAD","PM",5,3);core.seed_country_income_tax("A",0);
+    auto& pop=core.seed_population();
+    std::map<std::string,phaseb::Id> homes;
+    for(const auto& [region,n]:std::map<std::string,People>{
+            {"HOME",20'000},{"AA",100},{"ZZ",100}}) {
+        const auto hh=pop.household_profile({region,"mixed","shared",n});
+        homes[region]=hh;
+        const auto econ=pop.economic_profile({region,"worker","wage","employee",pop.default_education()});
+        const auto demo=pop.demographic_profile({region,23640,phaseb::Sex::male,
+            "culture","faith","citizen","free",pop.default_health(),phaseb::Service::civilian});
+        const auto worker=pop.seed_population(demo,econ,hh,region=="HOME"?5:n);
+        if(region=="HOME") {
+            const auto child=pop.demographic_profile({region,23990,phaseb::Sex::male,
+                "culture","faith","citizen","free",pop.default_health(),phaseb::Service::civilian});
+            (void)pop.seed_population(child,econ,hh,n-5);
+        }
+        core.seed_actor("HH:"+std::to_string(hh),1000000);
+        if(region!="HOME")pop.hire(worker,n,"EMP","worker",31,{});
+        for(const auto* good:{"food","furniture","wood","clothing","services"})
+            core.seed_market(region,good,1,1,1);
+        if(region=="AA")core.seed_stock("SELLER",region,"food",800);
+        if(region=="ZZ") {
+            core.seed_stock("SELLER",region,"food",560);
+            for(const auto* good:{"furniture","wood","clothing","services"})
+                core.seed_stock("SELLER",region,good,10000);
+        }
+    }
+    p0::Policies options;
+    options.adaptive_households=true;
+    options.monthly_clothing_units_per_person=31;
+    options.household_basket={{"wood","",31,2},{"services","",31,2},{"furniture","",31,2}};
+    p0::DailyGame game(daily::World::adopt(std::move(gh),21),options);
+    const auto movement=[&](bool complete) {
+        auto world=daily::SnapshotCodec::decode(daily::SnapshotCodec::encode(game.world()));
+        phasegh::World::Plan plan;
+        plan[10].push_back([](phasegh::Stage& stage){
+            stage.phase_c().apply_market_job_migration({
+                {"HOME",{"M",0,0}},{"AA",{"M",10000,10}},{"ZZ",{"M",8000,10}}},500,true);
+        });
+        world.advance_day(plan);
+        const auto& after=world.engine().base().core().core();
+        People migrated=0;
+        for(const auto& event:after.people().events())
+            if(event.kind==phaseb::EventKind::migration) {
+                const auto& to=after.people().demographic(after.people().slice(event.to).key.demographic);
+                require_test(to.region=="ZZ","food-only fallback displaced the better realized household basket");
+                migrated+=event.count;
+            }
+        require_test(migrated==(complete?5:0),"missing or better complete welfare must control job migration");
+        require_test(after.people().population()==20200&&after.financial().balanced(),
+            "consumption-driven migration failed population or finance conservation");
+        return daily::SnapshotCodec::encode(world);
+    };
+    for(int i=0;i<6;++i)game.advance_day();
+    require_test(c(game).living_conditions().at(homes.at("ZZ")).realized_bp<0,"incomplete week must not create welfare");
+    (void)movement(false);
+    game.advance_day();
+    const auto& living=c(game).living_conditions();
+    require_test(living.at(homes.at("HOME")).realized_bp==0&&
+                 living.at(homes.at("AA")).realized_bp==4000&&
+                 living.at(homes.at("ZZ")).realized_bp==9200,
+                 "real settlement fixture must distinguish staple and full basket welfare");
+    require_test(movement(true)==movement(true),"realized welfare migration must replay exactly");
+}
 static void weekly_market_migration_uses_observed_food_and_funded_local_jobs(bool enabled,bool other_market,bool incumbent_local,int cash,int ore) {
     phasegh::World gh(24000);
     auto& geo=gh.seed_geography();
@@ -4928,6 +5001,7 @@ int main(){
         actual_daily_staple_coverage_uses_household_settlement();
         household_wage_inputs_distinguish_work_from_cash_received();
         inactive_workers_are_not_recruited_or_moved_by_job_pilot();
+        adaptive_migration_uses_actual_complete_consumption();
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,false,false,10,8);
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(false,false,false,10,8);
         weekly_market_migration_uses_observed_food_and_funded_local_jobs(true,true,false,10,8);

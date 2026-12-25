@@ -3440,7 +3440,7 @@ public:
     // not market membership. Slots represent funded, unclaimed worker jobs.
     void apply_market_job_migration(
         std::map<std::string,MarketJobMigrationRegion> observations,
-        int min_staple_gain_bp);
+        int min_gain_bp,bool use_realized_living_conditions=false);
     [[nodiscard]] bool p2_citizenship_vote_allowed(
         const std::string& country,Id pop_slice)const;
     void phase_time_enforce_abolition();

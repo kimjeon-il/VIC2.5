@@ -421,9 +421,12 @@ Sovereignty, geographic contact, price and freight links do not imply membership
 No legacy scenario opts in automatically.
 
 On Mondays this pilot considers unemployed workers for funded, unfilled jobs
-at already operating factories in the same market, where same-day staple-food
-coverage is at least five percentage points better. Current border and labor
-eligibility still apply. This is not the full Victoria 3 standard-of-living
+at already operating factories in the same market. The original explicit
+scenario (adaptive household consumption disabled) still requires a five-point
+same-day staple-food coverage improvement. With adaptive households enabled,
+the completed, population-weighted actual consumption statistic must instead
+improve by at least 500 basis points; incomplete observations do not fall back
+to food. Current border and labor eligibility still apply. This is not the full Victoria 3 standard-of-living
 calculation or mass migration; it does not move property, add new jobs or
 promise employment. `VIC25-HISTORY-PLAY-4` checkpoints keep the authored market
 assignments without needing the source scenario file. Older checkpoints still load.

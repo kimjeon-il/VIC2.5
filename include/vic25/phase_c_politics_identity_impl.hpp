@@ -365,19 +365,20 @@ inline bool IntegratedWorld::p2_migration_permitted(
 }
 inline void IntegratedWorld::apply_market_job_migration(
         std::map<std::string,MarketJobMigrationRegion> observations,
-        int min_staple_gain_bp) {
+        int min_gain_bp,bool use_realized_living_conditions) {
     require_stage({10});
-    ensure(min_staple_gain_bp>0&&min_staple_gain_bp<=10'000,
-           "invalid migration staple coverage improvement");
-    // This is the ordinary job-and-food pilot, not mass migration or a
-    // replacement for the original game's living standard calculation.
+    ensure(min_gain_bp>0&&min_gain_bp<=10'000,
+           "invalid migration welfare improvement");
+    // Adaptive campaigns use the existing realized household consumption
+    // statistic. Explicit legacy scenarios retain the food-coverage pilot.
     std::map<std::string,std::vector<std::string>> destinations;
     for(const auto& [region,row]:observations) {
         ensure(!row.market.empty()&&sovereignty_.contains(region)&&row.open_jobs>=0&&
                (!row.staple_coverage_bp||
                 (*row.staple_coverage_bp>=0&&*row.staple_coverage_bp<=10'000)),
                "invalid observed market migration region");
-        if(row.staple_coverage_bp&&row.open_jobs>0)destinations[row.market].push_back(region);
+        if((use_realized_living_conditions||row.staple_coverage_bp)&&row.open_jobs>0)
+            destinations[row.market].push_back(region);
     }
     if(destinations.empty())return;
     struct Origin { People population{}, unemployed{}, remaining{}; };
@@ -391,14 +392,14 @@ inline void IntegratedWorld::apply_market_job_migration(
     for(const auto& [id,row]:people_.slices()) {
         const auto& dem=people_.demographic(row.key.demographic);
         const auto origin=observations.find(dem.region);
-        if(origin==observations.end()||!origin->second.staple_coverage_bp||
+        if(origin==observations.end()||(!use_realized_living_conditions&&!origin->second.staple_coverage_bp)||
            !destinations.contains(origin->second.market))continue;
         auto& counters=outflow[dem.region];
         counters.population=phaseb::add_checked(counters.population,row.count);
         const auto unemployed=people_.unemployed_in_slice(id);
         counters.unemployed=phaseb::add_checked(counters.unemployed,unemployed);
         const auto& economic=people_.economic(row.key.economic);
-        if(origin->second.open_jobs>0&&!living_.empty()) {
+        if((use_realized_living_conditions||origin->second.open_jobs>0)&&!living_.empty()) {
             if(const auto it=living_.find(row.key.household);it!=living_.end()&&it->second.realized_bp>=0) {
                 auto& w=welfare[dem.region];
                 w.covered=phaseb::add_checked(w.covered,row.count);
@@ -419,12 +420,37 @@ inline void IntegratedWorld::apply_market_job_migration(
            (economic.profession=="worker"||economic.profession=="unskilled_worker")&&
            people_.household(row.key.household).region==dem.region&&
            people_.eligible_for(id,phaseb::JobRequirements{}))
-            starting_population.push_back({id,unemployed,*origin->second.staple_coverage_bp});
+            starting_population.push_back({id,unemployed,origin->second.staple_coverage_bp.value_or(0)});
     }
+    std::map<std::string,int> realized;
+    if(use_realized_living_conditions) {
+        for(const auto& [region,counters]:outflow) {
+            const auto it=welfare.find(region);
+            if(it!=welfare.end()&&it->second.covered>0&&it->second.covered==counters.population)
+                realized.emplace(region,static_cast<int>(it->second.sum/it->second.covered));
+        }
+        for(auto& [market,regions]:destinations) {
+            (void)market;
+            std::erase_if(regions,[&](const auto& region){return !realized.contains(region);});
+        }
+        const auto origin_region=[&](const Candidate& starting)->const std::string& {
+            const auto& pop=people_.slice(starting.slice);
+            return people_.demographic(pop.key.demographic).region;
+        };
+        std::erase_if(starting_population,[&](const Candidate& starting){
+            return !realized.contains(origin_region(starting));
+        });
+        for(auto& starting:starting_population)
+            starting.coverage=realized.at(origin_region(starting));
+    }
+    const auto signal=[&](const std::string& region){
+        return use_realized_living_conditions?realized.at(region):
+            *observations.at(region).staple_coverage_bp;
+    };
     // Sourced labor component only, in hundredths of an attraction point.
-    // Keep this opt-in pilot's food eligibility and ordering separate from
-    // Victoria 3 living standard. Unknown labor denominators leave ties
-    // unresolved rather than inventing a score.
+    // Unknown labor denominators leave ties unresolved rather than
+    // inventing a score; the realized statistic is not the full original
+    // game's attraction formula.
     const auto scaled_ratio=[](People n,People d,int limit) {
         if(n>=d)return limit;
         if(n<=std::numeric_limits<People>::max()/limit)
@@ -446,12 +472,14 @@ inline void IntegratedWorld::apply_market_job_migration(
         for(const auto& region:regions) {
             const auto& obs=observations.at(region);
             const auto w=welfare.find(region);
-            if(w==welfare.end()||!w->second.covered||w->second.covered!=outflow.at(region).population)
-                incomplete_welfare.insert(*obs.staple_coverage_bp);
-            else welfare_score.emplace(region,static_cast<int>(w->second.sum/w->second.covered));
+            if(!use_realized_living_conditions) {
+                if(w==welfare.end()||!w->second.covered||w->second.covered!=outflow.at(region).population)
+                    incomplete_welfare.insert(signal(region));
+                else welfare_score.emplace(region,static_cast<int>(w->second.sum/w->second.covered));
+            }
             const auto sample=labor.find(region);
             if(sample==labor.end()||sample->second.paid_or_self_employed==0) {
-                unknown_coverage.insert(*obs.staple_coverage_bp);
+                unknown_coverage.insert(signal(region));
                 continue;
             }
             const auto& census=sample->second;
@@ -461,14 +489,14 @@ inline void IntegratedWorld::apply_market_job_migration(
                                  scaled_ratio(census.unemployed,census.total_employed,5000));
         }
         std::stable_sort(regions.begin(),regions.end(),[&](const auto& a,const auto& b) {
-            const auto ac=*observations.at(a).staple_coverage_bp;
-            const auto bc=*observations.at(b).staple_coverage_bp;
+            const auto ac=signal(a);
+            const auto bc=signal(b);
             if(ac!=bc)return ac>bc;
             // Only compare complete cohorts, using the same ordering for
             // the whole tie group. One VIC2.5 basket step = 1,000 bp.
             const auto rank=[&](const std::string& region) {
                 const int work=unknown_coverage.contains(ac)?0:score.at(region);
-                return work+(incomplete_welfare.contains(ac)?0:welfare_score.at(region)/5);
+                return work+(use_realized_living_conditions||incomplete_welfare.contains(ac)?0:welfare_score.at(region)/5);
             };
             return rank(a)>rank(b);
         });
@@ -503,7 +531,7 @@ inline void IntegratedWorld::apply_market_job_migration(
         for(const auto& target:destinations.at(observations.at(origin).market)) {
             if(budget<=0||remaining<=0)break;
             auto& receiving=observations.at(target);
-            if(*receiving.staple_coverage_bp-starting.coverage<min_staple_gain_bp)break;
+            if(signal(target)-starting.coverage<min_gain_bp)break;
             if(receiving.open_jobs<=0||!p2_migration_permitted(
                     starting.slice,target,MigrationRule::ordinary_market))continue;
             const auto count=std::min({budget,remaining,receiving.open_jobs});
