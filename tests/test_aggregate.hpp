@@ -2865,7 +2865,7 @@ static void check_aggregate_sector_payroll_tax(){
             std::cerr<<"sector welfare hired "<<member<<std::endl;
             f.law.welfare=3;f.law.wage_tax=200000;r.relief=5;
             f.law.wage_tax_sector_ppm[ag::farm]=law.wage_tax_sector_ppm[ag::farm];
-            const auto expected_rate=200000*(1000000+expected_trait)/1000000;
+            const ag::Q expected_rate=ag::Q{200000}*(1000000+expected_trait)/1000000;
             const auto net=200-ag::collect(200,expected_rate,r.collection);
             const auto expected_support=ag::wage_support_claim(10,5,net);
             const auto forecast=ag::anticipated_welfare(f.n,f.b,0,f.law);
