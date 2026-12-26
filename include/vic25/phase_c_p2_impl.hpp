@@ -364,6 +364,13 @@ inline std::optional<std::int64_t> IntegratedWorld::p2_rule(
                 law.domain,law.base_choice,kind);
             if(policy)value=value?std::min(*value,*policy):policy;
         }
+        // The canonical direct migration amendment changes the national
+        // import maximum, not the nominal tariff order or export maximum.
+        // Explicit P2 provisions above retain their existing precedence.
+        if(value&&kind==P2ClauseKind::maximum_import_tariff_ppm)
+            value=std::max<std::int64_t>(0,phaseb::add_checked(*value,
+                p2_active_national_enactment_points(country,
+                    "amendment_migration_tariff_exemptions","state_tariff_import_add")));
     }
     return value;
 }

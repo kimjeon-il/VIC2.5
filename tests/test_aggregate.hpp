@@ -677,6 +677,77 @@ static void check_directional_tariff_ceiling(){
     promulgate_service_law(world,"trade_policy","free_trade");world.advance_day();
     check(economy_of(world).duty==50,"free-trade interval destroyed nominal order history");
     shipment(rules(),0,0);
+
+    constexpr auto amendment="amendment_migration_tariff_exemptions";
+    const auto* source=phasec::p2_catalog_amendment(amendment);
+    check(source&&phasec::p2_catalog_amendment_applies(*source,"migration_controls")&&
+          phasec::p2_catalog_amendment_applies(*source,"closed_borders")&&
+          std::llround(phasec::p2_catalog_raw_modifier(amendment,"state_tariff_import_add")*1'000'000)==-100000,
+          "canonical migration tariff exemption source changed");
+    struct Case{const char* migration;const char* trade;int mode;bool explicit_cap;ag::Q imp,exp;};
+    for(const auto x:std::array<Case,8>{{
+        {"migration_controls","mercantilism",0,false,50,20},
+        {"migration_controls","mercantilism",1,false,40,20},
+        {"migration_controls","mercantilism",2,false,50,20},
+        {"migration_controls","mercantilism",3,false,50,20},
+        {"no_migration_controls","mercantilism",1,false,50,20},
+        {"closed_borders","protectionism",1,false,40,50},
+        {"migration_controls","free_trade",1,false,0,0},
+        {"migration_controls","mercantilism",1,true,25,20}}}){
+        auto game=ag::start();
+        // Store the actual nominal order before closing any trade authority.
+        phasegh::World::Plan rate;
+        rate[9].push_back([](phasegh::Stage& st){st.phase_c().economic_order("HEAD","tariff",50);});
+        game.advance_day(rate);
+        if(std::string_view(x.migration)!="no_migration_controls"){
+            promulgate_service_law(game,"migration",x.migration);game.advance_day();
+        }
+        if(std::string_view(x.trade)!="protectionism"){
+            promulgate_service_law(game,"trade_policy",x.trade);game.advance_day();
+        }
+        if(x.explicit_cap){
+            const auto today=game.day_index();phasegh::World::Plan explicit_plan;
+            explicit_plan[9].push_back([today](phasegh::Stage& st){
+                auto& c=st.phase_c();phasec::P2Bill bill;
+                bill.id="exempt-explicit";bill.country="A";bill.proposer="HEAD";
+                bill.legal_basis="valley:charter";bill.effective_day=today+1;
+                bill.proposed_base={"exempt-explicit-law","A","trade_policy","national","mercantilism",bill.legal_basis};
+                bill.proposed_base.clauses.push_back({"explicit-import","A",phasec::P2ClauseKind::maximum_import_tariff_ppm,250000});
+                c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                c.p2_promulgate_bill(bill.id,"HEAD",today);
+            });
+            game.advance_day(explicit_plan);game.advance_day();
+        }
+        const auto today=game.day_index();
+        phasegh::World::Plan attach;
+        if(x.mode)attach[9].push_back([&](phasegh::Stage& st){
+            auto& c=st.phase_c();phasec::P2Bill bill;
+            bill.id="migration-exemption";bill.country="A";bill.proposer="HEAD";
+            bill.legal_basis="valley:charter";bill.effective_day=today+(x.mode==2?2:1);
+            bill.action=phasec::P2BillAction::attach_amendment;
+            const auto parent=x.mode==3?std::string("A:education_system"):
+                std::string_view(x.migration)=="no_migration_controls"?"A:migration":"service-statute:"+std::string(x.migration);
+            bill.proposed_amendment={amendment,parent,bill.legal_basis,"",
+                {{"exemption:clause","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+            c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+            c.p2_promulgate_bill(bill.id,"HEAD",today);
+        });
+        game.advance_day(attach);
+        ag::Q legal=-1;
+        phasegh::World::Plan read;
+        read[9].push_back([&](phasegh::Stage& st){legal=st.legal_import_tariff_ceiling("A");});
+        game.advance_day(read);
+        const auto& d=game.engine().base().core();const auto& c=d.core();
+        check(economy_of(game).duty==50&&c.p2_selected_law("A","migration")==x.migration&&
+              c.p2_selected_law("A","trade_policy")==x.trade&&
+              c.p2_amendment_active(amendment)==(x.mode==1||x.mode==3),
+              "actual tariff amendment fixture law or nominal order changed");
+        const auto projected=phasegh::domestic_rules(c,economy_of(game),d.state(),false);
+        check(legal==x.imp*10'000&&projected.tariff_rate(false)==x.imp&&
+              projected.tariff_rate(true)==x.exp,
+              "effective migration tariff import exemption omitted or leaked to export");
+        shipment(projected,x.imp,x.exp);
+    }
 }
 
 static void check_health_enactment(){
