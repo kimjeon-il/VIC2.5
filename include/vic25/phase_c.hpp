@@ -1824,6 +1824,13 @@ public:
         return p2_active_national_enactment_points(country,
             "amendment_homestead_acts","state_migration_pull_unincorporated_mult");
     }
+    [[nodiscard]] std::int64_t p2_nativist_migration_pull_ppm(
+            const std::string& country)const {
+        const auto law=p2_selected_law(country,"migration");
+        if(law!="no_migration_controls"&&law!="migration_controls")return 0;
+        return p2_active_national_enactment_points(country,
+            "amendment_nativist_labour_market","state_migration_pull_mult");
+    }
     [[nodiscard]] std::int64_t p2_art_academy_throughput_ppm(
             const std::string& country)const {
         return p2_active_national_enactment_points(country,
