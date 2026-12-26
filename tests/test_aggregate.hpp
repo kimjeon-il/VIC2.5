@@ -722,6 +722,100 @@ static void check_aggregate_direct_tax_rounding(){
           "double-rounding allocation overcharged a fractional cohort or changed existing tax rates");
 }
 
+// Consumption taxes settle on actual household deliveries, not cultural
+// row boundaries; business and public purchases are never taxable.
+static void check_aggregate_consumption_tax_rounding(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;opening.taxation="consumption_based_taxation";
+    opening.taxes=phasec::WageTaxLevel::very_high;
+    auto w=ag::start(opening);w.advance_day();
+    const auto day=w.day_index();phasegh::World::Plan plan;
+    plan[9].push_back([day](phasegh::Stage& s){
+        s.phase_c().set_executive_consumption_tax("A","HEAD","grain",true,day);
+    });
+    w.advance_day(plan);w.advance_day();
+    const auto& d=w.engine().base().core();
+    const auto law=phasegh::domestic_rules(d.core(),economy_of(w),d.state(),false);
+    check(law.taxable[ag::grain]&&law.goods_tax==350'000,"actual consumption-tax fixture");
+    struct Result {ag::Q tax{},first{},second{};};
+    const auto run=[&](bool split,bool reverse,bool partial){
+        society_test::Fixture f;auto& r=f.n.states[0];
+        const auto a=f.seed(0,ag::seekers,split?1:2,false);
+        const auto b=split?f.seed(0,ag::seekers,1,true):phaseb::Id{};
+        if(reverse)std::reverse(r.pop.begin(),r.pop.end());
+        r.collection=100;r.market[ag::grain].price=10;
+        ag::Book book;book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
+        for(std::size_t i=0;i<r.pop.size();++i)
+            if(r.pop[i].id==a||(b&&r.pop[i].id==b))
+                book.needs[i][ag::grain]=(split?1:2)*(partial?2:1);
+        if(partial){
+            book.inputs[ag::bakery][ag::grain]=2;
+            book.civil[ag::grain]=book.civil_requested[ag::grain]=2;
+            r.market[ag::grain].buy=8;r.market[ag::grain].taken=4;
+        }else r.market[ag::grain].buy=r.market[ag::grain].taken=2;
+        r.sites[ag::farm].produced=r.market[ag::grain].taken;
+        r.market[ag::grain].sell=r.market[ag::grain].sold=r.sites[ag::farm].produced;
+        const auto before=f.n.money();
+        ag::Observation today;ag::Q treasury=1000;
+        ag::settle(f.n,f.b,book,0,law,treasury,today);
+        Result got{f.n.flow.consumption};
+        for(const auto& p:r.pop)if(p.id==a)got.first=p.spent;
+        else if(b&&p.id==b)got.second=p.spent;
+        check(got.first+got.second==20+got.tax&&today.consumption==20,
+              "consumption tax did not use delivered household goods");
+        if(partial)check(f.n.flow.procurement==10&&r.sites[ag::bakery].cost==10,
+                         "consumption tax included business or public purchases");
+        else check(f.n.money()+got.tax==before&&r.sites[ag::farm].revenue==20,
+                   "consumption tax changed buyer cash or seller receipts");
+        return got;
+    };
+    const auto whole=run(false,false,false),split=run(true,false,false);
+    const auto reverse=run(true,true,false),partial=run(true,false,true);
+    check(whole.tax==7&&split.tax==7&&reverse.tax==7&&partial.tax==7&&
+          split.first==reverse.first&&split.second==reverse.second,
+          "consumption tax depended on POP division or undelivered goods");
+    // Old funded orders are not made unaffordable by the regional
+    // rounding. Extra tax units can only use actual remaining payer cash.
+    const auto funded_orders=[&](bool both_tight){
+        society_test::Fixture f;auto& r=f.n.states[0];
+        const auto poor=f.seed(0,ag::seekers,30,false);
+        const auto funded=f.seed(0,ag::seekers,30,true);
+        r.collection=100;
+        for(auto& q:r.market){q.price=100;q.fill=100;}
+        r.market[ag::grain].price=10;
+        for(auto& p:r.pop)if(p.id){p.cash=p.id==poor||both_tight?13:14;p.standard=12;}
+        ag::Book book;ag::consume(f.n,f.b,book,0,law);
+        for(std::size_t i=0;i<r.pop.size();++i)if(r.pop[i].id)
+            check(book.needs[i][ag::grain]==1,
+                  "regional tax rounding denied a previously affordable order");
+        for(auto& q:r.market)q.taken=q.buy;
+        ag::Observation today;ag::Q treasury=1000;
+        ag::settle(f.n,f.b,book,0,law,treasury,today);
+        check(f.n.flow.consumption==(both_tight?6:7)&&today.consumption==20&&
+              std::all_of(r.pop.begin(),r.pop.end(),[](const auto& p){return !p.id||p.cash==0;}),
+              "regional rounding failed affordable actual tax settlement");
+    };
+    funded_orders(false);funded_orders(true);
+    // With one active household the aggregate liability is the exact
+    // original two-stage floor, so no additional unit can be assessed.
+    society_test::Fixture single;
+    auto& only=single.n.states[0];
+    single.seed(0,ag::seekers,30,false);
+    only.collection=100;
+    for(auto& q:only.market){q.price=100;q.fill=100;}
+    only.market[ag::grain].price=10;
+    for(auto& p:only.pop)if(p.id){p.cash=13;p.standard=12;}
+    ag::Book single_book;ag::consume(single.n,single.b,single_book,0,law);
+    check(only.market[ag::grain].buy==1,
+          "single household cannot afford its exact rounded consumption tax");
+    for(auto& q:only.market)q.taken=q.buy;
+    ag::Observation single_today;ag::Q single_treasury=1000;
+    ag::settle(single.n,single.b,single_book,0,law,single_treasury,single_today);
+    check(single.n.flow.consumption==3&&single_today.consumption==10&&
+          std::all_of(only.pop.begin(),only.pop.end(),[](const auto& p){return !p.id||p.cash==0;}),
+          "single-household marginal funds changed at settlement");
+}
+
 // A restart decision must price the same freight, trade premium, funded
 // export budget and capacity that the re-opened centre actually settles.
 static void check_trade_restart_forecast(){
@@ -4045,6 +4139,7 @@ static void check_aggregate(){
     check_zero_capacity_route_access();
     check_traditionalism_market_price_impact();
     check_aggregate_direct_tax_rounding();
+    check_aggregate_consumption_tax_rounding();
     check_trade_restart_forecast();
     check_trade_forecast_statutory_payroll();
     check_aggregate_debt_attribution();
