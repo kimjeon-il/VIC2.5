@@ -282,6 +282,12 @@ inline P2SocialRights IntegratedWorld::p2_social_rights(
     rights.convert=!listed&&(*church!="state_atheism"||p2_religions_.contains("atheist"))&&
         p2_catalog_raw_modifier(source,keys.at(static_cast<unsigned>(view->level)))>0;
     rights.conversion_ppm+=ppm(source,"state_conversion_mult");
+    // The public-school amendment is a direct national rate, distinct
+    // from institutional school reach. Keep the existing conversion permit,
+    // target faith and unincorporated-region scaling unchanged.
+    if(p2_selected_law(country,"education_system")=="public_schools")
+        rights.conversion_ppm+=static_cast<int>(p2_active_national_enactment_points(
+            country,"amendment_church_organised_schools","state_conversion_mult"));
     if(p1_region_incorporated(view->region)==std::optional<bool>{false})
         rights.conversion_ppm/=10;
     return rights;
