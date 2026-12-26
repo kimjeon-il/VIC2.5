@@ -2509,6 +2509,159 @@ static void check_aggregate_production_research_evidence(){
     }
 }
 
+static void check_restricted_colonial_outsourcing(){
+    namespace ag=vic25::aggregate;
+    constexpr auto amendment_id="amendment_restricted_colonial_outsourcing";
+    const auto source=ag::Q(std::llround(phasec::p2_catalog_raw_modifier(
+        amendment_id,"building_unincorporated_throughput_add")*1'000'000.0));
+    const auto* canonical=phasec::p2_catalog_amendment(amendment_id);
+    check(source==-50000&&canonical&&canonical->parent=="law_regulatory_bodies"&&
+          phasec::p2_catalog_amendment_applies(*canonical,"law_colonial_exploitation")&&
+          phasec::p2_catalog_amendment_applies(*canonical,"law_colonial_resettlement")&&
+          !phasec::p2_catalog_amendment_applies(*canonical,"law_regulatory_bodies"),
+          "canonical outsourcing amendment rate or compatible parent changed");
+    const auto sector_rate=[](int site)->ag::Q{
+        const char* sector=ag::factory(site)?"manufacturing":
+            site==ag::plantation?"plantations":site==ag::logging?"logging":
+            site==ag::mine||site==ag::well?"mining":"";
+        return !*sector?0:ag::Q(std::llround(phasec::p2_catalog_raw_modifier(
+            "law_colonial_exploitation","building_group_bg_"+std::string(sector)+
+            "_unincorporated_throughput_add")*1'000'000.0));
+    };
+    struct Case{const char* name;const char* law;int mode;bool incorporated;};
+    for(const auto& x:std::array<Case,6>{{
+            {"resettlement-active","colonial_resettlement",1,false},
+            {"exploitation-active","colonial_exploitation",1,false},
+            {"pending","colonial_resettlement",2,false},
+            {"wrong-parent","colonial_resettlement",3,false},
+            {"incorporated","colonial_resettlement",1,true},
+            {"incompatible-colony","no_colonial_affairs",1,false}}}){
+        auto seed=ag::start();auto engine=seed.engine();
+        auto& d=engine.seed_geography().seed_core();auto& setup=d.seed_core();
+        d.seed_technology({"colonization",{},false});
+        d.seed_knowledge("A","colonization",phased::KnowledgeLevel::usable);
+        d.seed_technology({"labor_movement",{},false});
+        d.seed_knowledge("A","labor_movement",phased::KnowledgeLevel::usable);
+        setup.p2_seed_base({"outsourcing:colonization","A","colonization","national",
+            "law_"+std::string(x.law),"valley:charter"});
+        setup.p2_seed_base({"outsourcing:regulatory","A","labor_rights","national",
+            "law_regulatory_bodies","valley:charter"});
+        setup.p1_set_incorporation(ag::regions[0],x.incorporated);
+        setup.seed_region("outsourcing:foreign","B");
+        setup.p1_set_incorporation("outsourcing:foreign",false);
+        setup.seed_region("outsourcing:unknown","A");
+        auto w=daily::World::adopt(std::move(engine),seed.world_seed(),ag::origin);
+        const auto cash=w.engine().base().core().core().cash("A")+
+            w.engine().base().core().core().cash("SECTOR");
+        w.advance_day();
+        const auto today=w.day_index();phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& stage){
+            auto& c=stage.phase_c();phasec::P2Bill bill;
+            bill.id="outsourcing:"+std::string(x.name);bill.country="A";bill.proposer="HEAD";
+            bill.legal_basis="valley:charter";bill.effective_day=today+(x.mode==2?2:1);
+            bill.action=phasec::P2BillAction::attach_amendment;
+            bill.proposed_amendment={amendment_id,
+                x.mode==3?"outsourcing:regulatory":"outsourcing:colonization",
+                bill.legal_basis,"",{{"outsourcing:clause","A",
+                    phasec::P2ClauseKind::political_association_allowed,1}}};
+            c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+            c.p2_promulgate_bill(bill.id,"HEAD",today);
+        });
+        w.advance_day(plan);
+        std::array<std::array<ag::Q,ag::construction>,2> efficiency{};
+        for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i)
+            efficiency[k][i]=economy_of(w).states[k].sites[i].efficiency;
+        w.advance_day();
+        const auto& domain=w.engine().base().core();const auto& c=domain.core();
+        const auto& n=economy_of(w);
+        check(c.p2_selected_law("A","labor_rights")=="regulatory_bodies"&&
+              c.p2_selected_law("A","colonization")==x.law&&
+              c.p2_amendment_active(amendment_id)==(x.mode!=2),
+              "unexpected actual law or amendment state");
+        const auto eligible=x.mode==1&&!x.incorporated&&
+              std::string_view(x.law)!="no_colonial_affairs";
+        const auto expected_rate=[&](int site){
+            return (!x.incorporated&&std::string_view(x.law)=="colonial_exploitation"?
+                sector_rate(site):0)+(eligible?source:0);
+        };
+        const auto rules=phasegh::domestic_rules(c,n,domain.state(),false);
+        for(int i=0;i<ag::construction;++i){
+            const auto expected=expected_rate(i);
+            const auto projected=phasegh::colonial_recipe_throughput_ppm(c,ag::regions[0],i);
+            check(projected==expected&&rules.colonial_recipe_yield_ppm[0][i]==expected&&
+                  !rules.colonial_recipe_yield_ppm[1][i]&&
+                  !phasegh::colonial_recipe_throughput_ppm(c,"outsourcing:unknown",i)&&
+                  !phasegh::colonial_recipe_throughput_ppm(c,"outsourcing:foreign",i),
+                  "outsourcing direct rate not applied to exactly the lawful paid regional recipe");
+            const auto& r=n.states[0];const auto& site=r.sites[i];
+            const auto crew=n.jobs(c.people(),0,i);
+            const auto yielded=ag::output_at(i,site.advanced,crew,expected,expected<0);
+            if(crew)check(site.produced==ag::pct(yielded,efficiency[0][i])&&
+                          site.cost>=ag::payroll(r,c.people(),i),
+                          "actual paid output or payroll omitted outsourcing legal effect");
+        }
+        check(c.cash("A")+c.cash("SECTOR")==cash&&c.cash("SECTOR")==n.money(),
+              "outsourcing production altered cash conservation");
+        // A non-recipe service does not acquire an invented production yield.
+        check(!phasegh::colonial_recipe_throughput_ppm(c,ag::regions[0],ag::construction)&&
+              !phasegh::colonial_recipe_throughput_ppm(c,ag::regions[0],ag::office),
+              "outsourcing leaked beyond implemented paid recipe family");
+        // Exact same paid prospective crew and supplies; well included even
+        // before discovery in the normal campaign. No raw extraction path.
+        if(!eligible)continue;
+        const std::array<int,5> sites{ag::farm,ag::logging,ag::mine,ag::well,ag::fishery};
+        society_test::Fixture f;auto& local=f.n;auto& people=f.b;
+        auto& r=local.states[0];f.law=rules;f.law.anchors.clear();
+        local.priority=-1;r.iron=r.petroleum=r.timber=r.fishing=1;r.arable=1;r.survey=100;
+        for(auto site:sites){
+            r.sites[site].levels=1;r.sites[site].owner=ag::default_owners[site];
+            auto& owner=local.firms[r.sites[site].owner];owner.active=true;owner.cash=50'000;
+            f.seed(0,site,ag::jobs_per_level(site),false);
+        }
+        f.seed(1,ag::dependents,4,false);
+        auto neutral=local;auto neutral_people=people;auto neutral_law=f.law;
+        for(int i=0;i<ag::construction;++i)neutral_law.colonial_recipe_yield_ppm[0][i]-=source;
+        // Same pre-day source, check the explicit input reservations and
+        // the investment quote's paid-recipe output valuation as well.
+        auto quoted=local;auto quoted_people=people;
+        auto prior=neutral;auto prior_people=neutral_people;
+        ag::Book quoted_book{},prior_book{};
+        ag::produce(quoted,quoted_people,quoted_book,0,f.law);
+        ag::produce(prior,prior_people,prior_book,0,neutral_law);
+        for(auto site:sites){
+            check(quoted_book.inputs[site]==prior_book.inputs[site],
+                  "outsourcing changed the physical input order");
+            const auto staff=ag::jobs_per_level(site);
+            const auto& quote=r.market[ag::recipes[site].product];
+            const auto value=[&](ag::Q rate){
+                auto sales=ag::output_at(site,false,staff,rate,rate<0)*quote.price;
+                if(quote.sell)sales=ag::pct(sales,
+                    std::min<ag::Q>(100,15+ag::ratio(quote.sold,quote.sell)));
+                return sales;
+            };
+            check(ag::returns(r,site,false,f.law,0)-ag::returns(r,site,false,neutral_law,0)==
+                  value(expected_rate(site))-value(expected_rate(site)-source),
+                  "outsourcing forecast did not use the actual additive yield");
+        }
+        const auto before=local.money();
+        ag::day(local,people,f.law,0);ag::day(neutral,neutral_people,neutral_law,0);
+        const auto treasury_delta=[](const ag::Nation& n){
+            return n.flow.receipts()-n.flow.expenses()+n.flow.raised-n.flow.redeemed;
+        };
+        check(local.money()+treasury_delta(local)==before&&
+              neutral.money()+treasury_delta(neutral)==before,"paid outsourcing fixture lost cash");
+        for(auto site:sites){
+            const auto& now=r.sites[site];const auto& old=neutral.states[0].sites[site];
+            const auto crew=local.jobs(people,0,site);
+            check(crew==ag::jobs_per_level(site)&&crew==neutral.jobs(neutral_people,0,site)&&
+                  now.cost==old.cost&&ag::payroll(r,people,site)==ag::payroll(neutral.states[0],neutral_people,site)&&
+                  now.produced==ag::output_at(site,false,crew,expected_rate(site),expected_rate(site)<0)&&
+                  old.produced==ag::output_at(site,false,crew,expected_rate(site)-source,false),
+                  "paid outsourcing changed inputs, staff, compensation or applied yield incorrectly");
+        }
+    }
+}
+
 static void check_colonial_paid_recipe_scope(){
     namespace ag=vic25::aggregate;
     std::array<int,ag::construction> seen{};
@@ -4448,6 +4601,7 @@ static void check_aggregate(){
     check_aggregate_terakoya_direct_school();
     check_aggregate_tariff_treaty_forms();
     check_colonial_paid_recipe_scope();
+    check_restricted_colonial_outsourcing();
     check_partner_isolationism_upkeep_parity();
     check_aggregate_production_research_evidence();
     check_colonial_subsistence_scope();

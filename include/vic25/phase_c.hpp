@@ -1818,6 +1818,13 @@ public:
         return p2_active_national_enactment_points(country,
             "amendment_short_term_tax_cuts","state_tax_collection_mult");
     }
+    [[nodiscard]] std::int64_t p2_colonial_outsourcing_throughput_ppm(
+            const std::string& country)const {
+        const auto choice=p2_selected_law(country,"colonization");
+        if(choice!="colonial_exploitation"&&choice!="colonial_resettlement")return 0;
+        return p2_active_national_enactment_points(country,
+            "amendment_restricted_colonial_outsourcing","building_unincorporated_throughput_add");
+    }
     [[nodiscard]] std::int64_t p2_homestead_migration_pull_ppm(
             const std::string& country)const {
         if(p2_selected_law(country,"land_reform")!="homesteading")return 0;
