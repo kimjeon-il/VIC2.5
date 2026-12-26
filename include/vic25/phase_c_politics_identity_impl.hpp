@@ -261,6 +261,10 @@ inline P2SocialRights IntegratedWorld::p2_social_rights(
     };
     rights.assimilation_ppm+=terms->assimilation_bonus_ppm+
         ppm(p2_catalog_canonical_choice(*law),"state_assimilation_mult");
+    // The compatible education amendment is a direct rate, separate from
+    // institution reach and the existing cultural eligibility decision.
+    rights.assimilation_ppm+=static_cast<int>(p2_active_national_enactment_points(
+        country,"amendment_prussian_education","state_assimilation_mult"));
 
     const auto church=p2_selected_law(country,"church_and_state");
     if(!church||!p2_religions_.contains(view->religion))return rights;
