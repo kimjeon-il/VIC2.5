@@ -2309,6 +2309,18 @@ static void check_aggregate_production_research_evidence(){
 static void check_colonial_paid_recipe_scope(){
     namespace ag=vic25::aggregate;
     std::array<int,ag::construction> seen{};
+    const auto expected_modifier=[](int site)->ag::Q{
+        const char* sector=ag::factory(site)?"manufacturing":
+            site==ag::plantation?"plantations":site==ag::logging?"logging":
+            site==ag::mine||site==ag::well?"mining":"";
+        if(!*sector)return 0;
+        return static_cast<ag::Q>(std::llround(phasec::p2_catalog_raw_modifier(
+            "law_colonial_exploitation","building_group_bg_"+std::string(sector)+
+            "_unincorporated_throughput_add")*1'000'000.0));
+    };
+    check(expected_modifier(ag::logging)==200000&&expected_modifier(ag::mine)==200000&&
+          expected_modifier(ag::well)==200000&&expected_modifier(ag::fishery)==0,
+          "canonical colonial source rows differ");
     for(int target:{0,1}){
         auto seed=ag::start();
         auto engine=seed.engine();
@@ -2340,7 +2352,7 @@ static void check_colonial_paid_recipe_scope(){
                   "colonial production law changed before effective day");
             for(int k=0;k<2;++k)for(int i=0;i<ag::construction;++i){
                 const auto scoped=active&&k==target;
-                const ag::Q modifier=scoped?(ag::factory(i)?-100000:i==ag::plantation?200000:0):0;
+                const ag::Q modifier=scoped?expected_modifier(i):0;
                 check(phasegh::colonial_recipe_throughput_ppm(core,ag::regions[k],i)==modifier&&
                       phasegh::colonial_recipe_throughput_ppm(core,"foreign-colonial-recipe",i)==0&&
                       phasegh::colonial_recipe_throughput_ppm(core,"unknown-colonial-recipe",i)==0,
@@ -2360,6 +2372,44 @@ static void check_colonial_paid_recipe_scope(){
             }
             check(core.cash("A")+core.cash("SECTOR")==initial&&core.cash("SECTOR")==n.money(),
                   "colonial recipe yield created cash");
+            // Wells open only once petroleum is discovered. Replay an actual
+            // paid extraction fixture with the enacted bridge rules, preserving
+            // workers, materials and cash rather than relying on a zero site.
+            if(active&&phase==1&&target==0){
+                const auto run=[&](bool apply){
+                    society_test::Fixture f;auto& local=f.n;auto& workers=f.b;
+                    auto& r=local.states[0];
+                    f.law=phasegh::domestic_rules(core,n,w.engine().base().core().state(),false);
+                    f.law.anchors.clear();
+                    if(!apply)f.law.colonial_recipe_yield_ppm[0].fill(0);
+                    local.priority=-1;r.iron=r.petroleum=r.timber=r.fishing=1;r.survey=100;
+                    const std::array<int,4> sites{ag::logging,ag::mine,ag::well,ag::fishery};
+                    for(auto site:sites){
+                        r.sites[site].levels=1;r.sites[site].owner=ag::default_owners[site];
+                        auto& owner=local.firms[r.sites[site].owner];owner.active=true;owner.cash=50'000;
+                        f.seed(0,site,ag::jobs_per_level(site),false);
+                    }
+                    f.seed(1,ag::dependents,4,false);
+                    const auto before=local.money();
+                    ag::day(local,workers,f.law,0);
+                    const auto treasury=local.flow.receipts()-local.flow.expenses()+local.flow.raised-local.flow.redeemed;
+                    check(local.money()+treasury==before,"paid colonial extraction lost cash");
+                    std::array<ag::Q,4> costs{};
+                    for(std::size_t index=0;index<sites.size();++index){
+                        const auto site=sites[index];const auto& building=r.sites[site];
+                        const auto crew=local.jobs(workers,0,site);
+                        const auto expected=ag::output_at(site,false,crew,
+                            apply?expected_modifier(site):0);
+                        check(crew==ag::jobs_per_level(site)&&building.produced==expected,
+                            "paid colonial extraction output missed or duplicated direct yield");
+                        costs[index]=building.cost;
+                        if(apply&&expected_modifier(site))++seen[site];
+                    }
+                    return costs;
+                };
+                const auto neutral=run(false),legal=run(true);
+                check(neutral==legal,"colonial extraction changed paid input or wage cost");
+            }
         }
         // Full-funding same paid crew and equipment: legal yield changes
         // output in forecasts and production, not input quantities or pay.
@@ -2369,7 +2419,7 @@ static void check_colonial_paid_recipe_scope(){
         ag::Rules neutral,policy;
         neutral.minimum_wage=policy.minimum_wage=15;
         for(int i=0;i<ag::construction;++i)
-            policy.colonial_recipe_yield_ppm[target][i]=ag::factory(i)?-100000:i==ag::plantation?200000:0;
+            policy.colonial_recipe_yield_ppm[target][i]=expected_modifier(i);
         ag::Book book{},legal_book{};
         ag::produce(old,people,book,target,neutral);
         ag::produce(adjusted,adjusted_people,legal_book,target,policy);
@@ -2397,8 +2447,14 @@ static void check_colonial_paid_recipe_scope(){
         check(old.money()==adjusted.money(),"colonial physical production altered funding");
     }
     for(int i=0;i<ag::construction;++i)
-        if(ag::factory(i)||i==ag::plantation)check(seen[i]>0,"colonial actual fixture missing paid legal family");
+        if(expected_modifier(i))check(seen[i]>0,"colonial actual fixture missing paid legal family");
     ag::Rules combined;combined.agricultural_yield_ppm[ag::plantation]=100000;
+    combined.agricultural_yield_ppm[ag::mine]=100000;
+    combined.colonial_recipe_yield_ppm[0][ag::mine]=200000;
+    const auto mining_jobs=ag::jobs_per_level(ag::mine,false);
+    check(ag::regional_recipe_output(combined,0,ag::mine,false,mining_jobs)==175&&
+          ag::regional_recipe_output(combined,1,ag::mine,false,mining_jobs)==148,
+          "national and colonial mining multipliers were not added once");
     combined.colonial_recipe_yield_ppm[0][ag::plantation]=200000;
     check(ag::regional_recipe_output(combined,0,ag::plantation,false,32)==149&&
           ag::regional_recipe_output(combined,1,ag::plantation,false,32)==126&&
