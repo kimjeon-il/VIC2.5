@@ -479,6 +479,144 @@ static void check_prussian_education_assimilation(){
     }
 }
 
+static void check_nativist_wage_amendment(){
+    namespace ag=vic25::aggregate;
+    constexpr auto amendment="amendment_nativist_labour_market";
+    constexpr std::array keys{
+        "country_wage_violent_hostility_mult","country_wage_cultural_erasure_mult",
+        "country_wage_open_prejudice_mult","country_wage_second_rate_citizen_mult"};
+    const auto* source=phasec::p2_catalog_amendment(amendment);
+    check(source&&phasec::p2_catalog_amendment_applies(*source,"migration_controls")&&
+          phasec::p2_catalog_amendment_applies(*source,"no_migration_controls"),
+          "canonical wage amendment parent changed");
+    for(const auto* key:keys)
+        check(std::llround(phasec::p2_catalog_raw_modifier(amendment,key)*1'000'000)==-50000,
+            "canonical direct wage amendment rate differs");
+    struct Case{const char* migration;int mode;bool floor;};
+    // All places, resident identifiers and culture/faith combinations
+    // below are synthetic game fixture labels, not real populations.
+    for(const auto x:std::array<Case,8>{{
+        {"migration_controls",0,false},{"migration_controls",1,false},
+        {"migration_controls",2,false},{"migration_controls",3,false},
+        {"closed_borders",1,false},{"no_migration_controls",1,false},
+        {"migration_controls",0,true},{"migration_controls",1,true}}}){
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();geo.seed_province(1,"HOME","A");
+        geo.seed_unit(1,"A","DISTRICT");geo.seed_assignment(1,1);
+        auto& c=geo.seed_core().seed_core();
+        c.seed_actor("A",1000);c.seed_actor("EMP",10000);
+        c.seed_government("A","HEAD","PM",5,3);
+        c.seed_country_income_tax("A",0);
+        c.seed_p1_constitution("A",{phasec::P1GovernancePrinciple::monarchy,
+            phasec::P1PowerDistribution::autocracy,phasec::P1LegislatureKind::none,"fixture"});
+        c.p2_seed_base({"citizen","A","citizenship","national","law_cultural_exclusion","fixture"});
+        c.p2_seed_base({"church","A","church_and_state","national","law_state_religion","fixture"});
+        c.p2_seed_base({"migration","A","migration","national","law_"+std::string(x.migration),"fixture"});
+        if(x.floor)c.p2_seed_base({"wage-floor","A","wages_trade","national","statutory-wage-floor","fixture",
+            phasec::P2NormTier::statute,{{"minimum","A",phasec::P2ClauseKind::minimum_monthly_contract_wage,2480}}});
+        c.p2_seed_culture({"P",{"H"},{"HF"},{"L"},{"LF"},{"T"},{}});
+        c.p2_seed_culture({"F0",{"OH"},{"OHF"},{"OL"},{"OLF"},{"OT"},{}});
+        c.p2_seed_culture({"F1",{"OH"},{"HF"},{"OL"},{"OLF"},{"OT"},{}});
+        c.p2_seed_culture({"F2",{"H"},{"HF"},{"OL"},{"OLF"},{"OT"},{}});
+        c.p2_seed_culture({"F3",{"H"},{"HF"},{"OL"},{"LF"},{"OT"},{}});
+        c.p2_seed_religion({"R",{"RF"},{"RFG"}});
+        c.p2_seed_religion({"S",{"SF"},{"SFG"}});
+        c.p2_seed_national_identity({"A",{"P"},{"R"}});
+        auto& pop=c.seed_population();
+        std::array<phaseb::Id,5> ids{};
+        std::array<std::string,5> wallets{};
+        for(int i=0;i<5;++i){
+            auto dem=pop.demographic_profile({"HOME",23640,phaseb::Sex::female,
+                i==4?"P":"F"+std::to_string(i),i==4?"R":"S","citizen","free",
+                pop.default_health(),phaseb::Service::civilian});
+            auto eco=pop.economic_profile({"HOME","worker","wage","employee",pop.default_education()});
+            auto household=pop.household_profile({"HOME","fixture:"+std::to_string(i),"shared",10});
+            ids[i]=pop.seed_population(dem,eco,household,10);
+            wallets[i]="HH:"+std::to_string(household);
+        }
+        auto world=daily::World::adopt(std::move(gh),19);
+        const auto day=world.day_index();phasegh::World::Plan attach;
+        if(x.mode)attach[9].push_back([&](phasegh::Stage& st){
+            auto& live=st.phase_c();phasec::P2Bill bill;
+            bill.id="fixture:wages";bill.country="A";bill.proposer="PM";
+            bill.legal_basis="fixture";bill.effective_day=day+(x.mode==2?2:1);
+            bill.action=phasec::P2BillAction::attach_amendment;
+            bill.proposed_amendment={amendment,x.mode==3?"citizen":"migration",
+                bill.legal_basis,"",{{"wage:clause","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+            live.p2_submit_bill(bill,day);live.p2_approve_bill(bill.id,{});
+            live.p2_promulgate_bill(bill.id,"HEAD",day);
+        });
+        world.advance_day(attach);
+        const bool applied=x.mode==1&&std::string_view(x.migration)!="closed_borders";
+        constexpr std::array<int,5> base{70,80,90,100,105};
+        std::array<ag::Q,5> contract{};
+        const auto today=world.day_index();phasegh::World::Plan work;
+        work[2].push_back([&](phasegh::Stage& st){
+            auto& live=st.phase_c();
+            check(live.p2_amendment_active(amendment)==(x.mode==1||x.mode==3),
+                "actual wage amendment activation state differs");
+            for(int i=0;i<5;++i){
+                const auto view=live.p2_acceptance("A",ids[i],"HOME");
+                const auto terms=live.p2_acceptance_effect("A",ids[i]);
+                const auto rights=live.p2_social_rights("A",ids[i],"HOME");
+                check(view&&terms&&rights.known&&static_cast<int>(view->level)==i,
+                    "fictional wage fixture has wrong existing acceptance tier");
+                const int expected=base[i]-(applied&&i<4?5:0);
+                const int religious=i==4?10:-10;
+                check(terms->wage_ppm==expected*10000&&
+                      rights.wage_ppm==(expected+religious)*10000,
+                      "effective direct wage amendment omitted or leaked");
+                contract[i]=std::max<ag::Q>(x.floor?2480:0,31*expected);
+                live.hire(ids[i],2,"EMP",3100);
+                // The same live legal rights feed the aggregate's normal
+                // hiring and funded production payroll; no policy or tax
+                // exemptions are invented by this test.
+                for(const ag::Q minimum:{15,29}){
+                    society_test::Fixture f;auto& r=f.n.states[0];
+                    const auto worker=f.seed(0,ag::farm,4,false);
+                    f.n.days=1;r.arable=1;r.sites[ag::farm].levels=1;
+                    r.sites[ag::farm].owner=ag::estates;r.sites[ag::farm].wage=40;
+                    f.n.firms[ag::estates].active=true;f.n.firms[ag::estates].cash=10000;
+                    f.law.minimum_wage=minimum;
+                    f.law.rights[{0,"valley","local"}]=rights;
+                    ag::labor(f.n,f.b,0,f.law);
+                    const auto per=std::max(minimum,ag::Q((40*(expected+religious)+50)/100));
+                    const auto before=f.n.money();
+                    ag::Book book;ag::produce(f.n,f.b,book,0,f.law);
+                    check(f.b.employed(worker)==4&&r.sites[ag::farm].cost==4*per&&
+                        r.sites[ag::farm].produced>0&&
+                        f.n.money()+ag::cost(r,book.inputs[ag::farm])==before,
+                        "actual aggregate funded wage or cash floor conservation differs");
+                    for(const auto& cell:r.pop)if(cell.id==worker)
+                        check(cell.pay==per&&cell.income==4*per,
+                              "actual aggregate household wage not delivered");
+                }
+            }
+        });
+        work[5].push_back([&](phasegh::Stage& st){
+            auto& live=st.phase_c();
+            for(int i=0;i<5;++i)
+                live.phase_time_accrue_live_contract_wage(ids[i],"EMP",
+                    "wage:"+std::to_string(i),1,31,today);
+            live.phase_time_settle_wage_arrears(today);
+        });
+        world.advance_day(work);
+        const auto& live=world.engine().base().core().core();
+        ag::Q total=0;
+        for(int i=0;i<5;++i){
+            const auto* job=live.people().job(ids[i]);
+            const auto gross=daily_budget::increment(2*contract[i],1,31);
+            check(job&&job->count==2&&job->wage_per_month==contract[i]&&
+                live.cash(wallets[i])==gross,
+                "actual detailed new contract or paid wage floor differs");
+            total+=gross;
+        }
+        check(live.cash("EMP")==10000-total&&!live.outstanding_worker_wages("EMP")&&
+              live.cash("A")==1000&&live.people().population()==50,
+              "detailed wage settlement lost cash, population or left arrears");
+    }
+}
+
 static void check_school_identity_effects(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -4828,6 +4966,7 @@ static void check_aggregate(){
     check_church_organised_school_conversion();
     check_orthodox_direct_conversion();
     check_prussian_education_assimilation();
+    check_nativist_wage_amendment();
     auto world=aggregate::start();
     check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();

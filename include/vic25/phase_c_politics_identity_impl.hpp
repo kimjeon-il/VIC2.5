@@ -237,6 +237,17 @@ inline std::optional<P2AcceptanceView> IntegratedWorld::p2_acceptance(
     return P2AcceptanceView{country,pop.culture,pop.religion,location,
                             static_cast<int>(score),level};
 }
+// Existing game catalogue has four direct wage-tier rows and no
+// full-acceptance row. Both employment consumers share that exact lookup.
+inline const char* p2_nativist_wage_key(P2AcceptanceLevel level) {
+    static constexpr std::array keys{
+        "country_wage_violent_hostility_mult",
+        "country_wage_cultural_erasure_mult",
+        "country_wage_open_prejudice_mult",
+        "country_wage_second_rate_citizen_mult"};
+    const auto index=static_cast<unsigned>(level);
+    return index<keys.size()?keys[index]:nullptr;
+}
 inline P2SocialRights IntegratedWorld::p2_social_rights(
         const std::string& country,Id slice,const std::string& region)const {
     P2SocialRights rights;
@@ -253,6 +264,9 @@ inline P2SocialRights IntegratedWorld::p2_social_rights(
     rights.government=terms->government;
     rights.military=terms->military;
     rights.wage_ppm=terms->wage_ppm;
+    if(const auto* key=p2_nativist_wage_key(view->level))
+        rights.wage_ppm+=static_cast<int>(p2_active_national_enactment_points(
+            country,"amendment_nativist_labour_market",key));
     rights.homeland=culture.homelands.contains(view->region);
     rights.primary=nation.primary_cultures.contains(view->culture);
     rights.assimilate=terms->assimilate&&!rights.homeland&&!rights.primary;
@@ -308,7 +322,12 @@ IntegratedWorld::p2_acceptance_effect(
     if(!view)return std::nullopt;
     const auto law=p2_selected_law(country,"citizenship");
     if(!law)return std::nullopt;
-    return p2_acceptance_law_effect(*law,view->level);
+    auto effect=p2_acceptance_law_effect(*law,view->level);
+    if(effect)
+        if(const auto* key=p2_nativist_wage_key(view->level))
+            effect->wage_ppm+=static_cast<int>(p2_active_national_enactment_points(
+                country,"amendment_nativist_labour_market",key));
+    return effect;
 }
 inline bool IntegratedWorld::p2_citizenship_vote_allowed(
         const std::string& country,Id slice)const {
