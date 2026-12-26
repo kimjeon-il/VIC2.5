@@ -174,6 +174,92 @@ static void check_wage_support_enactment(){
 
 // Follow the campaign's staffed school rates into the same month-end
 // calculation, using matched eligible groups rather than PORT's homeland.
+static void check_church_organised_school_conversion(){
+    namespace ag=vic25::aggregate;
+    auto base=ag::start();base.advance_day();
+    constexpr auto amendment_id="amendment_church_organised_schools";
+    const auto source=ag::Q(std::llround(phasec::p2_catalog_raw_modifier(
+        amendment_id,"state_conversion_mult")*1'000'000.0));
+    check(source==50000,"canonical direct conversion rate differs");
+    struct Control { const char* name;int mode;bool unincorporated; };
+    for(const auto x:std::array<Control,5>{{
+            {"active",1,false},{"pending",2,false},{"wrong-parent",3,false},
+            {"active-unincorporated",1,true},{"neutral-unincorporated",0,true}}}){
+        auto w=base;const auto today=w.day_index();
+        phasegh::World::Plan plan;
+        plan[9].push_back([&](phasegh::Stage& stage){
+            auto& c=stage.phase_c();
+            if(x.unincorporated)c.p1_set_incorporation(ag::regions[0],false);
+            if(!x.mode)return;
+            phasec::P2Bill bill;
+            bill.id="school-conversion:"+std::string(x.name);bill.country="A";bill.proposer="HEAD";
+            bill.legal_basis="valley:charter";bill.effective_day=today+(x.mode==2?2:1);
+            bill.action=phasec::P2BillAction::attach_amendment;
+            bill.proposed_amendment={amendment_id,
+                x.mode==3?"A:migration":"A:education_system",bill.legal_basis,"",
+                {{"school:clause","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+            c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+            c.p2_promulgate_bill(bill.id,"HEAD",today);
+        });
+        w.advance_day(plan);w.advance_day();
+        const auto& d=w.engine().base().core();const auto& c=d.core();
+        check(c.p2_amendment_active(amendment_id)==(x.mode==1||x.mode==3),
+            "school amendment not in expected effective legal state");
+        check(c.p2_selected_law("A","education_system")=="public_schools"&&
+              c.p2_selected_law("A","church_and_state")=="freedom_of_conscience",
+              "fixture changed public school or church eligibility law");
+        const auto rules=phasegh::domestic_rules(c,*c.national_economy(),d.state(),true);
+        check(rules.conversion[0]==0,"public schools unexpectedly supply institutional conversion");
+        bool seen=false,seen_state=false;
+        for(const auto& [id,row]:c.people().slices()){
+            const auto& dem=c.people().demographic(row.key.demographic);
+            if(dem.region!=ag::regions[0])continue;
+            const auto rights=c.p2_social_rights("A",id,dem.region);
+            if(dem.religion=="local"){
+                check(!rights.convert,"the amendment newly permitted state-faith conversion");
+                seen_state=true;
+            }
+            if(!rights.convert||dem.religion!="tide")continue;
+            const auto expected=(1'000'000+(x.mode==1?source:0))/(x.unincorporated?10:1);
+            check(rights.conversion_ppm==expected,"effective Church-organised Schools direct conversion omitted");
+            const auto found=rules.rights.find({0,dem.culture,dem.religion});
+            check(found!=rules.rights.end()&&found->second.conversion_ppm==expected,
+                  "actual aggregate rights omitted conversion rate");
+            society_test::Fixture f;f.law.participation=0;
+            const auto slice=f.seed(0,ag::dependents,12,true);
+            auto& supplied=f.law.rights[{0,"coastal","tide"}];
+            supplied=rights;
+            // Isolate religious conversion from a separate assimilation
+            // entitlement using the same actual law-backed rate and permit.
+            supplied.assimilate=false;
+            f.law.conversion[0]=rules.conversion[0];
+            ag::population_close(f.n,f.b,f.law);
+            for(const auto& cell:f.n.states[0].pop)if(cell.id==slice)
+                check(cell.convert_credit==12*expected/500,
+                      "actual month-end religious conversion credit missed direct modifier");
+            f.verify();
+            // A cohort with accrued fractional conversion immediately
+            // below the ordinary threshold crosses it only with the
+            // effective amendment. Check an actual resident transfer.
+            society_test::Fixture crossing;crossing.law.participation=0;
+            const auto prior=crossing.seed(0,ag::dependents,12,true);
+            crossing.law.rights[{0,"coastal","tide"}]=supplied;
+            const auto ordinary=1'000'000/(x.unincorporated?10:1);
+            const auto increment=source/(x.unincorporated?10:1);
+            for(auto& cell:crossing.n.states[0].pop)if(cell.id==prior)
+                cell.convert_credit=1'000'000-12*(ordinary+increment/2)/500;
+            ag::population_close(crossing.n,crossing.b,crossing.law);
+            const auto moved=x.mode==1?1:0;
+            check(crossing.n.states[0].converted==moved&&
+                  crossing.count(0,ag::dependents,"coastal","local")==moved&&
+                  crossing.count(0,ag::dependents,"coastal","tide")==12-moved,
+                  "effective direct conversion failed actual threshold transition");
+            crossing.verify();seen=true;break;
+        }
+        check(seen&&seen_state,"fixture lacks actual permitted and nonpermitted local faith controls");
+    }
+}
+
 static void check_school_identity_effects(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -4295,6 +4381,7 @@ static void check_aggregate(){
     check_directional_tariff_ceiling();
     check_aggregate_consumption_tax_order();
     check_school_identity_effects();
+    check_church_organised_school_conversion();
     auto world=aggregate::start();
     check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();
