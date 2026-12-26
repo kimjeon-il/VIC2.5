@@ -377,6 +377,108 @@ static void check_orthodox_direct_conversion(){
     }
 }
 
+static void check_prussian_education_assimilation(){
+    namespace ag=vic25::aggregate;
+    constexpr auto amendment="amendment_prussian_education";
+    const auto* source=phasec::p2_catalog_amendment(amendment);
+    const auto delta=ag::Q(std::llround(phasec::p2_catalog_raw_modifier(
+        amendment,"state_assimilation_mult")*1'000'000.0));
+    check(source&&delta==100000,"canonical education direct assimilation source changed");
+    for(const std::string choice:{"public_schools","religious_schools","private_schools"}){
+        check(phasec::p2_catalog_amendment_applies(*source,choice),
+            "canonical education amendment compatible law changed");
+        for(int mode:{0,1,2,3}){
+            phasegh::World gh(24000);
+            auto& geo=gh.seed_geography();
+            geo.set_dataset("education-amendment-fictional-fixture");
+            geo.seed_province(1,"VALLEY","A");
+            geo.seed_unit(1,"A","VALLEY");geo.seed_assignment(1,1);
+            auto& c=geo.seed_core().seed_core();
+            c.seed_actor("A",500);c.seed_government("A","HEAD","PRIME",5,3);
+            c.seed_p1_constitution("A",{phasec::P1GovernancePrinciple::monarchy,
+                phasec::P1PowerDistribution::autocracy,phasec::P1LegislatureKind::none,"fixture"});
+            c.p2_seed_culture({"primary",{"heritage"},{"heritage-family"},{"language"},
+                {"language-family"},{"custom"},{"VALLEY"}});
+            c.p2_seed_culture({"other",{"heritage"},{"heritage-family"},{"other-language"},
+                {"language-family"},{"other-custom"},{"OTHER"}});
+            c.p2_seed_culture({"local-minority",{"heritage"},{"heritage-family"},{"other-language"},
+                {"language-family"},{"other-custom"},{"VALLEY"}});
+            c.p2_seed_religion({"faith",{},{}});
+            c.p2_seed_national_identity({"A",{"primary"},{"faith"}});
+            c.p1_set_incorporation("VALLEY",true);
+            c.p2_seed_base({"fixture:citizenship","A","citizenship","national",
+                "law_cultural_exclusion","fixture"});
+            c.p2_seed_base({"fixture:church","A","church_and_state","national",
+                "law_freedom_of_conscience","fixture"});
+            c.p2_seed_base({"fixture:education","A","education_system","national",
+                "law_"+choice,"fixture"});
+            auto& b=c.seed_population();
+            const auto make=[&](std::string culture){
+                auto dem=phaseb::Demographic{"VALLEY",23640,phaseb::Sex::female,
+                    std::move(culture),"faith","citizen","free",b.default_health(),
+                    phaseb::Service::civilian};
+                const auto e=ag::economy_for(b,0,ag::dependents,0,{});
+                const auto h=b.household_profile({"VALLEY","dependents","aggregate",1});
+                return b.seed_population(b.demographic_profile(dem),e,h,12);
+            };
+            const auto primary=make("primary"),other=make("other"),local=make("local-minority");
+            auto world=daily::World::adopt(std::move(gh),19);
+            const auto& before=world.engine().base().core().core();
+            const auto ordinary=before.p2_social_rights("A",other,"VALLEY");
+            check(ordinary.known&&ordinary.assimilate&&!ordinary.homeland,
+                "fictional ordinary legal eligibility missing");
+            if(mode){
+                const auto today=world.day_index();phasegh::World::Plan plan;
+                plan[9].push_back([&](phasegh::Stage& stage){
+                    auto& c=stage.phase_c();phasec::P2Bill bill;
+                    bill.id="fixture:education-amendment";bill.country="A";bill.proposer="PRIME";
+                    bill.legal_basis="fixture";bill.effective_day=today+(mode==2?2:1);
+                    bill.action=phasec::P2BillAction::attach_amendment;
+                    bill.proposed_amendment={amendment,mode==3?"fixture:citizenship":"fixture:education",
+                        bill.legal_basis,"",{{"education:clause","A",
+                            phasec::P2ClauseKind::political_association_allowed,1}}};
+                    c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                    c.p2_promulgate_bill(bill.id,"HEAD",today);
+                });
+                world.advance_day(plan);world.advance_day();
+            }else{world.advance_day();world.advance_day();}
+            const auto& live=world.engine().base().core().core();
+            check(live.p2_amendment_active(amendment)==(mode==1||mode==3)&&
+                live.p2_selected_law("A","education_system")==choice,
+                "actual education amendment effective state differs");
+            const auto rights=live.p2_social_rights("A",other,"VALLEY");
+            check(rights.assimilate&&!rights.homeland&&
+                !live.p2_social_rights("A",primary,"VALLEY").assimilate&&
+                !live.p2_social_rights("A",local,"VALLEY").assimilate,
+                "education amendment changed prior eligibility");
+            const auto expected=ordinary.assimilation_ppm+(mode==1?delta:0);
+            check(rights.assimilation_ppm==expected,
+                "effective education amendment direct civilian assimilation omitted or leaked");
+            // Exercise actual resident credit with unchanged independent school reach.
+            for(const ag::Q institutional_rate:{0,200000}){
+                auto pop=live.people();ag::Nation n;ag::Rules rules;
+                n.population_at_start=pop.population();rules.primary="primary";rules.faith="faith";
+                rules.participation=0;rules.assimilation[0]=institutional_rate;
+                for(const auto id:{primary,other,local}){
+                    const auto demo=ag::identity(pop,id);
+                    auto& r=n.states[0];
+                    auto& cell=r.pop[ag::destination(r,pop,ag::dependents,0,demo)];
+                    cell.id=id;cell.cash=600;cell.week_income=132;
+                    rules.rights[{0,demo.culture,demo.religion}]=live.p2_social_rights("A",id,"VALLEY");
+                }
+                const auto cash=n.money(),population=pop.population();
+                ag::population_close(n,pop,rules);
+                check(n.money()==cash&&pop.population()==population+n.births-n.deaths,
+                    "native education transition lost cash or population");
+                for(const auto& cell:n.states[0].pop)if(cell.id){
+                    check(cell.assimilate_credit==(cell.id==other?12*(expected+institutional_rate)/500:0),
+                        "actual education credit or eligibility differs");
+                }
+            }
+        }
+    }
+}
+
 static void check_school_identity_effects(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -4654,6 +4756,7 @@ static void check_aggregate(){
     check_school_identity_effects();
     check_church_organised_school_conversion();
     check_orthodox_direct_conversion();
+    check_prussian_education_assimilation();
     auto world=aggregate::start();
     check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();
