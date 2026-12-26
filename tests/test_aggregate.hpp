@@ -260,6 +260,123 @@ static void check_church_organised_school_conversion(){
     }
 }
 
+static void check_orthodox_direct_conversion(){
+    namespace ag=vic25::aggregate;
+    constexpr auto amendment_id="amendment_orthodox_conversions";
+    const auto* a=phasec::p2_catalog_amendment(amendment_id);
+    const auto delta=ag::Q(std::llround(phasec::p2_catalog_raw_modifier(
+        amendment_id,"state_conversion_mult")*1'000'000.0));
+    check(a&&a->possible_country_tags=="UBD"&&
+          phasec::p2_catalog_amendment_applies(*a,"freedom_of_conscience")&&delta==-100000,
+          "canonical Orthodox Conversions direct UBD source changed");
+    struct Case{const char* country;int mode;bool incorporated;};
+    for(const auto x:std::array<Case,7>{{
+            {"UBD",0,true},{"UBD",1,true},{"UBD",2,true},{"UBD",3,true},
+            {"XYZ",1,true},{"UBD",1,false},{"UBD",0,false}}}){
+        const std::string country=x.country;
+        phasegh::World gh(24000);
+        auto& geo=gh.seed_geography();
+        geo.set_dataset("orthodox-conversion-fixture");
+        geo.seed_province(1,"VALLEY",country);
+        geo.seed_unit(1,country,"VALLEY");
+        geo.seed_assignment(1,1);
+        auto& c=geo.seed_core().seed_core();
+        c.seed_actor(country,500);
+        c.seed_government(country,"HEAD","PRIME",5,3);
+        c.seed_p1_constitution(country,{phasec::P1GovernancePrinciple::monarchy,
+            phasec::P1PowerDistribution::autocracy,phasec::P1LegislatureKind::none,
+            "fixture:constitution"});
+        c.p2_seed_culture({"primary",{"local-h"},{"local-hg"},{"local-language"},
+            {"local-lang-group"},{"local-custom"},{"VALLEY"}});
+        c.p2_seed_culture({"minority",{"other-h"},{"other-hg"},{"other-language"},
+            {"other-lang-group"},{"other-custom"},{"OTHER"}});
+        c.p2_seed_religion({"protestant",{"reformed"},{"christian"}});
+        c.p2_seed_religion({"orthodox",{"eastern"},{"christian"}});
+        c.p2_seed_national_identity({country,{"primary"},{"protestant"}});
+        c.p1_set_incorporation("VALLEY",x.incorporated);
+        c.p2_seed_base({"fixture:citizenship",country,"citizenship","national",
+            "law_cultural_exclusion","fixture:constitution"});
+        c.p2_seed_base({"fixture:church",country,"church_and_state","national",
+            "law_freedom_of_conscience","fixture:constitution"});
+        auto& pop=c.seed_population();
+        const auto make=[&](std::string culture,std::string religion){
+            auto dem=phaseb::Demographic{"VALLEY",23640,phaseb::Sex::female,
+                std::move(culture),std::move(religion),"citizen","free",pop.default_health(),
+                phaseb::Service::civilian};
+            phaseb::Education ed;
+            const auto e=ag::economy_for(pop,0,ag::dependents,0,ed);
+            const auto h=pop.household_profile({"VALLEY","dependents","aggregate",1});
+            return pop.seed_population(pop.demographic_profile(dem),e,h,12);
+        };
+        const auto primary=make("primary","protestant"),other=make("minority","orthodox");
+        auto world=daily::World::adopt(std::move(gh),19);
+        if(x.mode){
+            const auto today=world.day_index();phasegh::World::Plan plan;
+            plan[9].push_back([&](phasegh::Stage& stage){
+                auto& c=stage.phase_c();phasec::P2Bill bill;
+                bill.id="fixture:orthodox";bill.country=country;bill.proposer="PRIME";
+                bill.legal_basis="fixture:constitution";bill.effective_day=today+(x.mode==2?2:1);
+                bill.action=phasec::P2BillAction::attach_amendment;
+                bill.proposed_amendment={amendment_id,
+                    x.mode==3?"fixture:citizenship":"fixture:church",
+                    bill.legal_basis,"",{{"orthodox:clause",country,
+                        phasec::P2ClauseKind::political_association_allowed,1}}};
+                c.p2_submit_bill(bill,today);c.p2_approve_bill(bill.id,{});
+                c.p2_promulgate_bill(bill.id,"HEAD",today);
+            });
+            world.advance_day(plan);world.advance_day();
+        }else{world.advance_day();world.advance_day();}
+        const auto& live=world.engine().base().core().core();
+        const auto rights=live.p2_social_rights(country,other,"VALLEY");
+        check(rights.known&&rights.convert&&
+              !live.p2_social_rights(country,primary,"VALLEY").convert,
+              "actual national law did not preserve permitted and excluded faiths");
+        check(live.p2_amendment_active(amendment_id)==(x.mode==1||x.mode==3)&&
+              live.p2_selected_law(country,"church_and_state")=="freedom_of_conscience",
+              "actual ordinary effective national amendment state differs");
+        const bool applied=country=="UBD"&&x.mode==1;
+        const auto ordinary=1'000'000/(x.incorporated?1:10);
+        const auto expected=ordinary+(applied?delta:0)/(x.incorporated?1:10);
+        check(rights.conversion_ppm==expected,"actual national Orthodox Conversions direct rate omitted or leaked");
+        // The existing aggregate monthly transition consumes the actual
+        // UBD or wrong-country native rights and resident registry, never
+        // an A-country legal proxy. Keep conversion eligibility unchanged.
+        for(bool crossing:{false,true}){
+            auto b=live.people();ag::Nation n;ag::Rules rules;
+            n.population_at_start=b.population();rules.faith="protestant";rules.primary="primary";
+            rules.participation=0;
+            for(const auto id:{primary,other}){
+                auto& r=n.states[0];const auto demo=ag::identity(b,id);
+                auto& cell=r.pop[ag::destination(r,b,ag::dependents,0,demo)];
+                cell.id=id;cell.cash=600;cell.week_income=132;
+                auto legal=live.p2_social_rights(country,id,"VALLEY");
+                legal.assimilate=false; // isolate conversion from separate assimilation
+                rules.rights[{0,demo.culture,demo.religion}]=legal;
+                if(crossing&&id==other)
+                    cell.convert_credit=1'000'000-12*(ordinary+delta/(x.incorporated?2:20))/500;
+            }
+            const auto total=n.money(),population=b.population();
+            ag::population_close(n,b,rules);
+            check(n.money()==total&&b.population()==population+n.births-n.deaths,
+                  "native resident conversion lost cash or population");
+            if(!crossing){
+                ag::Q credit=-1;
+                for(const auto& cell:n.states[0].pop)if(cell.id==other)credit=cell.convert_credit;
+                check(credit==12*expected/500,"actual monthly conversion credit disagrees with native rights");
+            }else{
+                const auto expected_moved=applied?0:1;
+                ag::Q converted=0;
+                for(const auto& cell:n.states[0].pop)if(cell.id&&
+                   ag::identity(b,cell.id).culture=="minority"&&
+                   ag::identity(b,cell.id).religion=="protestant")
+                    converted+=b.slice(cell.id).count;
+                check(n.states[0].converted==expected_moved&&converted==expected_moved,
+                      "actual monthly conversion threshold disagrees with direct national modifier");
+            }
+        }
+    }
+}
+
 static void check_school_identity_effects(){
     namespace ag=vic25::aggregate;
     auto world=ag::start();
@@ -4382,6 +4499,7 @@ static void check_aggregate(){
     check_aggregate_consumption_tax_order();
     check_school_identity_effects();
     check_church_organised_school_conversion();
+    check_orthodox_direct_conversion();
     auto world=aggregate::start();
     check_factory_staffing(world);
     const auto& opening=world.engine().base().core().core();
