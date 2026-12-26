@@ -76,6 +76,10 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     rules.homestead=law("land_reform")=="homesteading"||law("land_reform")=="peasant_proprietorship";
     rules.serfdom=law("land_reform")=="serfdom";
     rules.private_share=aggregate::policy::private_allocation(system);
+    // Direct 1.15 national economic-law effect; route capacity stays independent.
+    if(const auto m=phasec::politics::catalogue().modifier(
+            system,"state_market_access_price_impact");m&&!m->boolean)
+        rules.market_access_price_impact_ppm=m->value_ppm;
     // Match the explicit paid recipe classifications. These laws alter
     // actual yield, not the input basket or the number of paid workers.
     for(const auto& [site,key]:std::array{
