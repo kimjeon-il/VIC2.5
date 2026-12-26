@@ -1818,6 +1818,12 @@ public:
         return p2_active_national_enactment_points(country,
             "amendment_short_term_tax_cuts","state_tax_collection_mult");
     }
+    [[nodiscard]] std::int64_t p2_homestead_migration_pull_ppm(
+            const std::string& country)const {
+        if(p2_selected_law(country,"land_reform")!="homesteading")return 0;
+        return p2_active_national_enactment_points(country,
+            "amendment_homestead_acts","state_migration_pull_unincorporated_mult");
+    }
     [[nodiscard]] std::int64_t p2_art_academy_throughput_ppm(
             const std::string& country)const {
         return p2_active_national_enactment_points(country,

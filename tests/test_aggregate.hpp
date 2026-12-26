@@ -2657,6 +2657,7 @@ struct Case {
     bool pending,incorporated,reversed,blocked;
     ag::Q ppm;
     ag::Q legacy=64,capacity=2000;
+    int amendment=0; // 1 active national Homestead, 2 pending, 3 wrong parent
 };
     ag::Opening opening;
     opening.land="homesteading";
@@ -2700,7 +2701,7 @@ struct Case {
         r.vacant=0;
     }
     const auto common_pop=common_b.population(),common_cash=common.money();
-    const std::array<Case,14> cases{{
+    const std::array<Case,22> cases{{
         {"unincorporated-neutral","",false,false,false,false,0},
         {"unincorporated-pending","frontier_colonization",true,false,false,false,0},
         {"unincorporated-frontier","frontier_colonization",false,false,false,false,500000},
@@ -2714,7 +2715,15 @@ struct Case {
         {"legacy-cap-neutral","",false,false,false,false,0,16},
         {"legacy-cap-frontier","frontier_colonization",false,false,false,false,500000,16},
         {"no-capacity-neutral","",false,false,false,false,0,64,0},
-        {"no-capacity-frontier","frontier_colonization",false,false,false,false,500000,64,0}
+        {"no-capacity-frontier","frontier_colonization",false,false,false,false,500000,64,0},
+        {"homestead-frontier","frontier_colonization",false,false,false,false,750000,64,2000,1},
+        {"homestead-pending","frontier_colonization",false,false,false,false,500000,64,2000,2},
+        {"homestead-wrong-parent","frontier_colonization",false,false,false,false,500000,64,2000,3},
+        {"homestead-incorporated","frontier_colonization",false,true,false,false,0,64,2000,1},
+        {"homestead-source-only","frontier_colonization",false,false,true,false,0,64,2000,1},
+        {"homestead-blocked","frontier_colonization",false,false,false,true,750000,64,2000,1},
+        {"homestead-legacy-cap","frontier_colonization",false,false,false,false,750000,16,2000,1},
+        {"homestead-no-capacity","frontier_colonization",false,false,false,false,750000,64,0,1}
     }};
     int failures=0;
     std::map<std::string,ag::Q> migration;
@@ -2736,6 +2745,19 @@ struct Case {
             c.p2_submit_bill(bill,today);
             c.p2_approve_bill(bill.id,{});
             c.p2_promulgate_bill(bill.id,"HEAD",today);
+            if(x.amendment){
+                phasec::P2Bill amendment;
+                amendment.id="migration-pull:homestead";amendment.country="A";
+                amendment.proposer="HEAD";amendment.legal_basis="valley:charter";
+                amendment.action=phasec::P2BillAction::attach_amendment;
+                amendment.effective_day=today+(x.amendment==2?2:1);
+                amendment.proposed_amendment={"amendment_homestead_acts",
+                    x.amendment==3?"A:migration":"A:land_reform","valley:charter","",
+                    {{"homestead:clause","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+                c.p2_submit_bill(amendment,today);
+                c.p2_approve_bill(amendment.id,{});
+                c.p2_promulgate_bill(amendment.id,"HEAD",today);
+            }
         });
         world.advance_day(plan);
         check(world.engine().base().core().core().p2_selected_law("A","colonization")
@@ -2753,8 +2775,13 @@ struct Case {
             const auto raw=ag::Q(std::llround(phasec::p2_catalog_raw_modifier(
                 phasec::p2_catalog_canonical_choice(*active),
                 "state_migration_pull_unincorporated_mult")*1'000'000.0));
+            check(c.p2_amendment_active("amendment_homestead_acts")==
+                    (x.amendment==1||x.amendment==3),"unexpected Homestead amendment effective state");
+            const auto homestead=x.amendment==1?ag::Q(std::llround(
+                phasec::p2_catalog_raw_modifier("amendment_homestead_acts",
+                    "state_migration_pull_unincorporated_mult")*1'000'000.0)):0;
             const auto scoped=c.p1_region_incorporated(ag::regions[to])==
-                std::optional<bool>{false}?raw:0;
+                std::optional<bool>{false}?raw+homestead:0;
             check(scoped==x.ppm,"wrong canonical law scope");
             check(c.is_sovereign_region("colonial-unknown-incorporation","A")&&
                     !c.p1_region_incorporated("colonial-unknown-incorporation").has_value()&&
@@ -2808,6 +2835,14 @@ struct Case {
             "colonial attraction bypassed legacy admission cap");
     check(!migration.at("no-capacity-neutral")&&!migration.at("no-capacity-frontier"),
             "colonial attraction bypassed destination receiving capacity");
+    check(migration.at("homestead-frontier")>migration.at("unincorporated-frontier"),
+            "active Homestead amendment did not increase actual migration");
+    check(migration.at("homestead-pending")==migration.at("homestead-wrong-parent")&&
+          migration.at("homestead-pending")==migration.at("unincorporated-frontier"),
+            "inactive or wrong-parent Homestead amendment affected migration");
+    check(!migration.at("homestead-blocked")&&!migration.at("homestead-no-capacity")&&
+          migration.at("homestead-legacy-cap")==8,
+            "Homestead attraction bypassed physical/admission caps");
     check(!failures,"active scoped colonial migration pull ignored by aggregate migration");
 }
 
