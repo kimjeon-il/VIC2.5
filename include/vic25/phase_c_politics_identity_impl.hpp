@@ -288,6 +288,11 @@ inline P2SocialRights IntegratedWorld::p2_social_rights(
     if(p2_selected_law(country,"education_system")=="public_schools")
         rights.conversion_ppm+=static_cast<int>(p2_active_national_enactment_points(
             country,"amendment_church_organised_schools","state_conversion_mult"));
+    // The distinctly UBD-tagged church amendment supplies its direct rate
+    // only under an active compatible national church law.
+    if(*church=="freedom_of_conscience")
+        rights.conversion_ppm+=static_cast<int>(p2_active_national_enactment_points(
+            country,"amendment_orthodox_conversions","state_conversion_mult"));
     if(p1_region_incorporated(view->region)==std::optional<bool>{false})
         rights.conversion_ppm/=10;
     return rights;
