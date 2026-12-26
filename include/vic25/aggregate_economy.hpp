@@ -243,6 +243,7 @@ struct Rules {
     Q wage_tax{},dividend_tax{},goods_tax{},civil_wage{},office_wage_adjustment{},waste{},office_bonus{},construction_bonus{};
     std::array<Q,subsistence> wage_tax_sector_ppm{}; // actual industry-specific withholding adjustment
     Q participation{45},private_share{50},welfare{},minimum_wage{},trade_rate{};
+    Q market_access_price_impact_ppm{}; // additive statutory points on the market price weight
     Q birth_rate_modifier_ppm{};
     Q flat_national_mortality_ppm{};
     std::map<std::string,Q> child_labor_mortality_ppm;

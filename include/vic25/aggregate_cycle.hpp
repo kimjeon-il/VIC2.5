@@ -1038,11 +1038,13 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
 }
 // Record both regions' orders against the same day's prices before
 // publishing quotes for tomorrow.
-inline void reprice(const Nation& n,Region& r){
+inline void reprice(const Nation& n,Region& r,const Rules& law){
+    const Q impact=std::clamp<Q>(policy::market_weight*10'000+
+        law.market_access_price_impact_ppm,0,1'000'000);
     for(int g=0;g<goods;++g){
         auto& q=r.market[g];
         const Q own=price(base[g],q.buy+q.exports,q.sell+q.imports);
-        const Q linked=g==power?0:pct(r.access,policy::market_weight);
+        const Q linked=g==power?0:phaseb::mul_checked(r.access,impact)/1'000'000;
         const Q gap=q.buy>q.sell&&g!=power?std::min<Q>(base[g]/2,n.inland.freight):0;
         q.price=std::min((base[g]*175+50)/100,(q.price+own+pct(n.market[g].price-own,linked)+gap+1)/2);
         q.fill=ratio(q.taken,q.buy);
@@ -1202,7 +1204,7 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     for(int k=0;k<2;++k)consume(n,b,books[k],k,law);
     clear(n,law,b);
     for(int k=0;k<2;++k)settle(n,b,books[k],k,law,treasury,today);
-    for(auto& r:n.states)reprice(n,r);
+    for(auto& r:n.states)reprice(n,r,law);
     const auto works_cost=n.private_paid+n.flow.construction_paid;
     if(works_cost>0){
         const auto private_work=n.capacity*n.private_paid/works_cost;

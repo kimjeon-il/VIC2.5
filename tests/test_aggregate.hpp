@@ -607,7 +607,7 @@ static void check_zero_capacity_route_access(){
         n.states[1].market[ag::grain].sell=50;
         ag::Rules law;law.closed=true;
         const auto initial=n.money();
-        ag::clear(n,law,people);ag::reprice(n,n.states[1]);
+        ag::clear(n,law,people);ag::reprice(n,n.states[1],law);
         return Result{n.inland.capacity,n.inland.wanted,n.states[1].access,
                       n.states[1].market[ag::grain].price,n.inland.used,n.money()-initial};
     };
@@ -620,6 +620,49 @@ static void check_zero_capacity_route_access(){
     check(unbuilt.access==0&&cut.access==0&&unbuilt.price==cut.price&&
           open.access==100&&open.price>unbuilt.price,
           "zero-capacity route incorrectly grants national market access");
+}
+
+// The active economic law adjusts the national-price share of local
+// quotes, not physical access, local-only electricity or the cash ledger.
+static void check_traditionalism_market_price_impact(){
+    namespace ag=vic25::aggregate;
+    ag::Opening opening;opening.economic_system="traditionalism";
+    opening.taxation="land_based_taxation";
+    auto w=ag::start(opening);
+    const auto verify=[&](bool traditional){
+        const auto& d=w.engine().base().core();const auto& c=d.core();
+        auto n=economy_of(w);
+        const auto rules=phasegh::domestic_rules(c,n,d.state(),false);
+        check(c.p2_selected_law("A","economic_system")==
+              (traditional?"traditionalism":"interventionism"),
+              "MAPI fixture active law");
+        check(rules.market_access_price_impact_ppm==(traditional?-150'000:0),
+              "MAPI statutory points");
+        const auto before=n.money();
+        for(auto& r:n.states){
+            r.access=100;
+            for(int g=0;g<ag::goods;++g){r.market[g]={};r.market[g].price=ag::base[g];}
+            r.market[ag::steel].buy=25;r.market[ag::steel].sell=100;
+            r.market[ag::power].buy=25;r.market[ag::power].sell=100;
+        }
+        n.states[1].access=0;
+        n.market[ag::steel].price=ag::price(ag::base[ag::steel],275,100);
+        n.market[ag::power].price=26;
+        check(n.market[ag::steel].price==44&&ag::price(ag::base[ag::steel],25,100)==6,
+              "MAPI fixture prices");
+        ag::reprice(n,n.states[0],rules);ag::reprice(n,n.states[1],rules);
+        check(n.states[0].market[ag::steel].price==(traditional?27:30)&&
+              n.states[1].market[ag::steel].price==16,
+              "statute changed wrong market access price");
+        check(n.states[0].market[ag::power].price==10&&
+              n.states[1].market[ag::power].price==10&&
+              n.states[0].access==100&&n.states[1].access==0&&n.money()==before,
+              "MAPI altered local-only good, route access or cash");
+    };
+    verify(true);
+    promulgate_service_law(w,"economic_system","interventionism");
+    verify(true);
+    w.advance_day();verify(false);
 }
 
 // A restart decision must price the same freight, trade premium, funded
@@ -3943,6 +3986,7 @@ static void check_aggregate(){
     check_aggregate_refinancing_coupon();
     check_welfare_borrowing_uses_eligible_claims();
     check_zero_capacity_route_access();
+    check_traditionalism_market_price_impact();
     check_trade_restart_forecast();
     check_trade_forecast_statutory_payroll();
     check_aggregate_debt_attribution();
