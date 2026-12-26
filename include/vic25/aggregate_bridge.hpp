@@ -14,14 +14,16 @@ inline aggregate::Q colonial_subsistence_output_ppm(const phasec::IntegratedWorl
         phasec::p2_catalog_raw_modifier("law_colonial_exploitation",
             "building_unincorporated_subsistence_output_mult")*1'000'000.0));
 }
-// Aggregate factory and plantation sites have explicit recipe families.
- // Do not equate generic raw resource extraction with a colonial recipe.
+// Aggregate factory, plantation, logging and mining sites are explicit
+// paid recipes. The detailed model's raw ResourceSite path is separate.
 inline aggregate::Q colonial_recipe_throughput_ppm(const phasec::IntegratedWorld& c,
                                                    const std::string& region,int site){
     if(!c.is_sovereign_region(region,"A")||
        c.p1_region_incorporated(region)!=std::optional<bool>{false}||
        c.p2_selected_law("A","colonization")!="colonial_exploitation")return 0;
-    const auto sector=aggregate::factory(site)?"manufacturing":site==aggregate::plantation?"plantations":"";
+    const auto sector=aggregate::factory(site)?"manufacturing":
+        site==aggregate::plantation?"plantations":site==aggregate::logging?"logging":
+        site==aggregate::mine||site==aggregate::well?"mining":"";
     if(!*sector)return 0;
     return static_cast<aggregate::Q>(std::llround(
         phasec::p2_catalog_raw_modifier("law_colonial_exploitation",
