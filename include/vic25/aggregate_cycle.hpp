@@ -810,11 +810,53 @@ inline void support_dependents(Region& r,const phaseb::World& b,Book& book,Q pop
     }
     income(r,b,dependents,total);
 }
+// Preserve the existing two-stage currency rounding for the total
+// eligible state population, rather than discarding the fractional
+// entitlements at every culture/religion storage row. Keep each old
+// whole-unit entitlement; distribute only the aggregate shortfall to
+// the largest exact residuals, in stable Phase B id order for ties.
+// Entitlements are final before looking at household cash: an unpaid
+// rounded unit cannot be shifted to a different taxpayer.
+inline std::vector<Q> direct_tax_entitlements(const Region& r,const phaseb::World& b,
+                                               const Rules& law,bool land){
+    const Q rate=land?law.land_tax:law.capitation;
+    if(!rate)return {};
+    const Q factor=effective_tax_collection_ppm(r.collection,law);
+    std::vector<Q> due(r.pop.size());
+    struct Residual {std::size_t index;phaseb::Id id;Q numerator;};
+    std::vector<Residual> residuals;
+    Q total_raw=0,assigned=0;
+    for(std::size_t j=0;j<r.pop.size();++j){
+        const auto& p=r.pop[j];
+        if(!p.id||(land?!(p.site<=plantation||p.site==subsistence):p.site==dependents))continue;
+        const Q raw=phaseb::mul_checked(b.slice(p.id).count,rate);
+        total_raw=phaseb::add_checked(total_raw,raw);
+        const Q weighted=phaseb::mul_checked(raw/1000,factor);
+        assigned=phaseb::add_checked(assigned,due[j]=weighted/1'000'000);
+        // Exact remaining claim after BOTH existing truncation steps.
+        // Its denominator is 1e9 and it is strictly below two units.
+        const Q rem=(weighted%1'000'000)*1000+(raw%1000)*factor;
+        if(rem>0)residuals.push_back({j,p.id,rem});
+        if(rem>1'000'000'000)residuals.push_back({j,p.id,rem-1'000'000'000});
+    }
+    const Q wanted=collected_amount(total_raw/1000,r.collection,law)-assigned;
+    check(wanted>=0&&static_cast<std::uint64_t>(wanted)<=residuals.size(),"direct tax rounding entitlement");
+    if(wanted){
+        std::sort(residuals.begin(),residuals.end(),[](const auto& a,const auto& b){
+            if(a.numerator!=b.numerator)return a.numerator>b.numerator;
+            return a.id<b.id;
+        });
+        for(Q i=0;i<wanted;++i)++due[residuals[static_cast<std::size_t>(i)].index];
+    }
+    return due;
+}
 inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law) {
     auto& r=n.states[k];
     support_dependents(r,b,book,n.population(b,k));
     book.needs.resize(r.pop.size());book.next_cost.resize(r.pop.size());
     book.paid_direct_tax.assign(r.pop.size(),0);
+    const auto poll_due=direct_tax_entitlements(r,b,law,false);
+    const auto land_due=direct_tax_entitlements(r,b,law,true);
     // Round the region's demand once per category. Changing the number
     // of cultures must not create a full staple order per tiny group.
     Basket fractions{};
@@ -824,16 +866,14 @@ inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law
     for(int g=0;g<goods;++g)buyer_price[g]=household_price_weight(r,law,static_cast<Good>(g));
     for(std::size_t j=0;j<r.pop.size();++j){
         auto& p=r.pop[j];if(!p.id)continue;
-        const int i=p.site;auto& needs=book.needs[j];
+        auto& needs=book.needs[j];
         const auto count=b.slice(p.id).count;
-        const auto poll=law.capitation&&i!=dependents?std::min(p.cash,collected_amount(count*law.capitation/1000,r.collection,law)):0;
+        const auto poll=poll_due.empty()?0:std::min(p.cash,poll_due[j]);
         p.cash-=poll;n.flow.poll+=poll;
         book.paid_direct_tax[j]=poll;
-        if(law.land_tax&&(i<=plantation||i==subsistence)){
-            const auto land=std::min(p.cash,collected_amount(count*law.land_tax/1000,r.collection,law));
-            p.cash-=land;n.flow.land+=land;
-            book.paid_direct_tax[j]+=land;
-        }
+        const auto land=land_due.empty()?0:std::min(p.cash,land_due[j]);
+        p.cash-=land;n.flow.land+=land;
+        book.paid_direct_tax[j]+=land;
         const auto basket=[&](Q standard,Basket& remainder){
             const auto units_for=[&](Good key,Q numerator,Q divisor){
                 const Q total=numerator+remainder[key]%divisor;
