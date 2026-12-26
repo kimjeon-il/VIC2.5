@@ -665,6 +665,63 @@ static void check_traditionalism_market_price_impact(){
     w.advance_day();verify(false);
 }
 
+// Direct tax must not disappear with the same eligible people in split cultural cohorts.
+static void check_aggregate_direct_tax_rounding(){
+    namespace ag=vic25::aggregate;
+    const auto active=[](const char* choice){
+        ag::Opening opening;opening.taxation=choice;
+        auto w=ag::start(opening);
+        const auto& d=w.engine().base().core();const auto& c=d.core();
+        check(c.p2_selected_law("A","taxation")==choice,"direct-tax law fixture");
+        return phasegh::domestic_rules(c,economy_of(w),d.state(),false);
+    };
+    const auto poll_law=active("per_capita_based_taxation"),land_law=active("land_based_taxation");
+    check(poll_law.capitation==550&&poll_law.land_tax==275&&
+          !land_law.capitation&&land_law.land_tax==550,"direct-tax rate fixture");
+    struct Result {ag::Q poll{},land{},first{},second{};};
+    const auto run=[&](const ag::Rules& law,int site,ag::Q first,ag::Q second,
+                       ag::Q collection,bool reverse,int poor){
+        society_test::Fixture f;auto& r=f.n.states[0];
+        const auto a=f.seed(0,site,first,false);
+        const auto b=second?f.seed(0,site,second,true):phaseb::Id{};
+        r.collection=collection;
+        if(poor)for(auto& p:r.pop)if(p.id==(poor==1?std::min(a,b):std::max(a,b)))p.cash=0;
+        if(reverse)std::reverse(r.pop.begin(),r.pop.end());
+        const auto before=f.n.money();ag::Book book;
+        ag::consume(f.n,f.b,book,0,law);
+        check(f.n.money()+f.n.flow.poll+f.n.flow.land==before,
+              "direct-tax fractional allocation did not conserve real payments");
+        Result got{f.n.flow.poll,f.n.flow.land};
+        for(std::size_t j=0;j<r.pop.size();++j){
+            if(r.pop[j].id==a)got.first=book.paid_direct_tax[j];
+            if(b&&r.pop[j].id==b)got.second=book.paid_direct_tax[j];
+        }
+        return got;
+    };
+    const auto whole=run(poll_law,ag::seekers,2,0,100,false,0);
+    const auto split=run(poll_law,ag::seekers,1,1,100,false,0);
+    const auto reversed=run(poll_law,ag::seekers,1,1,100,true,0);
+    check(whole.poll==1&&split.poll==whole.poll&&reversed.poll==split.poll&&
+          !whole.land&&!split.land&&split.first==reversed.first&&split.second==reversed.second,
+          "poll tax depended on cohort division or row order");
+    const auto poor_first=run(poll_law,ag::seekers,1,1,100,false,1);
+    const auto poor_reversed=run(poll_law,ag::seekers,1,1,100,true,1);
+    const auto poor_second=run(poll_law,ag::seekers,1,1,100,false,2);
+    check(!poor_first.poll&&!poor_reversed.poll&&poor_second.poll==1,
+          "unpaid tax rounding entitlement was shifted to another payer");
+    const auto land_whole=run(land_law,ag::farm,2,0,100,false,0);
+    const auto land_split=run(land_law,ag::farm,1,1,100,true,0);
+    check(!land_whole.poll&&!land_split.poll&&land_whole.land==1&&land_split.land==1,
+          "land tax depended on cohort division");
+    const auto mixed_whole=run(poll_law,ag::farm,11,0,90,false,0);
+    const auto mixed_split=run(poll_law,ag::farm,7,4,90,false,0);
+    const auto mixed_reverse=run(poll_law,ag::farm,7,4,90,true,0);
+    check(mixed_whole.poll==5&&mixed_whole.land==2&&mixed_split.poll==5&&mixed_split.land==2&&
+          mixed_split.first==4&&mixed_split.second==3&&
+          mixed_reverse.first==4&&mixed_reverse.second==3,
+          "double-rounding allocation overcharged a fractional cohort or changed existing tax rates");
+}
+
 // A restart decision must price the same freight, trade premium, funded
 // export budget and capacity that the re-opened centre actually settles.
 static void check_trade_restart_forecast(){
@@ -3987,6 +4044,7 @@ static void check_aggregate(){
     check_welfare_borrowing_uses_eligible_claims();
     check_zero_capacity_route_access();
     check_traditionalism_market_price_impact();
+    check_aggregate_direct_tax_rounding();
     check_trade_restart_forecast();
     check_trade_forecast_statutory_payroll();
     check_aggregate_debt_attribution();
