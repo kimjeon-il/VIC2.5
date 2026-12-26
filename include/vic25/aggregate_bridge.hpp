@@ -223,12 +223,13 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
         rules.welfare_effect[k]=c.regional_effect_ppm("A",K::welfare,"state_welfare_payments_add",region);
         if(population_only){
             rules.migration_pull_ppm[k]=colonial_migration_pull_ppm(c,region);
-            // Actual domestic IG attraction is a receiving-state rate, not
-            // an extra entitlement to bypass vacancy, capacity or legal caps.
+            // National amendment and actual domestic IG attraction are
+            // receiving-state rates, never additional legal admission rights.
             if(c.is_sovereign_region(region,"A"))
                 rules.migration_pull_ppm[k]=phaseb::add_checked(
-                    rules.migration_pull_ppm[k],
-                    c.p3_trait_modifier_ppm("A","state_migration_pull_mult"));
+                    rules.migration_pull_ppm[k],phaseb::add_checked(
+                    c.p2_nativist_migration_pull_ppm("A"),
+                    c.p3_trait_modifier_ppm("A","state_migration_pull_mult")));
             // Terakoya is a flat education access modifier, not an institutional
             // service multiplier. Apply it only under the active law in an
             // actual sovereign receiving region; do not scale it by school slots.

@@ -2714,14 +2714,18 @@ struct Case {
     ag::Q ppm;
     ag::Q legacy=64,capacity=2000;
     int amendment=0; // 1 active national Homestead, 2 pending, 3 wrong parent
+    int nativist=0; // 1 national, 2 pending, 3 wrong parent, 4 foreign country
 };
     ag::Opening opening;
     opening.land="homesteading";
     opening.diverse=false;
+    opening.diplomatic_counterpart=true;
     auto seed=ag::start(opening);
     auto engine=seed.engine();
     auto& d=engine.seed_geography().seed_core();
     auto& setup=d.seed_core();
+    setup.p2_seed_base({"B:migration","B","migration","national",
+        "law_no_migration_controls","foreign:charter"});
     setup.p2_seed_base({"migration-colonial:opening","A","colonization","national",
         "law_no_colonial_affairs","valley:charter"});
     d.seed_technology({"colonization",{},false});
@@ -2757,7 +2761,7 @@ struct Case {
         r.vacant=0;
     }
     const auto common_pop=common_b.population(),common_cash=common.money();
-    const std::array<Case,22> cases{{
+    const std::array<Case,31> cases{{
         {"unincorporated-neutral","",false,false,false,false,0},
         {"unincorporated-pending","frontier_colonization",true,false,false,false,0},
         {"unincorporated-frontier","frontier_colonization",false,false,false,false,500000},
@@ -2779,7 +2783,16 @@ struct Case {
         {"homestead-source-only","frontier_colonization",false,false,true,false,0,64,2000,1},
         {"homestead-blocked","frontier_colonization",false,false,false,true,750000,64,2000,1},
         {"homestead-legacy-cap","frontier_colonization",false,false,false,false,750000,16,2000,1},
-        {"homestead-no-capacity","frontier_colonization",false,false,false,false,750000,64,0,1}
+        {"homestead-no-capacity","frontier_colonization",false,false,false,false,750000,64,0,1},
+        {"nativist-unincorporated","",false,false,false,false,-100000,64,2000,0,1},
+        {"nativist-incorporated","",false,true,false,false,-100000,64,2000,0,1},
+        {"nativist-reverse","",false,false,true,false,-100000,64,2000,0,1},
+        {"nativist-pending","",false,false,false,false,0,64,2000,0,2},
+        {"nativist-wrong-parent","",false,false,false,false,0,64,2000,0,3},
+        {"nativist-foreign","",false,false,false,false,0,64,2000,0,4},
+        {"nativist-homestead-frontier","frontier_colonization",false,false,false,false,650000,64,2000,1,1},
+        {"nativist-blocked","",false,false,false,true,-100000,64,2000,0,1},
+        {"nativist-no-capacity","",false,false,false,false,-100000,64,0,0,1}
     }};
     int failures=0;
     std::map<std::string,ag::Q> migration;
@@ -2791,16 +2804,17 @@ struct Case {
         plan[9].push_back([&](phasegh::Stage& stage){
             auto& c=stage.phase_c();
             if(x.incorporated)c.p1_set_incorporation(ag::regions[1],true);
-            if(!*x.statute)return;
-            phasec::P2Bill bill;
-            bill.id=std::string("migration-pull:")+x.name;
-            bill.country="A";bill.proposer="HEAD";bill.legal_basis="valley:charter";
-            bill.effective_day=today+(x.pending?2:1);
-            bill.proposed_base={std::string("migration-pull-law:")+x.name,"A",
-                "colonization","national",x.statute,"valley:charter"};
-            c.p2_submit_bill(bill,today);
-            c.p2_approve_bill(bill.id,{});
-            c.p2_promulgate_bill(bill.id,"HEAD",today);
+            if(*x.statute){
+                phasec::P2Bill bill;
+                bill.id=std::string("migration-pull:")+x.name;
+                bill.country="A";bill.proposer="HEAD";bill.legal_basis="valley:charter";
+                bill.effective_day=today+(x.pending?2:1);
+                bill.proposed_base={std::string("migration-pull-law:")+x.name,"A",
+                    "colonization","national",x.statute,"valley:charter"};
+                c.p2_submit_bill(bill,today);
+                c.p2_approve_bill(bill.id,{});
+                c.p2_promulgate_bill(bill.id,"HEAD",today);
+            }
             if(x.amendment){
                 phasec::P2Bill amendment;
                 amendment.id="migration-pull:homestead";amendment.country="A";
@@ -2813,6 +2827,23 @@ struct Case {
                 c.p2_submit_bill(amendment,today);
                 c.p2_approve_bill(amendment.id,{});
                 c.p2_promulgate_bill(amendment.id,"HEAD",today);
+            }
+            if(x.nativist){
+                const auto foreign=x.nativist==4;
+                phasec::P2Bill amendment;
+                amendment.id="migration-pull:nativist";
+                amendment.country=foreign?"B":"A";amendment.proposer=foreign?"PM_B":"HEAD";
+                amendment.legal_basis=foreign?"foreign:charter":"valley:charter";
+                amendment.action=phasec::P2BillAction::attach_amendment;
+                amendment.effective_day=today+(x.nativist==2?2:1);
+                amendment.proposed_amendment={"amendment_nativist_labour_market",
+                    foreign?"B:migration":x.nativist==3?"A:land_reform":"A:migration",
+                    amendment.legal_basis,"",
+                    {{"nativist:clause",amendment.country,
+                        phasec::P2ClauseKind::political_association_allowed,1}}};
+                c.p2_submit_bill(amendment,today);
+                c.p2_approve_bill(amendment.id,{});
+                c.p2_promulgate_bill(amendment.id,foreign?"HEAD_B":"HEAD",today);
             }
         });
         world.advance_day(plan);
@@ -2836,8 +2867,13 @@ struct Case {
             const auto homestead=x.amendment==1?ag::Q(std::llround(
                 phasec::p2_catalog_raw_modifier("amendment_homestead_acts",
                     "state_migration_pull_unincorporated_mult")*1'000'000.0)):0;
-            const auto scoped=c.p1_region_incorporated(ag::regions[to])==
-                std::optional<bool>{false}?raw+homestead:0;
+            check(c.p2_amendment_active("amendment_nativist_labour_market")==
+                    (x.nativist==1||x.nativist==3||x.nativist==4),"unexpected nativist amendment effective state");
+            const auto nativist=x.nativist==1?ag::Q(std::llround(
+                phasec::p2_catalog_raw_modifier("amendment_nativist_labour_market",
+                    "state_migration_pull_mult")*1'000'000.0)):0;
+            const auto scoped=(c.p1_region_incorporated(ag::regions[to])==
+                std::optional<bool>{false}?raw+homestead:0)+nativist;
             check(scoped==x.ppm,"wrong canonical law scope");
             check(c.is_sovereign_region("colonial-unknown-incorporation","A")&&
                     !c.p1_region_incorporated("colonial-unknown-incorporation").has_value()&&
@@ -2899,6 +2935,15 @@ struct Case {
     check(!migration.at("homestead-blocked")&&!migration.at("homestead-no-capacity")&&
           migration.at("homestead-legacy-cap")==8,
             "Homestead attraction bypassed physical/admission caps");
+    check(migration.at("nativist-unincorporated")<migration.at("unincorporated-neutral")&&
+          migration.at("nativist-incorporated")<migration.at("incorporated-neutral")&&
+          migration.at("nativist-reverse")<migration.at("source-only-neutral"),
+            "national nativist attraction did not change actual eligible arrivals");
+    check(migration.at("nativist-pending")==migration.at("unincorporated-neutral")&&
+          migration.at("nativist-wrong-parent")==migration.at("unincorporated-neutral")&&
+          migration.at("nativist-foreign")==migration.at("unincorporated-neutral")&&
+          !migration.at("nativist-blocked")&&!migration.at("nativist-no-capacity"),
+            "inactive, wrong parent, foreign or capped nativist attraction leaked");
     check(!failures,"active scoped colonial migration pull ignored by aggregate migration");
 }
 
