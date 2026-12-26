@@ -27,18 +27,19 @@ inline aggregate::Q colonial_recipe_throughput_ppm(const phasec::IntegratedWorld
         phasec::p2_catalog_raw_modifier("law_colonial_exploitation",
             "building_group_bg_"+std::string(sector)+"_unincorporated_throughput_add")*1'000'000.0));
 }
-// This direct base-law attraction applies only to an actual receiving
-// region known to be unincorporated. The detailed demographic model already
-// consumes the same canonical direct modifiers on its own migration rate.
+// Direct base-law and active national Homestead amendment attraction apply
+// only to an actual receiving region known to be unincorporated. This mirrors
+// the detailed demographic model's canonical direct migration modifiers.
 inline aggregate::Q colonial_migration_pull_ppm(const phasec::IntegratedWorld& c,
                                                  const std::string& region){
     if(!c.is_sovereign_region(region,"A")||
        c.p1_region_incorporated(region)!=std::optional<bool>{false})return 0;
     const auto choice=c.p2_selected_law("A","colonization");
-    if(choice!="frontier_colonization"&&choice!="colonial_resettlement")return 0;
-    return static_cast<aggregate::Q>(std::llround(
-        phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*choice),
-            "state_migration_pull_unincorporated_mult")*1'000'000.0));
+    const auto colonization=choice=="frontier_colonization"||choice=="colonial_resettlement"?
+        static_cast<aggregate::Q>(std::llround(
+            phasec::p2_catalog_raw_modifier(phasec::p2_catalog_canonical_choice(*choice),
+                "state_migration_pull_unincorporated_mult")*1'000'000.0)):0;
+    return phaseb::add_checked(colonization,c.p2_homestead_migration_pull_ppm("A"));
 }
 inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const aggregate::Nation& n,
                                        const phased::DomainState& knowledge,bool population_only){
