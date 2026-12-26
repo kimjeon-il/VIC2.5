@@ -850,6 +850,17 @@ inline std::vector<Q> direct_tax_entitlements(const Region& r,const phaseb::Worl
     }
     return due;
 }
+// The exact fractional consumption-tax claim after the original two
+// truncation steps. Orders retain their original affordable tax floor;
+// only actual delivered bills with cash headroom may receive extra units.
+struct ConsumptionTaxClaim {Q whole{},residual{};};
+inline ConsumptionTaxClaim consumption_tax_claim(Q taxable,Q factor,const Rules& law){
+    const Q raw=phaseb::mul_checked(taxable,law.goods_tax);
+    const Q weighted=phaseb::mul_checked(raw/1'000'000,factor);
+    return {weighted/1'000'000,(weighted%1'000'000)*1'000'000+
+        (raw%1'000'000)*factor};
+}
+inline constexpr Q consumption_tax_denominator=1'000'000'000'000LL;
 inline void consume(Nation& n,phaseb::World& b,Book& book,int k,const Rules& law) {
     auto& r=n.states[k];
     support_dependents(r,b,book,n.population(b,k));
@@ -1060,14 +1071,57 @@ inline void settle(Nation& n,phaseb::World& b,const Book& book,int k,const Rules
             phaseb::mul_checked(work%1'000'000,regional_rate)/1'000'000);
         // Credit the two queues once, after every state's material fills.
     }
+    // Record actual household deliveries once, separately from every
+    // business/public order above. Preserve the existing two-stage tax
+    // rounding for the regional taxable value; allocate only missing
+    // units to exact residual claims, with the ordinary stable POP tie.
+    struct HouseholdBill {Q goods{},tax{};};
+    struct Residual {std::size_t index;phaseb::Id id;Q numerator;};
+    std::vector<HouseholdBill> bills(r.pop.size());
+    std::vector<Residual> residuals;
+    const Q factor=effective_tax_collection_ppm(r.collection,law);
+    Q total_taxable=0,assigned=0;
+    for(std::size_t i=0;i<r.pop.size();++i){
+        const auto& p=r.pop[i];if(!p.id)continue;Q taxable=0;
+        auto& bill=bills[i];
+        bill.goods=allocation.delivered(r,book.needs[i],taxable,&law,&today.consumption);
+        const auto claim=consumption_tax_claim(taxable,factor,law);
+        bill.tax=claim.whole;
+        total_taxable=phaseb::add_checked(total_taxable,taxable);
+        assigned=phaseb::add_checked(assigned,bill.tax);
+        if(claim.residual>0)residuals.push_back({i,p.id,claim.residual});
+        if(claim.residual>consumption_tax_denominator)
+            residuals.push_back({i,p.id,claim.residual-consumption_tax_denominator});
+    }
+    const Q wanted=collect(total_taxable,law.goods_tax,r.collection,law)-assigned;
+    check(wanted>=0&&static_cast<std::uint64_t>(wanted)<=residuals.size(),
+          "consumption tax rounding entitlement");
+    if(wanted){
+        std::sort(residuals.begin(),residuals.end(),[](const auto& a,const auto& b){
+            if(a.numerator!=b.numerator)return a.numerator>b.numerator;
+            return a.id<b.id;
+        });
+        Q remaining=wanted;
+        for(const auto& residual:residuals){
+            if(!remaining)break;
+            auto& bill=bills[residual.index];
+            // Keep previously affordable orders. A rounded unit requires
+            // both a genuine exact residual claim and the buyer's actual
+            // remaining cash. If no funded residual can pay, the statutory
+            // aggregate amount is not fully collectible; do not invent a
+            // payment, debt, overcharge or deferred transfer.
+            if(bill.tax>=r.pop[residual.index].cash-bill.goods)continue;
+            ++bill.tax;--remaining;
+        }
+    }
     for(std::size_t i=0;i<r.pop.size();++i) {
-        auto& p=r.pop[i];if(!p.id)continue;Q taxable=0;
-        const auto goods_paid=allocation.delivered(r,book.needs[i],taxable,&law,&today.consumption);
-        const auto tax=collect(taxable,law.goods_tax,r.collection,law);
+        auto& p=r.pop[i];if(!p.id)continue;
+        const auto& bill=bills[i];
         // Both daily need cost and expenditure are household gross values.
         // Seller receipts and real consumption remain independent of the tax.
-        p.spent=phaseb::add_checked(goods_paid,tax);
-        p.cash-=p.spent;n.flow.consumption+=tax;
+        p.spent=phaseb::add_checked(bill.goods,bill.tax);
+        check(p.spent<=p.cash,"household settlement exceeded available cash");
+        p.cash-=p.spent;n.flow.consumption+=bill.tax;
         p.week_needs+=p.needs;p.week_spent+=p.spent;p.week_next+=book.next_cost[i];
     }
     r.collection=next_collection;
