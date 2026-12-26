@@ -14,20 +14,25 @@ inline aggregate::Q colonial_subsistence_output_ppm(const phasec::IntegratedWorl
         phasec::p2_catalog_raw_modifier("law_colonial_exploitation",
             "building_unincorporated_subsistence_output_mult")*1'000'000.0));
 }
-// Aggregate factory, plantation, logging and mining sites are explicit
-// paid recipes. The detailed model's raw ResourceSite path is separate.
+// Aggregate paid goods sites have explicit recipe families. The detailed
+// raw ResourceSite path and unmodeled service throughput remain separate.
 inline aggregate::Q colonial_recipe_throughput_ppm(const phasec::IntegratedWorld& c,
                                                    const std::string& region,int site){
-    if(!c.is_sovereign_region(region,"A")||
-       c.p1_region_incorporated(region)!=std::optional<bool>{false}||
-       c.p2_selected_law("A","colonization")!="colonial_exploitation")return 0;
-    const auto sector=aggregate::factory(site)?"manufacturing":
-        site==aggregate::plantation?"plantations":site==aggregate::logging?"logging":
-        site==aggregate::mine||site==aggregate::well?"mining":"";
-    if(!*sector)return 0;
-    return static_cast<aggregate::Q>(std::llround(
-        phasec::p2_catalog_raw_modifier("law_colonial_exploitation",
-            "building_group_bg_"+std::string(sector)+"_unincorporated_throughput_add")*1'000'000.0));
+    if(site<0||site>=aggregate::construction||!c.is_sovereign_region(region,"A")||
+       c.p1_region_incorporated(region)!=std::optional<bool>{false})return 0;
+    const auto choice=c.p2_selected_law("A","colonization");
+    aggregate::Q sector_rate=0;
+    if(choice=="colonial_exploitation"){
+        const auto sector=aggregate::factory(site)?"manufacturing":
+            site==aggregate::plantation?"plantations":site==aggregate::logging?"logging":
+            site==aggregate::mine||site==aggregate::well?"mining":"";
+        if(*sector)sector_rate=static_cast<aggregate::Q>(std::llround(
+            phasec::p2_catalog_raw_modifier("law_colonial_exploitation",
+                "building_group_bg_"+std::string(sector)+"_unincorporated_throughput_add")*1'000'000.0));
+    }
+    // The compatible active amendment adds one flat direct modifier, not
+    // a second production or payment pass.
+    return phaseb::add_checked(sector_rate,c.p2_colonial_outsourcing_throughput_ppm("A"));
 }
 // Direct base-law and active national Homestead amendment attraction apply
 // only to an actual receiving region known to be unincorporated. This mirrors
