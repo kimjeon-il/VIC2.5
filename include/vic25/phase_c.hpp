@@ -1838,6 +1838,12 @@ public:
         return p2_active_national_enactment_points(country,
             "amendment_nativist_labour_market","state_migration_pull_mult");
     }
+    [[nodiscard]] std::int64_t p2_agricultural_construction_ppm(
+            const std::string& country)const {
+        return p2_active_national_enactment_points(country,
+            "amendment_vertically_integrated_agriculture",
+            "building_group_bg_agriculture_construction_efficiency_add");
+    }
     [[nodiscard]] std::int64_t p2_art_academy_throughput_ppm(
             const std::string& country)const {
         return p2_active_national_enactment_points(country,

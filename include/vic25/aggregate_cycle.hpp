@@ -1302,10 +1302,21 @@ inline void day(Nation& n,phaseb::World& b,const Rules& law,Q opening) {
     const auto works_cost=n.private_paid+n.flow.construction_paid;
     if(works_cost>0){
         const auto private_work=n.capacity*n.private_paid/works_cost;
+        // A destination-specific efficiency changes completed project work,
+        // not the physical material deliveries, payroll or queue cost share.
+        // Agriculture is the farm category; ranches and plantations are
+        // separate source groups. Apply only to work already funded.
+        const auto project_work=[&](const Project& project,Q work){
+            if(project.site!=farm||!law.agricultural_construction_ppm)return work;
+            const auto rate=std::clamp<Q>(1'000'000+law.agricultural_construction_ppm,0,2'000'000);
+            return phaseb::add_checked(
+                phaseb::mul_checked(work/1'000'000,rate),
+                phaseb::mul_checked(work%1'000'000,rate)/1'000'000);
+        };
         const Q pool_before=n.pool;
-        finish(n,n.investment,false,private_work,treasury);
+        finish(n,n.investment,false,project_work(n.investment,private_work),treasury);
         today.investment+=pool_before-n.pool;
-        finish(n,n.public_work,true,n.capacity-private_work,treasury);
+        finish(n,n.public_work,true,project_work(n.public_work,n.capacity-private_work),treasury);
     }
     n.value_added+=n.transport_income+n.flow.civil+n.flow.army;
     companies_close(n,b,law,treasury);
