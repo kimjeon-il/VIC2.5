@@ -4289,6 +4289,69 @@ static void check_aggregate_union_work_to_rule(){
     }
 }
 
+static void check_qualification_modifiers(){
+    namespace ag=vic25::aggregate;
+    for(int mode:{0,1,2,3,4,5}){
+        const bool guild=mode==1||mode==3;
+        auto w=ag::start();w.advance_day();
+        if(guild){
+            const auto today=w.day_index();phasegh::World::Plan plan;
+            plan[9].push_back([=](phasegh::Stage& st){
+                auto& state=st.phase_c();phasec::P2Bill bill;
+                bill.id="qualification-guild";bill.country="A";bill.proposer="HEAD";
+                bill.legal_basis="valley:charter";bill.effective_day=today+1;
+                bill.proposed_base={"qualification-guild-base","A","labour_associations","national","guild_system",bill.legal_basis};
+                state.p2_submit_bill(bill,today);state.p2_approve_bill(bill.id,{});
+                state.p2_promulgate_bill(bill.id,"HEAD",today);
+            });w.advance_day(plan);w.advance_day();
+        }
+        if(mode>=2){
+            const auto today=w.day_index();phasegh::World::Plan plan;
+            plan[9].push_back([=](phasegh::Stage& st){
+                st.phase_c().p1_schedule_mandate({"qualification-mobility","A","VALLEY","valley:charter",
+                    phasec::P1MandateKind::decree_promote_social_mobility},"HEAD",today);
+            });w.advance_day(plan);
+            if(mode!=4)w.advance_day();
+            if(mode==5){
+                const auto end=w.day_index();phasegh::World::Plan stop;
+                stop[9].push_back([=](phasegh::Stage& st){
+                    st.phase_c().p1_schedule_mandate_termination("A","qualification-mobility","HEAD",end);
+                });w.advance_day(stop);w.advance_day();
+            }
+        }
+        const auto& d=w.engine().base().core();const auto& c=d.core();
+        const bool decree=mode==2||mode==3;
+        check((c.p2_selected_law("A","labour_associations")=="guild_system")==guild,"guild fixture law timing");
+        check(c.p1_local_decree_ppm("A","VALLEY","state_pop_qualifications_mult")==(decree?250000:0)&&
+              c.p1_local_decree_ppm("A","PORT","state_pop_qualifications_mult")==0,"decree scope/timing");
+        check(phasec::p2_catalog_raw_modifier("law_guild_system","state_pop_qualifications_mult")==-.2,"source rate");
+        auto rules=phasegh::domestic_rules(c,*c.national_economy(),d.state(),true);
+        for(int k:{0,1})for(int workers:{0,6,12}){
+            society_test::Fixture f;
+            f.law=rules;f.law.participation=100;f.law.migration={false,false};
+            const auto id=f.seed(k,ag::office,12,false);
+            f.law.anchors[id]=12;
+            auto initial_ed=ag::qualifications(f.b,id);initial_ed.occupational_skill=14;
+            f.b.group_education(id,initial_ed);
+            check(!ag::qualified(ag::qualifications(f.b,id),ag::mill,2),"engineer threshold fixture");
+            auto& r=f.n.states[k];auto& p=r.pop[ag::office];
+            p.practice=5000000;
+            if(workers)f.b.hire(id,workers,std::string(ag::regions[k])+":office","bureaucrat",960,{});
+            const auto before=f.n.money();
+            const auto expected=5000000+(1000000-(guild?200000:0)+(decree&&!k?250000:0))*workers/12;
+            ag::population_close(f.n,f.b,f.law);
+            check(f.b.has_slice(id)&&f.b.slice(id).count==12&&f.b.employed(id)==workers,"employment/population changed");
+            const auto& now=r.pop[ag::office];
+            const auto ed=ag::qualifications(f.b,id);
+            std::cerr<<"qualification mode "<<mode<<" region "<<k<<" workers "<<workers<<" skill "<<int(ed.occupational_skill)
+                     <<" credit "<<now.practice<<" expected "<<14+expected/6000000<<"/"<<expected%6000000<<std::endl;
+            check(ed.occupational_skill==14+expected/6000000&&now.practice==expected%6000000,"qualification practice modifier absent");
+            check(ag::qualified(ed,ag::mill,2)==(expected>=6000000),"qualification credit does not determine actual skilled-job eligibility");
+            check(ed.literacy==50&&f.n.money()==before&&f.b.validate(),"qualification changed schooling, cash or canonical records");
+        }
+    }
+}
+
 static void check_aggregate_local_mobility_decree(){
     namespace ag=vic25::aggregate;
     for(int mode:{0,1,2}){
@@ -4972,6 +5035,7 @@ static void check_aggregate(){
     check_aggregate_industrialist_research_trait();
     check_aggregate_private_health_wealth();
     check_aggregate_private_school_wealth();
+    check_qualification_modifiers();
     check_aggregate_local_mobility_decree();
     check_agriculture_construction();
     check_aggregate_road_maintenance_paid_construction();

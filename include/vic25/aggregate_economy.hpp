@@ -255,6 +255,7 @@ struct Rules {
         return std::min(trade_rate,outward?export_tariff_cap:import_tariff_cap);
     }
     std::array<Q,2> education{},health{},welfare_effect{};
+    std::array<Q,2> qualification_practice_ppm{}; // civilian worked-person occupational qualification growth
     std::array<Q,2> direct_school_access_ppm{}; // flat lawful access, independent of paid school reach
     std::array<Q,2> peasant_school_access_ppm{}; // flat access for actual peasant profession
     std::array<Q,2> wealth_health_mortality_ppm{}; // institutional mortality modifier per existing wealth level
