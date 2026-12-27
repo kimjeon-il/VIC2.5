@@ -185,6 +185,7 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
     const auto admin=c.p1_bureaucracy("A");
     rules.waste=admin.tax_waste_ppm;
     rules.construction_bonus=admin.construction_bonus_ppm;
+    rules.agricultural_construction_ppm=c.p2_agricultural_construction_ppm("A");
     rules.sovereign_interest_relative_ppm=c.p3_trait_modifier_ppm(
         "A","country_loan_interest_rate_mult");
     const auto [sovereign_points,sovereign_relative]=c.p2_sovereign_amendment_rates();

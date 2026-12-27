@@ -3777,6 +3777,78 @@ static void check_aggregate_peasant_education(){
     }
 }
 
+static void check_agriculture_construction(){
+    namespace ag=vic25::aggregate;
+    check(phasec::p2_catalog_raw_modifier("amendment_vertically_integrated_agriculture",
+          "building_group_bg_agriculture_construction_efficiency_add")==0.05,
+          "canonical agriculture construction rate differs");
+    ag::Opening opening;opening.land="commercialized_agriculture";
+    std::map<int,std::vector<ag::Q>> neutral;
+    for(int mode:{0,2,3,1}){
+        auto w=ag::start(opening);w.advance_day();
+        const auto day=w.day_index();
+        phasegh::World::Plan enact;
+        if(mode)enact[9].push_back([=](phasegh::Stage& st){
+            auto& c=st.phase_c();phasec::P2Bill bill;
+            bill.id="agri-construction-test";bill.country="A";bill.proposer="HEAD";
+            bill.legal_basis="valley:charter";bill.effective_day=day+(mode==2?2:1);
+            bill.action=phasec::P2BillAction::attach_amendment;
+            bill.proposed_amendment={"amendment_vertically_integrated_agriculture",mode==3?"A:migration":"A:land_reform","valley:charter","",{{"civil-law","A",phasec::P2ClauseKind::political_association_allowed,1}}};
+            c.p2_submit_bill(bill,day);c.p2_approve_bill(bill.id,{});
+            c.p2_promulgate_bill(bill.id,"HEAD",day);
+        });
+        w.advance_day(enact);
+        phasegh::World::Plan test;
+        test[9].push_back([=,&neutral](phasegh::Stage& st){
+            const auto& c=st.phase_c();
+            check(c.p2_amendment_active("amendment_vertically_integrated_agriculture")==(mode==1||mode==3),"fixture not active");
+            check(c.p2_selected_law("A","land_reform")=="commercialized_agriculture","fixture parent");
+            const auto& base=*c.national_economy();
+            auto law=phasegh::domestic_rules(c,base,st.phase_d().state(),false);
+            law.mechanized=true;
+            for(int category:{ag::ranch,ag::plantation,ag::mill,ag::farm}){
+                auto n=base;auto b=c.people();
+                n.investment={0,category,n.states[0].sites[category].owner,0};
+                n.public_work={1,category,ag::state,0};
+                n.pool=100000;
+                const auto before=n;const auto people=b;
+                ag::day(n,b,law,260000);
+                check(n.investment.site==category&&n.public_work.site==category,"fixture project commissioned or lost");
+                check(n.private_paid>0&&n.capacity>=20,"fixture paid work too small");
+                const auto private_work=n.capacity*n.private_paid/(n.private_paid+n.flow.construction_paid);
+                const auto factor=mode==1&&category==ag::farm?105:100;
+                const auto want=private_work*factor/100;
+                const auto public_want=(n.capacity-private_work)*factor/100;
+                check(n.public_work.progress==public_want,"agriculture public construction efficiency omitted");
+                std::vector<ag::Q> signature{n.capacity,n.private_paid,n.flow.construction_paid,n.money(),n.pool};
+                for(const auto& r:n.states)for(const auto& m:r.market)signature.push_back(m.taken);
+                if(mode==0)neutral[category]=signature;
+                else check(signature==neutral.at(category),"construction modifier changed actual paid costs, materials, cash or capacity");
+                std::cerr<<"mode "<<mode<<" sector "<<category<<" actual "<<n.investment.progress<<" expected "<<want<<" work "<<n.capacity<<" paid "<<n.private_paid<<std::endl;
+                check(n.investment.progress==want,"agriculture construction efficiency omitted");
+                if(category==ag::farm){
+                    auto edge=before;auto edge_people=people;
+                    check(edge.states[0].remaining(category)>0&&edge.states[1].remaining(category)>0,
+                          "fixture farm has no room to commission");
+                    edge.investment.progress=ag::work_required-private_work-1;
+                    edge.public_work.progress=ag::work_required-(n.capacity-private_work)-1;
+                    const auto private_levels=edge.states[0].sites[category].levels;
+                    const auto public_levels=edge.states[1].sites[category].levels;
+                    ag::day(edge,edge_people,law,260000);
+                    const auto completed=mode==1?1:0;
+                    check(edge.states[0].sites[category].levels==private_levels+completed&&
+                          edge.states[1].sites[category].levels==public_levels+completed&&
+                          (completed?(edge.investment.site==-1&&edge.public_work.site==-1):
+                             (edge.investment.progress==ag::work_required-1&&
+                              edge.public_work.progress==ag::work_required-1)),
+                          "agriculture completion threshold or commissioning accounting wrong");
+                }
+            }
+        });
+        w.advance_day(test);
+    }
+}
+
 static void check_aggregate_road_maintenance_paid_construction(){
     namespace ag=vic25::aggregate;
     auto w=ag::start();
@@ -4901,6 +4973,7 @@ static void check_aggregate(){
     check_aggregate_private_health_wealth();
     check_aggregate_private_school_wealth();
     check_aggregate_local_mobility_decree();
+    check_agriculture_construction();
     check_aggregate_road_maintenance_paid_construction();
     check_aggregate_union_work_to_rule();
     check_aggregate_sector_payroll_tax();
