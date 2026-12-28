@@ -1156,14 +1156,16 @@ inline void households_close(Nation& n,const phaseb::World& b,int k,
         const Q tax=j<paid_direct_tax.size()?paid_direct_tax[j]:0;
         // Cash already reflects the actual debit. Record it once in the
         // separate weekly flow used to forecast household buying power.
-        p.week_income=std::max<Q>(0,p.week_income+p.income-tax);
+        // A paid tax can exceed today's earnings. Carry its signed weekly
+        // deficit until the review, rather than forgetting it before payday.
+        p.week_income=phaseb::add_checked(phaseb::add_checked(p.week_income,p.income),-tax);
         const Q reserve=std::max(count*50,p.needs*4);
         const Q saving=std::max<Q>(0,p.cash-reserve)/(i==owners?8:30);
         const Q equity=pct(saving,policy::equity_share(n.pool,n.liquidity,n.savings,n.investment.site>=0));
         p.cash-=saving;n.savings+=saving-equity;n.liquidity+=saving-equity;n.pool+=equity;
         p.previous_standard=p.standard;
         if(n.days%7==6){
-            const Q power_available=p.week_income+p.cash/2;
+            const Q power_available=std::max<Q>(0,phaseb::add_checked(p.week_income,p.cash/2));
             if(policy::deficit(power_available,p.week_needs)&&p.cash<count*15)
                 p.standard=std::max<Q>(1,p.standard-1);
             else if(p.week_next>0&&policy::can_upgrade(power_available,p.week_next)&&
