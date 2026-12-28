@@ -201,6 +201,9 @@ inline P4Ballot IntegratedWorld::p4_autonomous_ballot(
     for(const auto& [membership,n]:membership_)
         if(n>0)slice_groups[membership.first].push_back({
             membership.second,n});
+    struct TurnoutShare {Id slice;People cast{},remainder{};};
+    std::vector<TurnoutShare> turnout;
+    People allocated_turnout=0;
     for(const auto& [slice,row]:people_.slices()) {
         const auto& d=people_.demographic(row.key.demographic);
         const auto jurisdiction=sovereignty_.find(d.region);
@@ -220,7 +223,38 @@ inline P4Ballot IntegratedWorld::p4_autonomous_ballot(
                static_cast<std::int64_t>(p2_voting_age(contest.country))*12)continue;
         ballot.eligible=phaseb::add_checked(ballot.eligible,row.count);
         const People participating=p4_scaled(row.count,contest.turnout_ppm,1'000'000);
+        const People remainder=phaseb::mul_checked(row.count%1'000'000,
+            contest.turnout_ppm)%1'000'000;
         ballot.registered=phaseb::add_checked(ballot.registered,row.count);
+        allocated_turnout=phaseb::add_checked(allocated_turnout,participating);
+        turnout.push_back({slice,participating,remainder});
+    }
+    // The contest's actual turnout is determined by the legal electorate,
+    // not by how many storage partitions Phase B needs. Preserve each
+    // whole entitlement and distribute only the missing integer voters.
+    const People missing=p4_scaled(ballot.registered,contest.turnout_ppm,1'000'000)-allocated_turnout;
+    ensure(missing>=0&&static_cast<std::uint64_t>(missing)<=turnout.size(),
+           "P4 turnout allocation failed");
+    if(missing){
+        std::sort(turnout.begin(),turnout.end(),[](const auto& a,const auto& b){
+            if(a.remainder!=b.remainder)return a.remainder>b.remainder;
+            return a.slice<b.slice;
+        });
+        for(People i=0;i<missing;++i){
+            auto& share=turnout[static_cast<std::size_t>(i)];
+            ensure(share.remainder>0,"P4 invalid fractional turnout");
+            ++share.cast;
+        }
+        std::sort(turnout.begin(),turnout.end(),[](const auto& a,const auto& b){
+            return a.slice<b.slice;
+        });
+    }
+    for(const auto& share:turnout){
+        const auto slice=share.slice;
+        const auto& row=people_.slice(slice);
+        const auto& d=people_.demographic(row.key.demographic);
+        const People participating=share.cast;
+        ensure(participating<=row.count,"P4 turnout exceeds cohort electorate");
         ballot.cast=phaseb::add_checked(ballot.cast,participating);
         if(participating==0)continue;
         std::vector<std::pair<std::string,People>> weights;

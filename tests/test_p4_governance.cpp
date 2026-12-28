@@ -17,7 +17,9 @@ static daily::DayIndex day(daily::Date d){return daily::to_day_index(d);}
 struct Scenario {
     phasegh::World gh{24000};
     phaseb::Id urban{}, rural{};
-    explicit Scenario(bool fixed_cycle=false) {
+    explicit Scenario(bool fixed_cycle=false,int turnout=1'000'000,
+                      bool fragmented=false,bool single_party=false,
+                      phaseb::People urban_count=40,phaseb::People rural_count=20) {
         auto& geo=gh.seed_geography();
         geo.seed_province(1,"RA1","A");
         geo.seed_province(2,"RA2","A");
@@ -48,27 +50,29 @@ struct Scenario {
                 {"A-Party","A","PRESIDENT_A",100'000,true,true},
                 {"B-Party","A","PRESIDENT_B",100'000,true,true},
                 {"C-Party","A","PRESIDENT_C",100'000,true,true}})
-            core.p4_register_party(party);
+            if(!single_party||party.id=="A-Party")core.p4_register_party(party);
         core.p4_set_group_affinity("A-Party","Workers",1'000'000);
-        core.p4_set_group_affinity("B-Party","Workers",500'000);
-        core.p4_set_group_affinity("C-Party","Business",1'000'000);
+        if(!single_party){
+            core.p4_set_group_affinity("B-Party","Workers",500'000);
+            core.p4_set_group_affinity("C-Party","Business",1'000'000);
+        }
         const auto election=day({2000,1,2});
         core.p4_seed_contest({"A-lower","A","national","law:house",
             phasec::P4Office::legislature,
             phasec::P4BallotMethod::list_dhondt,
             fixed_cycle?phasec::P4TermMode::fixed_cycle:
                 phasec::P4TermMode::restart_after_poll,
-            48,1'000'000,5,election,election,-1,true,true,false});
+            48,turnout,5,election,election,-1,true,true,false});
         core.p4_seed_contest({"A-local","A","RA1","law:local",
             phasec::P4Office::local,
             phasec::P4BallotMethod::list_dhondt,
             phasec::P4TermMode::fixed_cycle,
-            24,1'000'000,3,election,election,-1,false,true,false});
+            24,turnout,3,election,election,-1,false,true,false});
         core.p4_seed_contest({"A-president","A","national","law:head",
             phasec::P4Office::head_of_state,
             phasec::P4BallotMethod::plurality,
             phasec::P4TermMode::restart_after_poll,
-            60,1'000'000,1,election,election,-1,false,true,false});
+            60,turnout,1,election,election,-1,false,true,false});
         auto& pop=core.seed_population();
         const auto make=[&](const char* region,phaseb::People n,
                              phaseb::Id partition) {
@@ -81,13 +85,82 @@ struct Scenario {
                 phaseb::Service::civilian});
             return pop.seed_population(dem,econ,hh,n,partition);
         };
-        urban=make("RA1",40,1);
-        rural=make("RA2",20,2);
+        urban=make("RA1",urban_count,1);
+        rural=make("RA2",rural_count,2);
+        if(fragmented){
+            for(auto id:{urban,rural})
+                while(pop.slice(id).count>1)pop.split_partition(id,1);
+        }
         (void)make("RB1",10,3);
         gh.validate();
     }
 };
 
+// Actual Phase B partition splits change only storage identity, not
+// demographic/economic/household profiles, eligibility or turnout law.
+static void turnout_is_independent_of_storage_partitions(){
+    for(int turnout:{0,500'000,1'000'000}){
+        for(bool split:{false,true}){
+            Scenario fixture(false,turnout,split,true);
+            const auto& core=fixture.gh.seed_geography().seed_core().seed_core();
+            const auto verify=[&](const char* contest,phaseb::People total){
+                const auto ballot=core.p4_autonomous_ballot(contest);
+                const auto repeated=core.p4_autonomous_ballot(contest);
+                const auto expected=total*turnout/1'000'000;
+                check(ballot.eligible==total&&ballot.registered==total&&ballot.cast==expected&&
+                      ballot.invalid==0&&ballot.votes.at("A-Party")==expected&&
+                      repeated.cast==ballot.cast&&repeated.votes==ballot.votes,
+                      "fixed turnout changed with storage partition or district");
+            };
+            verify("A-lower",60);
+            verify("A-local",40);
+            verify("A-president",60);
+        }
+    }
+}
+// When a fractional voter is tied, select the stable Phase B slice ID;
+// the existing party preferences apply only to the selected real voter.
+static void fractional_turnout_tie_preserves_actual_preference(){
+    Scenario fixture(false,500'000,false,false,1,1);
+    const auto low=std::min(fixture.urban,fixture.rural);
+    const auto high=std::max(fixture.urban,fixture.rural);
+    p0::DailyGame game(daily::World::adopt(std::move(fixture.gh),41));
+    phasegh::World::Plan memberships;
+    memberships[9].push_back([=](phasegh::Stage& stage){
+        stage.phase_c().join_interest_group(low,"Business",1);
+        stage.phase_c().join_interest_group(high,"Workers",1);
+    });
+    game.advance_day(memberships);
+    const auto first=c(game).p4_autonomous_ballot("A-lower");
+    check(first.eligible==2&&first.registered==2&&first.cast==1&&
+          first.votes.at("C-Party")==1&&first.votes.at("A-Party")==0&&
+          first.votes.at("B-Party")==0,
+          "tied fractional turnout did not select stable eligible voter preference");
+    const auto local=c(game).p4_autonomous_ballot("A-local");
+    check(local.eligible==1&&local.cast==0,
+          "national fractional turnout was incorrectly shared with local district");
+    const auto saved=daily::SnapshotCodec::encode(game.world());
+    p0::DailyGame replay(daily::SnapshotCodec::decode(saved));
+    const auto again=c(replay).p4_autonomous_ballot("A-lower");
+    check(again.cast==first.cast&&again.votes==first.votes,
+          "fractional turnout lost deterministic tie on checkpoint");
+
+    // A larger exact residual takes precedence over the lower ID.
+    Scenario unequal(false,400'000,false,false,1,2);
+    const auto one=unequal.urban,two=unequal.rural;
+    check(one<two,"turnout residual fixture ID order");
+    p0::DailyGame larger(daily::World::adopt(std::move(unequal.gh),41));
+    phasegh::World::Plan different;
+    different[9].push_back([=](phasegh::Stage& stage){
+        stage.phase_c().join_interest_group(one,"Workers",1);
+        stage.phase_c().join_interest_group(two,"Business",2);
+    });
+    larger.advance_day(different);
+    const auto remainder=c(larger).p4_autonomous_ballot("A-lower");
+    check(remainder.eligible==3&&remainder.registered==3&&remainder.cast==1&&
+          remainder.votes.at("C-Party")==1&&remainder.votes.at("A-Party")==0,
+          "turnout allocation did not prefer largest exact residual");
+}
 static void distinct_elections_party_affinity_and_checkpoint(){
     Scenario fixture;
     p0::DailyGame g(daily::World::adopt(std::move(fixture.gh),41));
@@ -233,12 +306,14 @@ static void native_base_world_counts_due_ballot_without_p0(){
 
 int main(){
     try{
+        turnout_is_independent_of_storage_partitions();
+        fractional_turnout_tie_preserves_actual_preference();
         distinct_elections_party_affinity_and_checkpoint();
         dissolve_then_early_poll_restarts_only_one_calendar();
         constitutional_reform_changes_date_on_effective_day_only();
         fixed_cycle_early_poll_preserves_original_regular_date();
         native_base_world_counts_due_ballot_without_p0();
-        std::cout<<"P4 election governance: five integration scenarios PASS\n";
+        std::cout<<"P4 election governance: seven integration scenarios PASS\n";
         return 0;
     }catch(const std::exception& ex){
         std::cerr<<"P4 GOVERNANCE FAILED: "<<ex.what()<<"\n";
