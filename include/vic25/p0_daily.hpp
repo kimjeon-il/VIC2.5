@@ -3635,6 +3635,7 @@ public:
                         c.p2_rule(election.country,election.country,
                            phasec::P2ClauseKind::female_suffrage_allowed)
                            .value_or(1)==0)||
+                       !c.p2_citizenship_vote_allowed(election.country,id)||
                        pop.age_months_slice(id)<static_cast<std::int64_t>(c.p2_voting_age(election.country))*12)
                         continue;
                     const People voters=times(s.count,election.turnout_ppm)/1'000'000;
