@@ -65,7 +65,12 @@ inline std::size_t relocate(Nation& n,phaseb::World& b,const Rules& law,int k,st
                     &Cohort::week_needs,&Cohort::week_spent,&Cohort::week_next,
                     &Cohort::birth_credit,&Cohort::death_credit,
                     &Cohort::assimilate_credit,&Cohort::convert_credit}){
-        const Q share=phaseb::mul_checked(old.*field,count)/size;
+        const Q value=old.*field;
+        // Only the weekly net budget can be negative; the population
+        // transfer splits both surplus and deficit without creating cash.
+        const Q share=field==&Cohort::week_income&&value<0
+            ?-phaseb::mul_checked(-value,count)/size
+            :phaseb::mul_checked(value,count)/size;
         from.*field-=share;to.*field+=share;
     }
     if(law.transfer_opinion)law.transfer_opinion(old.id,next,count,size,prior);

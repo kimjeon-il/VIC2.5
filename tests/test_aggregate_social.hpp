@@ -1,5 +1,6 @@
 #pragma once
 #include "vic25/aggregate_cycle.hpp"
+#include "vic25/phase_c_snapshot.hpp"
 
 // Exercise the same labour and month-end code as the campaign with small
 // populations. No UI, politics tick or long campaign is needed here.
@@ -580,13 +581,93 @@ inline void weekly_disposable_income_includes_direct_taxes(){
     const auto savings_only=run(1'000,0,0,0);
     ag::check(no_tax==std::array<Q,2>{1'000,1'000}&&
               poll==std::array<Q,2>{900,900}&&land==std::array<Q,2>{900,1'000}&&
-              prior_income==std::array<Q,2>{-100,-100}&&savings_only==std::array<Q,2>{0,0},
+              prior_income==std::array<Q,2>{-100,-100}&&savings_only==std::array<Q,2>{-100,-100},
               "paid poll or land tax was absent from weekly disposable income");
+}
+// An actual direct-tax payment must remain in the weekly net balance
+// even when it precedes that week's earnings.
+inline void weekly_disposable_income_preserves_tax_before_earnings(){
+    const auto run=[](bool tax_first){
+        Fixture f;
+        const auto id=f.seed(0,ag::farm,10,false);
+        auto& r=f.n.states[0];
+        auto& p=r.pop[ag::farm];
+        ag::check(p.id==id,"weekly household fixture identity");
+        r.collection=100;
+        f.law.capitation=1'000;
+        p.cash=10;
+        p.standard=12;
+        p.week_income=0;
+        p.week_needs=p.week_next=140;
+        p.week_spent=70;
+        Q collected=0;
+        for(int day:{0,6}){
+            f.n.days=day;
+            p.income=0;
+            const bool tax_day=(day==0)==tax_first;
+            ag::Book book;
+            if(tax_day){
+                const auto before=f.n.money();
+                ag::consume(f.n,f.b,book,0,f.law);
+                collected=f.n.flow.poll;
+                ag::check(collected==10&&f.n.money()+collected==before&&
+                    book.paid_direct_tax[ag::farm]==10,"actual direct-tax debit");
+            }else{
+                p.cash+=100;
+                p.income=100;
+            }
+            // Identical weekly expenditure and current need; no saving.
+            p.needs=140;
+            const auto before=f.n.money();
+            ag::households_close(f.n,f.b,0,book.paid_direct_tax);
+            ag::check(f.n.money()==before,"weekly review changed money");
+        }
+        ag::check(collected==10&&p.cash==100&&p.week_income==0,
+                  "weekly comparison changed actual cash, tax or reset");
+        return p.standard;
+    };
+    const auto tax_first=run(true);
+    const auto income_first=run(false);
+    ag::check(tax_first==12&&income_first==12,
+              "paid direct tax vanished when it preceded weekly income");
+}
+inline void negative_weekly_balance_survives_transfer_and_snapshot(){
+    Fixture f;
+    const auto id=f.seed(0,ag::farm,10,false);
+    auto& p=f.n.states[0].pop[ag::farm];
+    p.week_income=-101;
+    const auto cash=f.n.money();
+    f.n.validate(f.b,cash);
+    const auto d=ag::identity(f.b,id);
+    const auto pos=ag::relocate(f.n,f.b,f.law,0,ag::farm,1,ag::seekers,0,3,d);
+    auto& other=f.n.states[1].pop[pos];
+    ag::check(p.week_income==-71&&other.week_income==-30&&f.n.money()==cash,
+              "negative weekly income was lost during a fractional transfer");
+    f.n.validate(f.b,cash);
+    // Exercise the real aggregate cohort binary save fields (existing v4 layout).
+    std::ostringstream bytes;
+    vic25::phasec::persistence_detail::BinaryWriter writer{bytes};
+    writer(other);
+    ag::Cohort decoded;
+    std::istringstream input(bytes.str());
+    vic25::phasec::persistence_detail::BinaryReader reader{input};
+    reader(decoded);
+    std::ostringstream second;
+    vic25::phasec::persistence_detail::BinaryWriter writer2{second};
+    writer2(decoded);
+    ag::check(decoded.week_income==-30&&bytes.str()==second.str(),
+              "signed weekly balance changed in native snapshot codec");
+    ag::relocate(f.n,f.b,f.law,1,pos,0,ag::farm,0,3,d);
+    ag::check(p.week_income==-101&&f.n.money()==cash&&f.b.population()==10,
+              "negative weekly balance did not conserve on cohort merge");
+    f.n.validate(f.b,cash);
 }
 } // namespace society_test
 
 static void check_aggregate_society(){
     society_test::weekly_disposable_income_includes_direct_taxes();
+    society_test::weekly_disposable_income_preserves_tax_before_earnings();
+    society_test::negative_weekly_balance_survives_transfer_and_snapshot();
     society_test::vacancies();
     society_test::household_orders();
     society_test::cross_region_pay();
