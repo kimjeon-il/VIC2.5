@@ -19,7 +19,8 @@ struct Scenario {
     phaseb::Id urban{}, rural{};
     explicit Scenario(bool fixed_cycle=false,int turnout=1'000'000,
                       bool fragmented=false,bool single_party=false,
-                      phaseb::People urban_count=40,phaseb::People rural_count=20) {
+                      phaseb::People urban_count=40,phaseb::People rural_count=20,
+                      std::string citizenship={},bool with_contests=true) {
         auto& geo=gh.seed_geography();
         geo.seed_province(1,"RA1","A");
         geo.seed_province(2,"RA2","A");
@@ -56,23 +57,36 @@ struct Scenario {
             core.p4_set_group_affinity("B-Party","Workers",500'000);
             core.p4_set_group_affinity("C-Party","Business",1'000'000);
         }
-        const auto election=day({2000,1,2});
-        core.p4_seed_contest({"A-lower","A","national","law:house",
-            phasec::P4Office::legislature,
-            phasec::P4BallotMethod::list_dhondt,
-            fixed_cycle?phasec::P4TermMode::fixed_cycle:
+        if(with_contests){
+            const auto election=day({2000,1,2});
+            core.p4_seed_contest({"A-lower","A","national","law:house",
+                phasec::P4Office::legislature,
+                phasec::P4BallotMethod::list_dhondt,
+                fixed_cycle?phasec::P4TermMode::fixed_cycle:
+                    phasec::P4TermMode::restart_after_poll,
+                48,turnout,5,election,election,-1,true,true,false});
+            core.p4_seed_contest({"A-local","A","RA1","law:local",
+                phasec::P4Office::local,
+                phasec::P4BallotMethod::list_dhondt,
+                phasec::P4TermMode::fixed_cycle,
+                24,turnout,3,election,election,-1,false,true,false});
+            core.p4_seed_contest({"A-president","A","national","law:head",
+                phasec::P4Office::head_of_state,
+                phasec::P4BallotMethod::plurality,
                 phasec::P4TermMode::restart_after_poll,
-            48,turnout,5,election,election,-1,true,true,false});
-        core.p4_seed_contest({"A-local","A","RA1","law:local",
-            phasec::P4Office::local,
-            phasec::P4BallotMethod::list_dhondt,
-            phasec::P4TermMode::fixed_cycle,
-            24,turnout,3,election,election,-1,false,true,false});
-        core.p4_seed_contest({"A-president","A","national","law:head",
-            phasec::P4Office::head_of_state,
-            phasec::P4BallotMethod::plurality,
-            phasec::P4TermMode::restart_after_poll,
-            60,turnout,1,election,election,-1,false,true,false});
+                60,turnout,1,election,election,-1,false,true,false});
+        }
+        if(!citizenship.empty()){
+            core.p2_seed_culture({"AAA",{"h_aaa"},{"hgrp_aaa"},{"lang_aaa"},{"langgroup_aaa"},{"trad_aaa"},{"RA1"}});
+            core.p2_seed_culture({"BBB",{"h_bbb"},{"hgrp_bbb"},{"lang_bbb"},{"langgroup_bbb"},{"trad_bbb"},{"RA2","RB1"}});
+            core.p2_seed_religion({"FAITH_A",{"relig_a"},{"rgrp_a"}});
+            core.p2_seed_national_identity({"A",{"AAA"},{"FAITH_A"}});
+            phasec::P2BaseLaw entry;
+            entry.id="A:citizenship";entry.country="A";entry.domain="lawgroup_citizenship";
+            entry.scope="national";entry.base_choice="law_"+citizenship;
+            entry.legal_basis="scenario:constitution";
+            core.p2_seed_base(entry);
+        }
         auto& pop=core.seed_population();
         const auto make=[&](const char* region,phaseb::People n,
                              phaseb::Id partition) {
@@ -81,7 +95,8 @@ struct Scenario {
                 region,"worker","wage","employee",pop.default_education()});
             const auto dem=pop.demographic_profile({
                 region,24000-360,phaseb::Sex::female,
-                "culture","faith","citizen","free",pop.default_health(),
+                citizenship.empty()?"culture":(std::string(region)=="RA1"?"AAA":"BBB"),
+                citizenship.empty()?"faith":"FAITH_A","citizen","free",pop.default_health(),
                 phaseb::Service::civilian});
             return pop.seed_population(dem,econ,hh,n,partition);
         };
@@ -304,16 +319,73 @@ static void native_base_world_counts_due_ballot_without_p0(){
           "P4 executive transition must work in native world without P0");
 }
 
+static void citizenship_eligibility_consistent_across_national_paths(){
+    for(const auto& law:{std::string("ethnostate"),std::string("multicultural"),std::string{}}){
+        const auto expected=law=="ethnostate"?40:60;
+        {
+            Scenario fixture(false,1'000'000,false,false,40,20,law);
+            auto urban=fixture.urban,rural=fixture.rural;
+            auto world=daily::World::adopt(std::move(fixture.gh),45);
+            world.advance_day();
+            const auto& before=world.engine().base().core().core();
+            check(before.p2_citizenship_vote_allowed("A",urban)&&
+                  before.p2_citizenship_vote_allowed("A",rural)==(expected==60),
+                  "sourced citizenship acceptance fixture failed");
+            const auto ballot=before.p4_autonomous_ballot("A-lower");
+            check(ballot.eligible==expected&&ballot.registered==expected&&ballot.cast==expected,
+                  "P4 legal electorate incorrect");
+            world.advance_day();
+            const auto& result=world.engine().base().core().core().country_election("A");
+            check(result.eligible==expected&&result.registered==expected&&
+                  result.cast==expected&&result.votes==ballot.votes,
+                  "national authority counted legally excluded voters");
+        }
+        {
+            Scenario fixture(false,1'000'000,false,false,40,20,law,false);
+            p0::Policies policy;
+            policy.elections.push_back({"A","A-Party","B-Party",2000,1,1,1'000'000});
+            p0::DailyGame g(daily::World::adopt(std::move(fixture.gh),45),policy);
+            g.advance_day();
+            const auto& result=c(g).country_election("A");
+            check(result.eligible==expected&&result.registered==expected&&result.cast==expected,
+                  "legacy scheduled election counted legally excluded voters");
+        }
+        {
+            Scenario fixture(false,1'000'000,false,false,40,20,law,false);
+            auto world=daily::World::adopt(std::move(fixture.gh),45);
+            phasegh::World::Plan plan;
+            plan[9].push_back([expected](phasegh::Stage& stage){
+                stage.phase_c().hold_country_election("A",expected,0,{{"A-Party",expected}});
+            });
+            world.advance_day(plan);
+            check(world.engine().base().core().core().country_election("A").registered==expected,
+                  "legitimate direct national ballot rejected");
+        }
+    }
+    Scenario restricted(false,1'000'000,false,false,40,20,"ethnostate",false);
+    auto world=daily::World::adopt(std::move(restricted.gh),45);
+    const auto snapshot=daily::SnapshotCodec::encode(world);
+    phasegh::World::Plan excessive;
+    excessive[9].push_back([](phasegh::Stage& stage){
+        stage.phase_c().hold_country_election("A",41,0,{{"A-Party",41}});
+    });
+    bool rejected=false;
+    try{world.advance_day(excessive);}catch(const std::exception&){rejected=true;}
+    check(rejected&&daily::SnapshotCodec::encode(world)==snapshot,
+          "national registration above actual citizenship electorate accepted");
+}
+
 int main(){
     try{
         turnout_is_independent_of_storage_partitions();
         fractional_turnout_tie_preserves_actual_preference();
+        citizenship_eligibility_consistent_across_national_paths();
         distinct_elections_party_affinity_and_checkpoint();
         dissolve_then_early_poll_restarts_only_one_calendar();
         constitutional_reform_changes_date_on_effective_day_only();
         fixed_cycle_early_poll_preserves_original_regular_date();
         native_base_world_counts_due_ballot_without_p0();
-        std::cout<<"P4 election governance: seven integration scenarios PASS\n";
+        std::cout<<"P4 election governance: eight integration scenarios PASS\n";
         return 0;
     }catch(const std::exception& ex){
         std::cerr<<"P4 GOVERNANCE FAILED: "<<ex.what()<<"\n";

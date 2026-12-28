@@ -5035,6 +5035,7 @@ public:
                (demo.sex==phaseb::Sex::female&&
                 p2_rule(country,country,
                   P2ClauseKind::female_suffrage_allowed).value_or(1)==0)||
+               !p2_citizenship_vote_allowed(country,id)||
                people_.age_months_slice(id)<
                    static_cast<std::int64_t>(p2_voting_age(country))*12)
                 continue;
