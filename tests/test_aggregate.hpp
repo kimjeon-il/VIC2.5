@@ -2520,6 +2520,69 @@ static void check_colonial_subsistence_scope(){
     promulgate_service_law(world,"colonization","no_colonial_affairs");verify(true);
     world.advance_day();verify(false);
 }
+
+// Welfare institutions share the existing incorporated-region legal scope.
+// Physical public payroll/procurement and the base benefit are not disabled.
+static void check_aggregate_regional_welfare_scope(){
+    namespace ag=vic25::aggregate;
+    using K=phasec::P1InstitutionKind;
+    ag::Opening opening;
+    opening.welfare="no_social_security";
+    auto world=ag::start(opening);
+    const auto money=[&](const daily::World& w){
+        const auto& c=w.engine().base().core().core();
+        return c.cash("A")+c.cash("SECTOR");
+    };
+    const auto total=money(world);
+    const auto effects=[](const daily::World& w){
+        const auto& domain=w.engine().base().core();
+        const auto& c=domain.core();
+        auto rules=phasegh::domestic_rules(c,*c.national_economy(),domain.state(),false);
+        for(int k=0;k<2;++k){
+            check(rules.welfare_effect[k]==c.regional_effect_ppm("A",K::welfare,
+                "state_welfare_payments_add",ag::regions[k]),
+                "regional welfare bonus was not projected to actual economy");
+        }
+        return rules.welfare_effect;
+    };
+    world.advance_day();
+    check(effects(world)==std::array<ag::Q,2>{0,0},"inactive welfare granted institutional effect");
+    promulgate_service_law(world,"welfare","old_age_pension");
+    check(effects(world)==std::array<ag::Q,2>{0,0}&&
+          world.engine().base().core().core().p2_selected_law("A","welfare")=="no_social_security",
+          "pending pension law granted institutional effect");
+    world.advance_day();
+    auto active=effects(world);
+    check(active[0]>0&&active[1]>0&&
+          world.engine().base().core().core().p2_selected_law("A","welfare")=="old_age_pension",
+          "effective pension law lacked real regional welfare operation");
+    auto control=world;
+    control.advance_day();
+    phasegh::World::Plan change;
+    change[9].push_back([](phasegh::Stage& stage){
+        stage.phase_c().p1_set_incorporation(ag::regions[0],false);
+    });
+    world.advance_day(change);
+    auto scoped=effects(world);
+    auto expected=effects(control);
+    check(scoped[0]==0&&scoped[1]==expected[1]&&expected[0]>0,
+          "welfare institutional bonus leaked outside incorporated jurisdiction");
+    const auto& n=economy_of(world);
+    const auto& comparable=economy_of(control);
+    check(n.states[0].relief>0&&n.states[0].relief==comparable.states[0].relief&&
+          n.states[1].relief==comparable.states[1].relief&&
+          n.flow.civil==comparable.flow.civil&&n.flow.procurement==comparable.flow.procurement&&
+          n.flow.welfare==comparable.flow.welfare&&money(world)==total,
+          "welfare jurisdiction change rewrote already paid physical service or cash");
+    phasegh::World::Plan restore;
+    restore[9].push_back([](phasegh::Stage& stage){
+        stage.phase_c().p1_set_incorporation(ag::regions[0],true);
+    });
+    world.advance_day(restore);
+    check(effects(world)[0]>0&&effects(world)[1]>0&&money(world)==total,
+          "welfare institutional effect did not return with incorporation");
+}
+
 static void check_aggregate_regional_institution_scope(){
     namespace ag=vic25::aggregate;
     using K=phasec::P1InstitutionKind;
@@ -4990,6 +5053,7 @@ static void check_aggregate(){
     check_aggregate_production_research_evidence();
     check_colonial_subsistence_scope();
     check_aggregate_colonial_migration_pull();
+    check_aggregate_regional_welfare_scope();
     check_aggregate_regional_institution_scope();
     check_aggregate_extraction_yield_law();
     check_nonfactory_powered_method_requires_supply();
