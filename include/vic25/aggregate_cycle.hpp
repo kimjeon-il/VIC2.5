@@ -1402,7 +1402,14 @@ inline void population_close(Nation& n,phaseb::World& b,const Rules& law){
                 }
             }
             if(b.employed(p.id)){
-                p.practice+=1'000'000*b.employed(p.id)/b.slice(p.id).count;
+                // Existing workplace skill is the aggregate POP
+                // qualification path (I-E1). Scale only earned civilian
+                // credit; do not alter literacy or award qualifications
+                // instantly when a law or decree becomes effective.
+                const auto rate=std::clamp<Q>(1'000'000+
+                    (p.site==barracks?0:law.qualification_practice_ppm[k]),0,2'000'000);
+                p.practice=phaseb::add_checked(p.practice,
+                    phaseb::mul_checked(rate,b.employed(p.id))/b.slice(p.id).count);
                 if(p.practice>=6'000'000){
                     ed.occupational_skill=static_cast<std::uint8_t>(std::min<Q>(100,ed.occupational_skill+p.practice/6'000'000));
                     p.practice%=6'000'000;

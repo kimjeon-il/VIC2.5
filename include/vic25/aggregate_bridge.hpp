@@ -228,6 +228,17 @@ inline aggregate::Rules domestic_rules(const phasec::IntegratedWorld& c,const ag
             "state_mortality_wealth_mult",region);
         rules.welfare_effect[k]=c.regional_effect_ppm("A",K::welfare,"state_welfare_payments_add",region);
         if(population_only){
+            // Direct qualification-growth effects do not grant education,
+            // change hiring eligibility, or require a school to be open.
+            if(c.is_sovereign_region(region,"A")){
+                const auto association=law("labour_associations");
+                const auto guild=association=="guild_system"?
+                    static_cast<aggregate::Q>(std::llround(
+                        phasec::p2_catalog_raw_modifier("law_guild_system",
+                            "state_pop_qualifications_mult")*1'000'000.0)):0;
+                rules.qualification_practice_ppm[k]=phaseb::add_checked(guild,
+                    c.p1_local_decree_ppm("A",region,"state_pop_qualifications_mult"));
+            }
             rules.migration_pull_ppm[k]=colonial_migration_pull_ppm(c,region);
             // National amendment and actual domestic IG attraction are
             // receiving-state rates, never additional legal admission rights.
